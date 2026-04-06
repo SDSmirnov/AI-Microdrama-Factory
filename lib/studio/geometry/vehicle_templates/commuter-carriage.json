@@ -1,0 +1,1162 @@
+{
+ "name": "commuter-carriage",
+ "match": [
+  "elektrichka",
+  "электричк",
+  "электропоезд",
+  "suburban train",
+  "commuter train",
+  "suburban carriage",
+  "commuter carriage",
+  "electric train",
+  "regional train"
+ ],
+ "description": "Passenger saloon of a suburban electric train carriage, 3.1 m wide, 16.75 m long, 2.4 m to the ceiling. A central aisle runs the length of the carriage from the entrance end door to the far end door. 9 seating bays line it: in each, two transverse benches face each other across 0.75 m of legroom — a three-seat bench on the image-left of the aisle and a two-seat bench on the image-right — one window per bay on each side wall, a continuous luggage rack above the benches on both walls, a light strip along the ceiling.",
+ "anchor_points": {
+  "axes": "x: image-left→image-right from the entrance; y: entrance→far wall; z: floor→ceiling (fraction of room height)",
+  "room_m": [
+   3.1,
+   16.75
+  ],
+  "room_height_m": 2.4,
+  "objects": [
+   {
+    "id": "entrance-end-door",
+    "label": "Entrance end door",
+    "x": 0.5565,
+    "y": 0.0006,
+    "z": 0.4062,
+    "width_x": 0.2581,
+    "depth_y": 0.0012,
+    "facing_degrees_y": 180,
+    "height_m": 1.95,
+    "notes": "Sliding glazed end door from the vestibule into the saloon, at the aisle.",
+    "opens": "sliding",
+    "leaf_state": "closed"
+   },
+   {
+    "id": "far-end-door",
+    "label": "Far end door",
+    "x": 0.5565,
+    "y": 0.9994,
+    "z": 0.4062,
+    "width_x": 0.2581,
+    "depth_y": 0.0012,
+    "facing_degrees_y": 0,
+    "height_m": 1.95,
+    "notes": "Sliding glazed end door at the far end of the saloon into the far vestibule, at the aisle.",
+    "opens": "sliding",
+    "leaf_state": "closed"
+   },
+   {
+    "id": "bay1-left-entrance-bench",
+    "label": "Bay 1 left entrance-end bench",
+    "x": 0.2097,
+    "y": 0.0448,
+    "z": 0.2292,
+    "width_x": 0.4194,
+    "depth_y": 0.0299,
+    "facing_degrees_y": 180,
+    "height_m": 1.1,
+    "notes": "Three-seat transverse bench against the left wall, back to the entrance; faces the far wall."
+   },
+   {
+    "id": "bay1-left-far-bench",
+    "label": "Bay 1 left far bench",
+    "x": 0.2097,
+    "y": 0.1194,
+    "z": 0.2292,
+    "width_x": 0.4194,
+    "depth_y": 0.0299,
+    "facing_degrees_y": 0,
+    "height_m": 1.1,
+    "notes": "Three-seat transverse bench against the left wall, back to the far end; faces the entrance."
+   },
+   {
+    "id": "bay1-right-entrance-bench",
+    "label": "Bay 1 right entrance-end bench",
+    "x": 0.8468,
+    "y": 0.0448,
+    "z": 0.2292,
+    "width_x": 0.3065,
+    "depth_y": 0.0299,
+    "facing_degrees_y": 180,
+    "height_m": 1.1,
+    "notes": "Two-seat transverse bench against the right wall, back to the entrance; faces the far wall."
+   },
+   {
+    "id": "bay1-right-far-bench",
+    "label": "Bay 1 right far bench",
+    "x": 0.8468,
+    "y": 0.1194,
+    "z": 0.2292,
+    "width_x": 0.3065,
+    "depth_y": 0.0299,
+    "facing_degrees_y": 0,
+    "height_m": 1.1,
+    "notes": "Two-seat transverse bench against the right wall, back to the far end; faces the entrance."
+   },
+   {
+    "id": "bay2-left-entrance-bench",
+    "label": "Bay 2 left entrance-end bench",
+    "x": 0.2097,
+    "y": 0.1493,
+    "z": 0.2292,
+    "width_x": 0.4194,
+    "depth_y": 0.0299,
+    "facing_degrees_y": 180,
+    "height_m": 1.1,
+    "notes": "Three-seat transverse bench against the left wall, back to the entrance; faces the far wall."
+   },
+   {
+    "id": "bay2-left-far-bench",
+    "label": "Bay 2 left far bench",
+    "x": 0.2097,
+    "y": 0.2239,
+    "z": 0.2292,
+    "width_x": 0.4194,
+    "depth_y": 0.0299,
+    "facing_degrees_y": 0,
+    "height_m": 1.1,
+    "notes": "Three-seat transverse bench against the left wall, back to the far end; faces the entrance."
+   },
+   {
+    "id": "bay2-right-entrance-bench",
+    "label": "Bay 2 right entrance-end bench",
+    "x": 0.8468,
+    "y": 0.1493,
+    "z": 0.2292,
+    "width_x": 0.3065,
+    "depth_y": 0.0299,
+    "facing_degrees_y": 180,
+    "height_m": 1.1,
+    "notes": "Two-seat transverse bench against the right wall, back to the entrance; faces the far wall."
+   },
+   {
+    "id": "bay2-right-far-bench",
+    "label": "Bay 2 right far bench",
+    "x": 0.8468,
+    "y": 0.2239,
+    "z": 0.2292,
+    "width_x": 0.3065,
+    "depth_y": 0.0299,
+    "facing_degrees_y": 0,
+    "height_m": 1.1,
+    "notes": "Two-seat transverse bench against the right wall, back to the far end; faces the entrance."
+   },
+   {
+    "id": "bay3-left-entrance-bench",
+    "label": "Bay 3 left entrance-end bench",
+    "x": 0.2097,
+    "y": 0.2537,
+    "z": 0.2292,
+    "width_x": 0.4194,
+    "depth_y": 0.0299,
+    "facing_degrees_y": 180,
+    "height_m": 1.1,
+    "notes": "Three-seat transverse bench against the left wall, back to the entrance; faces the far wall."
+   },
+   {
+    "id": "bay3-left-far-bench",
+    "label": "Bay 3 left far bench",
+    "x": 0.2097,
+    "y": 0.3284,
+    "z": 0.2292,
+    "width_x": 0.4194,
+    "depth_y": 0.0299,
+    "facing_degrees_y": 0,
+    "height_m": 1.1,
+    "notes": "Three-seat transverse bench against the left wall, back to the far end; faces the entrance."
+   },
+   {
+    "id": "bay3-right-entrance-bench",
+    "label": "Bay 3 right entrance-end bench",
+    "x": 0.8468,
+    "y": 0.2537,
+    "z": 0.2292,
+    "width_x": 0.3065,
+    "depth_y": 0.0299,
+    "facing_degrees_y": 180,
+    "height_m": 1.1,
+    "notes": "Two-seat transverse bench against the right wall, back to the entrance; faces the far wall."
+   },
+   {
+    "id": "bay3-right-far-bench",
+    "label": "Bay 3 right far bench",
+    "x": 0.8468,
+    "y": 0.3284,
+    "z": 0.2292,
+    "width_x": 0.3065,
+    "depth_y": 0.0299,
+    "facing_degrees_y": 0,
+    "height_m": 1.1,
+    "notes": "Two-seat transverse bench against the right wall, back to the far end; faces the entrance."
+   },
+   {
+    "id": "bay4-left-entrance-bench",
+    "label": "Bay 4 left entrance-end bench",
+    "x": 0.2097,
+    "y": 0.3582,
+    "z": 0.2292,
+    "width_x": 0.4194,
+    "depth_y": 0.0299,
+    "facing_degrees_y": 180,
+    "height_m": 1.1,
+    "notes": "Three-seat transverse bench against the left wall, back to the entrance; faces the far wall."
+   },
+   {
+    "id": "bay4-left-far-bench",
+    "label": "Bay 4 left far bench",
+    "x": 0.2097,
+    "y": 0.4328,
+    "z": 0.2292,
+    "width_x": 0.4194,
+    "depth_y": 0.0299,
+    "facing_degrees_y": 0,
+    "height_m": 1.1,
+    "notes": "Three-seat transverse bench against the left wall, back to the far end; faces the entrance."
+   },
+   {
+    "id": "bay4-right-entrance-bench",
+    "label": "Bay 4 right entrance-end bench",
+    "x": 0.8468,
+    "y": 0.3582,
+    "z": 0.2292,
+    "width_x": 0.3065,
+    "depth_y": 0.0299,
+    "facing_degrees_y": 180,
+    "height_m": 1.1,
+    "notes": "Two-seat transverse bench against the right wall, back to the entrance; faces the far wall."
+   },
+   {
+    "id": "bay4-right-far-bench",
+    "label": "Bay 4 right far bench",
+    "x": 0.8468,
+    "y": 0.4328,
+    "z": 0.2292,
+    "width_x": 0.3065,
+    "depth_y": 0.0299,
+    "facing_degrees_y": 0,
+    "height_m": 1.1,
+    "notes": "Two-seat transverse bench against the right wall, back to the far end; faces the entrance."
+   },
+   {
+    "id": "bay5-left-entrance-bench",
+    "label": "Bay 5 left entrance-end bench",
+    "x": 0.2097,
+    "y": 0.4627,
+    "z": 0.2292,
+    "width_x": 0.4194,
+    "depth_y": 0.0299,
+    "facing_degrees_y": 180,
+    "height_m": 1.1,
+    "notes": "Three-seat transverse bench against the left wall, back to the entrance; faces the far wall."
+   },
+   {
+    "id": "bay5-left-far-bench",
+    "label": "Bay 5 left far bench",
+    "x": 0.2097,
+    "y": 0.5373,
+    "z": 0.2292,
+    "width_x": 0.4194,
+    "depth_y": 0.0299,
+    "facing_degrees_y": 0,
+    "height_m": 1.1,
+    "notes": "Three-seat transverse bench against the left wall, back to the far end; faces the entrance."
+   },
+   {
+    "id": "bay5-right-entrance-bench",
+    "label": "Bay 5 right entrance-end bench",
+    "x": 0.8468,
+    "y": 0.4627,
+    "z": 0.2292,
+    "width_x": 0.3065,
+    "depth_y": 0.0299,
+    "facing_degrees_y": 180,
+    "height_m": 1.1,
+    "notes": "Two-seat transverse bench against the right wall, back to the entrance; faces the far wall."
+   },
+   {
+    "id": "bay5-right-far-bench",
+    "label": "Bay 5 right far bench",
+    "x": 0.8468,
+    "y": 0.5373,
+    "z": 0.2292,
+    "width_x": 0.3065,
+    "depth_y": 0.0299,
+    "facing_degrees_y": 0,
+    "height_m": 1.1,
+    "notes": "Two-seat transverse bench against the right wall, back to the far end; faces the entrance."
+   },
+   {
+    "id": "bay6-left-entrance-bench",
+    "label": "Bay 6 left entrance-end bench",
+    "x": 0.2097,
+    "y": 0.5672,
+    "z": 0.2292,
+    "width_x": 0.4194,
+    "depth_y": 0.0299,
+    "facing_degrees_y": 180,
+    "height_m": 1.1,
+    "notes": "Three-seat transverse bench against the left wall, back to the entrance; faces the far wall."
+   },
+   {
+    "id": "bay6-left-far-bench",
+    "label": "Bay 6 left far bench",
+    "x": 0.2097,
+    "y": 0.6418,
+    "z": 0.2292,
+    "width_x": 0.4194,
+    "depth_y": 0.0299,
+    "facing_degrees_y": 0,
+    "height_m": 1.1,
+    "notes": "Three-seat transverse bench against the left wall, back to the far end; faces the entrance."
+   },
+   {
+    "id": "bay6-right-entrance-bench",
+    "label": "Bay 6 right entrance-end bench",
+    "x": 0.8468,
+    "y": 0.5672,
+    "z": 0.2292,
+    "width_x": 0.3065,
+    "depth_y": 0.0299,
+    "facing_degrees_y": 180,
+    "height_m": 1.1,
+    "notes": "Two-seat transverse bench against the right wall, back to the entrance; faces the far wall."
+   },
+   {
+    "id": "bay6-right-far-bench",
+    "label": "Bay 6 right far bench",
+    "x": 0.8468,
+    "y": 0.6418,
+    "z": 0.2292,
+    "width_x": 0.3065,
+    "depth_y": 0.0299,
+    "facing_degrees_y": 0,
+    "height_m": 1.1,
+    "notes": "Two-seat transverse bench against the right wall, back to the far end; faces the entrance."
+   },
+   {
+    "id": "bay7-left-entrance-bench",
+    "label": "Bay 7 left entrance-end bench",
+    "x": 0.2097,
+    "y": 0.6716,
+    "z": 0.2292,
+    "width_x": 0.4194,
+    "depth_y": 0.0299,
+    "facing_degrees_y": 180,
+    "height_m": 1.1,
+    "notes": "Three-seat transverse bench against the left wall, back to the entrance; faces the far wall."
+   },
+   {
+    "id": "bay7-left-far-bench",
+    "label": "Bay 7 left far bench",
+    "x": 0.2097,
+    "y": 0.7463,
+    "z": 0.2292,
+    "width_x": 0.4194,
+    "depth_y": 0.0299,
+    "facing_degrees_y": 0,
+    "height_m": 1.1,
+    "notes": "Three-seat transverse bench against the left wall, back to the far end; faces the entrance."
+   },
+   {
+    "id": "bay7-right-entrance-bench",
+    "label": "Bay 7 right entrance-end bench",
+    "x": 0.8468,
+    "y": 0.6716,
+    "z": 0.2292,
+    "width_x": 0.3065,
+    "depth_y": 0.0299,
+    "facing_degrees_y": 180,
+    "height_m": 1.1,
+    "notes": "Two-seat transverse bench against the right wall, back to the entrance; faces the far wall."
+   },
+   {
+    "id": "bay7-right-far-bench",
+    "label": "Bay 7 right far bench",
+    "x": 0.8468,
+    "y": 0.7463,
+    "z": 0.2292,
+    "width_x": 0.3065,
+    "depth_y": 0.0299,
+    "facing_degrees_y": 0,
+    "height_m": 1.1,
+    "notes": "Two-seat transverse bench against the right wall, back to the far end; faces the entrance."
+   },
+   {
+    "id": "bay8-left-entrance-bench",
+    "label": "Bay 8 left entrance-end bench",
+    "x": 0.2097,
+    "y": 0.7761,
+    "z": 0.2292,
+    "width_x": 0.4194,
+    "depth_y": 0.0299,
+    "facing_degrees_y": 180,
+    "height_m": 1.1,
+    "notes": "Three-seat transverse bench against the left wall, back to the entrance; faces the far wall."
+   },
+   {
+    "id": "bay8-left-far-bench",
+    "label": "Bay 8 left far bench",
+    "x": 0.2097,
+    "y": 0.8507,
+    "z": 0.2292,
+    "width_x": 0.4194,
+    "depth_y": 0.0299,
+    "facing_degrees_y": 0,
+    "height_m": 1.1,
+    "notes": "Three-seat transverse bench against the left wall, back to the far end; faces the entrance."
+   },
+   {
+    "id": "bay8-right-entrance-bench",
+    "label": "Bay 8 right entrance-end bench",
+    "x": 0.8468,
+    "y": 0.7761,
+    "z": 0.2292,
+    "width_x": 0.3065,
+    "depth_y": 0.0299,
+    "facing_degrees_y": 180,
+    "height_m": 1.1,
+    "notes": "Two-seat transverse bench against the right wall, back to the entrance; faces the far wall."
+   },
+   {
+    "id": "bay8-right-far-bench",
+    "label": "Bay 8 right far bench",
+    "x": 0.8468,
+    "y": 0.8507,
+    "z": 0.2292,
+    "width_x": 0.3065,
+    "depth_y": 0.0299,
+    "facing_degrees_y": 0,
+    "height_m": 1.1,
+    "notes": "Two-seat transverse bench against the right wall, back to the far end; faces the entrance."
+   },
+   {
+    "id": "bay9-left-entrance-bench",
+    "label": "Bay 9 left entrance-end bench",
+    "x": 0.2097,
+    "y": 0.8806,
+    "z": 0.2292,
+    "width_x": 0.4194,
+    "depth_y": 0.0299,
+    "facing_degrees_y": 180,
+    "height_m": 1.1,
+    "notes": "Three-seat transverse bench against the left wall, back to the entrance; faces the far wall."
+   },
+   {
+    "id": "bay9-left-far-bench",
+    "label": "Bay 9 left far bench",
+    "x": 0.2097,
+    "y": 0.9552,
+    "z": 0.2292,
+    "width_x": 0.4194,
+    "depth_y": 0.0299,
+    "facing_degrees_y": 0,
+    "height_m": 1.1,
+    "notes": "Three-seat transverse bench against the left wall, back to the far end; faces the entrance."
+   },
+   {
+    "id": "bay9-right-entrance-bench",
+    "label": "Bay 9 right entrance-end bench",
+    "x": 0.8468,
+    "y": 0.8806,
+    "z": 0.2292,
+    "width_x": 0.3065,
+    "depth_y": 0.0299,
+    "facing_degrees_y": 180,
+    "height_m": 1.1,
+    "notes": "Two-seat transverse bench against the right wall, back to the entrance; faces the far wall."
+   },
+   {
+    "id": "bay9-right-far-bench",
+    "label": "Bay 9 right far bench",
+    "x": 0.8468,
+    "y": 0.9552,
+    "z": 0.2292,
+    "width_x": 0.3065,
+    "depth_y": 0.0299,
+    "facing_degrees_y": 0,
+    "height_m": 1.1,
+    "notes": "Two-seat transverse bench against the right wall, back to the far end; faces the entrance."
+   },
+   {
+    "id": "bay1-left-window",
+    "label": "Bay 1 left window",
+    "x": 0.0032,
+    "y": 0.0821,
+    "z": 0.5833,
+    "width_x": 0.0065,
+    "depth_y": 0.0716,
+    "facing_degrees_y": -1,
+    "height_m": 0.9,
+    "notes": "Window in the left wall over bay 1, its sill at 0.95 m."
+   },
+   {
+    "id": "bay2-left-window",
+    "label": "Bay 2 left window",
+    "x": 0.0032,
+    "y": 0.1866,
+    "z": 0.5833,
+    "width_x": 0.0065,
+    "depth_y": 0.0716,
+    "facing_degrees_y": -1,
+    "height_m": 0.9,
+    "notes": "Window in the left wall over bay 2, its sill at 0.95 m."
+   },
+   {
+    "id": "bay3-left-window",
+    "label": "Bay 3 left window",
+    "x": 0.0032,
+    "y": 0.291,
+    "z": 0.5833,
+    "width_x": 0.0065,
+    "depth_y": 0.0716,
+    "facing_degrees_y": -1,
+    "height_m": 0.9,
+    "notes": "Window in the left wall over bay 3, its sill at 0.95 m."
+   },
+   {
+    "id": "bay4-left-window",
+    "label": "Bay 4 left window",
+    "x": 0.0032,
+    "y": 0.3955,
+    "z": 0.5833,
+    "width_x": 0.0065,
+    "depth_y": 0.0716,
+    "facing_degrees_y": -1,
+    "height_m": 0.9,
+    "notes": "Window in the left wall over bay 4, its sill at 0.95 m."
+   },
+   {
+    "id": "bay5-left-window",
+    "label": "Bay 5 left window",
+    "x": 0.0032,
+    "y": 0.5,
+    "z": 0.5833,
+    "width_x": 0.0065,
+    "depth_y": 0.0716,
+    "facing_degrees_y": -1,
+    "height_m": 0.9,
+    "notes": "Window in the left wall over bay 5, its sill at 0.95 m."
+   },
+   {
+    "id": "bay6-left-window",
+    "label": "Bay 6 left window",
+    "x": 0.0032,
+    "y": 0.6045,
+    "z": 0.5833,
+    "width_x": 0.0065,
+    "depth_y": 0.0716,
+    "facing_degrees_y": -1,
+    "height_m": 0.9,
+    "notes": "Window in the left wall over bay 6, its sill at 0.95 m."
+   },
+   {
+    "id": "bay7-left-window",
+    "label": "Bay 7 left window",
+    "x": 0.0032,
+    "y": 0.709,
+    "z": 0.5833,
+    "width_x": 0.0065,
+    "depth_y": 0.0716,
+    "facing_degrees_y": -1,
+    "height_m": 0.9,
+    "notes": "Window in the left wall over bay 7, its sill at 0.95 m."
+   },
+   {
+    "id": "bay8-left-window",
+    "label": "Bay 8 left window",
+    "x": 0.0032,
+    "y": 0.8134,
+    "z": 0.5833,
+    "width_x": 0.0065,
+    "depth_y": 0.0716,
+    "facing_degrees_y": -1,
+    "height_m": 0.9,
+    "notes": "Window in the left wall over bay 8, its sill at 0.95 m."
+   },
+   {
+    "id": "bay9-left-window",
+    "label": "Bay 9 left window",
+    "x": 0.0032,
+    "y": 0.9179,
+    "z": 0.5833,
+    "width_x": 0.0065,
+    "depth_y": 0.0716,
+    "facing_degrees_y": -1,
+    "height_m": 0.9,
+    "notes": "Window in the left wall over bay 9, its sill at 0.95 m."
+   },
+   {
+    "id": "left-luggage-rack",
+    "label": "Left luggage rack",
+    "x": 0.0726,
+    "y": 0.5,
+    "z": 0.7875,
+    "width_x": 0.1452,
+    "depth_y": 0.9403,
+    "facing_degrees_y": -1,
+    "height_m": 0.08,
+    "notes": "Continuous overhead luggage rack along the left wall above the benches, 1.85 m up."
+   },
+   {
+    "id": "bay1-right-window",
+    "label": "Bay 1 right window",
+    "x": 0.9968,
+    "y": 0.0821,
+    "z": 0.5833,
+    "width_x": 0.0065,
+    "depth_y": 0.0716,
+    "facing_degrees_y": -1,
+    "height_m": 0.9,
+    "notes": "Window in the right wall over bay 1, its sill at 0.95 m."
+   },
+   {
+    "id": "bay2-right-window",
+    "label": "Bay 2 right window",
+    "x": 0.9968,
+    "y": 0.1866,
+    "z": 0.5833,
+    "width_x": 0.0065,
+    "depth_y": 0.0716,
+    "facing_degrees_y": -1,
+    "height_m": 0.9,
+    "notes": "Window in the right wall over bay 2, its sill at 0.95 m."
+   },
+   {
+    "id": "bay3-right-window",
+    "label": "Bay 3 right window",
+    "x": 0.9968,
+    "y": 0.291,
+    "z": 0.5833,
+    "width_x": 0.0065,
+    "depth_y": 0.0716,
+    "facing_degrees_y": -1,
+    "height_m": 0.9,
+    "notes": "Window in the right wall over bay 3, its sill at 0.95 m."
+   },
+   {
+    "id": "bay4-right-window",
+    "label": "Bay 4 right window",
+    "x": 0.9968,
+    "y": 0.3955,
+    "z": 0.5833,
+    "width_x": 0.0065,
+    "depth_y": 0.0716,
+    "facing_degrees_y": -1,
+    "height_m": 0.9,
+    "notes": "Window in the right wall over bay 4, its sill at 0.95 m."
+   },
+   {
+    "id": "bay5-right-window",
+    "label": "Bay 5 right window",
+    "x": 0.9968,
+    "y": 0.5,
+    "z": 0.5833,
+    "width_x": 0.0065,
+    "depth_y": 0.0716,
+    "facing_degrees_y": -1,
+    "height_m": 0.9,
+    "notes": "Window in the right wall over bay 5, its sill at 0.95 m."
+   },
+   {
+    "id": "bay6-right-window",
+    "label": "Bay 6 right window",
+    "x": 0.9968,
+    "y": 0.6045,
+    "z": 0.5833,
+    "width_x": 0.0065,
+    "depth_y": 0.0716,
+    "facing_degrees_y": -1,
+    "height_m": 0.9,
+    "notes": "Window in the right wall over bay 6, its sill at 0.95 m."
+   },
+   {
+    "id": "bay7-right-window",
+    "label": "Bay 7 right window",
+    "x": 0.9968,
+    "y": 0.709,
+    "z": 0.5833,
+    "width_x": 0.0065,
+    "depth_y": 0.0716,
+    "facing_degrees_y": -1,
+    "height_m": 0.9,
+    "notes": "Window in the right wall over bay 7, its sill at 0.95 m."
+   },
+   {
+    "id": "bay8-right-window",
+    "label": "Bay 8 right window",
+    "x": 0.9968,
+    "y": 0.8134,
+    "z": 0.5833,
+    "width_x": 0.0065,
+    "depth_y": 0.0716,
+    "facing_degrees_y": -1,
+    "height_m": 0.9,
+    "notes": "Window in the right wall over bay 8, its sill at 0.95 m."
+   },
+   {
+    "id": "bay9-right-window",
+    "label": "Bay 9 right window",
+    "x": 0.9968,
+    "y": 0.9179,
+    "z": 0.5833,
+    "width_x": 0.0065,
+    "depth_y": 0.0716,
+    "facing_degrees_y": -1,
+    "height_m": 0.9,
+    "notes": "Window in the right wall over bay 9, its sill at 0.95 m."
+   },
+   {
+    "id": "right-luggage-rack",
+    "label": "Right luggage rack",
+    "x": 0.9274,
+    "y": 0.5,
+    "z": 0.7875,
+    "width_x": 0.1452,
+    "depth_y": 0.9403,
+    "facing_degrees_y": -1,
+    "height_m": 0.08,
+    "notes": "Continuous overhead luggage rack along the right wall above the benches, 1.85 m up."
+   },
+   {
+    "id": "ceiling-light-strip",
+    "label": "Ceiling light strip",
+    "x": 0.5565,
+    "y": 0.5,
+    "z": 0.9854,
+    "width_x": 0.0968,
+    "depth_y": 0.9403,
+    "facing_degrees_y": -1,
+    "height_m": 0.05,
+    "notes": "Continuous ceiling light strip above the aisle."
+   }
+  ],
+  "zones": [
+   {
+    "id": "bay1-aisle-spot",
+    "label": "Bay 1 aisle",
+    "x": 0.5565,
+    "y": 0.0821
+   },
+   {
+    "id": "bay2-aisle-spot",
+    "label": "Bay 2 aisle",
+    "x": 0.5565,
+    "y": 0.1866
+   },
+   {
+    "id": "bay3-aisle-spot",
+    "label": "Bay 3 aisle",
+    "x": 0.5565,
+    "y": 0.291
+   },
+   {
+    "id": "bay4-aisle-spot",
+    "label": "Bay 4 aisle",
+    "x": 0.5565,
+    "y": 0.3955
+   },
+   {
+    "id": "bay5-aisle-spot",
+    "label": "Bay 5 aisle",
+    "x": 0.5565,
+    "y": 0.5
+   },
+   {
+    "id": "bay6-aisle-spot",
+    "label": "Bay 6 aisle",
+    "x": 0.5565,
+    "y": 0.6045
+   },
+   {
+    "id": "bay7-aisle-spot",
+    "label": "Bay 7 aisle",
+    "x": 0.5565,
+    "y": 0.709
+   },
+   {
+    "id": "bay8-aisle-spot",
+    "label": "Bay 8 aisle",
+    "x": 0.5565,
+    "y": 0.8134
+   },
+   {
+    "id": "bay9-aisle-spot",
+    "label": "Bay 9 aisle",
+    "x": 0.5565,
+    "y": 0.9179
+   },
+   {
+    "id": "entrance-door-spot",
+    "label": "Inside the entrance door",
+    "x": 0.5565,
+    "y": 0.0179
+   },
+   {
+    "id": "far-door-spot",
+    "label": "Before the far door",
+    "x": 0.5565,
+    "y": 0.9821
+   }
+  ]
+ },
+ "room_vocabulary": [
+  {
+   "id": "commuter-carriage",
+   "kind": "room-wide",
+   "description": "The saloon itself: 3.1 x 16.75 m, 2.4 m high, lit by the windows and the ceiling light strip."
+  },
+  {
+   "id": "entrance-end-door",
+   "kind": "object",
+   "description": "Sliding glazed end door from the vestibule into the saloon, at the aisle."
+  },
+  {
+   "id": "far-end-door",
+   "kind": "object",
+   "description": "Sliding glazed end door at the far end of the saloon into the far vestibule, at the aisle."
+  },
+  {
+   "id": "bay1-left-entrance-bench",
+   "kind": "object",
+   "description": "Three-seat bench of bay 1, left of the aisle, nearer the entrance end, facing the far end; its window seat is at the wall, its aisle seat at the aisle."
+  },
+  {
+   "id": "bay1-left-far-bench",
+   "kind": "object",
+   "description": "Three-seat bench of bay 1, left of the aisle, nearer the far end, facing the entrance end, across 0.75 m of legroom from bay 1 left entrance-end bench."
+  },
+  {
+   "id": "bay1-right-entrance-bench",
+   "kind": "object",
+   "description": "Two-seat bench of bay 1, right of the aisle, nearer the entrance end, facing the far end; its window seat is at the wall, its aisle seat at the aisle."
+  },
+  {
+   "id": "bay1-right-far-bench",
+   "kind": "object",
+   "description": "Two-seat bench of bay 1, right of the aisle, nearer the far end, facing the entrance end, across 0.75 m of legroom from bay 1 right entrance-end bench."
+  },
+  {
+   "id": "bay1-aisle-spot",
+   "kind": "zone",
+   "description": "Standing spot in the central aisle beside bay 1, between its four benches."
+  },
+  {
+   "id": "bay2-left-entrance-bench",
+   "kind": "object",
+   "description": "Three-seat bench of bay 2, left of the aisle, nearer the entrance end, facing the far end; its window seat is at the wall, its aisle seat at the aisle."
+  },
+  {
+   "id": "bay2-left-far-bench",
+   "kind": "object",
+   "description": "Three-seat bench of bay 2, left of the aisle, nearer the far end, facing the entrance end, across 0.75 m of legroom from bay 2 left entrance-end bench."
+  },
+  {
+   "id": "bay2-right-entrance-bench",
+   "kind": "object",
+   "description": "Two-seat bench of bay 2, right of the aisle, nearer the entrance end, facing the far end; its window seat is at the wall, its aisle seat at the aisle."
+  },
+  {
+   "id": "bay2-right-far-bench",
+   "kind": "object",
+   "description": "Two-seat bench of bay 2, right of the aisle, nearer the far end, facing the entrance end, across 0.75 m of legroom from bay 2 right entrance-end bench."
+  },
+  {
+   "id": "bay2-aisle-spot",
+   "kind": "zone",
+   "description": "Standing spot in the central aisle beside bay 2, between its four benches."
+  },
+  {
+   "id": "bay3-left-entrance-bench",
+   "kind": "object",
+   "description": "Three-seat bench of bay 3, left of the aisle, nearer the entrance end, facing the far end; its window seat is at the wall, its aisle seat at the aisle."
+  },
+  {
+   "id": "bay3-left-far-bench",
+   "kind": "object",
+   "description": "Three-seat bench of bay 3, left of the aisle, nearer the far end, facing the entrance end, across 0.75 m of legroom from bay 3 left entrance-end bench."
+  },
+  {
+   "id": "bay3-right-entrance-bench",
+   "kind": "object",
+   "description": "Two-seat bench of bay 3, right of the aisle, nearer the entrance end, facing the far end; its window seat is at the wall, its aisle seat at the aisle."
+  },
+  {
+   "id": "bay3-right-far-bench",
+   "kind": "object",
+   "description": "Two-seat bench of bay 3, right of the aisle, nearer the far end, facing the entrance end, across 0.75 m of legroom from bay 3 right entrance-end bench."
+  },
+  {
+   "id": "bay3-aisle-spot",
+   "kind": "zone",
+   "description": "Standing spot in the central aisle beside bay 3, between its four benches."
+  },
+  {
+   "id": "bay4-left-entrance-bench",
+   "kind": "object",
+   "description": "Three-seat bench of bay 4, left of the aisle, nearer the entrance end, facing the far end; its window seat is at the wall, its aisle seat at the aisle."
+  },
+  {
+   "id": "bay4-left-far-bench",
+   "kind": "object",
+   "description": "Three-seat bench of bay 4, left of the aisle, nearer the far end, facing the entrance end, across 0.75 m of legroom from bay 4 left entrance-end bench."
+  },
+  {
+   "id": "bay4-right-entrance-bench",
+   "kind": "object",
+   "description": "Two-seat bench of bay 4, right of the aisle, nearer the entrance end, facing the far end; its window seat is at the wall, its aisle seat at the aisle."
+  },
+  {
+   "id": "bay4-right-far-bench",
+   "kind": "object",
+   "description": "Two-seat bench of bay 4, right of the aisle, nearer the far end, facing the entrance end, across 0.75 m of legroom from bay 4 right entrance-end bench."
+  },
+  {
+   "id": "bay4-aisle-spot",
+   "kind": "zone",
+   "description": "Standing spot in the central aisle beside bay 4, between its four benches."
+  },
+  {
+   "id": "bay5-left-entrance-bench",
+   "kind": "object",
+   "description": "Three-seat bench of bay 5, left of the aisle, nearer the entrance end, facing the far end; its window seat is at the wall, its aisle seat at the aisle."
+  },
+  {
+   "id": "bay5-left-far-bench",
+   "kind": "object",
+   "description": "Three-seat bench of bay 5, left of the aisle, nearer the far end, facing the entrance end, across 0.75 m of legroom from bay 5 left entrance-end bench."
+  },
+  {
+   "id": "bay5-right-entrance-bench",
+   "kind": "object",
+   "description": "Two-seat bench of bay 5, right of the aisle, nearer the entrance end, facing the far end; its window seat is at the wall, its aisle seat at the aisle."
+  },
+  {
+   "id": "bay5-right-far-bench",
+   "kind": "object",
+   "description": "Two-seat bench of bay 5, right of the aisle, nearer the far end, facing the entrance end, across 0.75 m of legroom from bay 5 right entrance-end bench."
+  },
+  {
+   "id": "bay5-aisle-spot",
+   "kind": "zone",
+   "description": "Standing spot in the central aisle beside bay 5, between its four benches."
+  },
+  {
+   "id": "bay6-left-entrance-bench",
+   "kind": "object",
+   "description": "Three-seat bench of bay 6, left of the aisle, nearer the entrance end, facing the far end; its window seat is at the wall, its aisle seat at the aisle."
+  },
+  {
+   "id": "bay6-left-far-bench",
+   "kind": "object",
+   "description": "Three-seat bench of bay 6, left of the aisle, nearer the far end, facing the entrance end, across 0.75 m of legroom from bay 6 left entrance-end bench."
+  },
+  {
+   "id": "bay6-right-entrance-bench",
+   "kind": "object",
+   "description": "Two-seat bench of bay 6, right of the aisle, nearer the entrance end, facing the far end; its window seat is at the wall, its aisle seat at the aisle."
+  },
+  {
+   "id": "bay6-right-far-bench",
+   "kind": "object",
+   "description": "Two-seat bench of bay 6, right of the aisle, nearer the far end, facing the entrance end, across 0.75 m of legroom from bay 6 right entrance-end bench."
+  },
+  {
+   "id": "bay6-aisle-spot",
+   "kind": "zone",
+   "description": "Standing spot in the central aisle beside bay 6, between its four benches."
+  },
+  {
+   "id": "bay7-left-entrance-bench",
+   "kind": "object",
+   "description": "Three-seat bench of bay 7, left of the aisle, nearer the entrance end, facing the far end; its window seat is at the wall, its aisle seat at the aisle."
+  },
+  {
+   "id": "bay7-left-far-bench",
+   "kind": "object",
+   "description": "Three-seat bench of bay 7, left of the aisle, nearer the far end, facing the entrance end, across 0.75 m of legroom from bay 7 left entrance-end bench."
+  },
+  {
+   "id": "bay7-right-entrance-bench",
+   "kind": "object",
+   "description": "Two-seat bench of bay 7, right of the aisle, nearer the entrance end, facing the far end; its window seat is at the wall, its aisle seat at the aisle."
+  },
+  {
+   "id": "bay7-right-far-bench",
+   "kind": "object",
+   "description": "Two-seat bench of bay 7, right of the aisle, nearer the far end, facing the entrance end, across 0.75 m of legroom from bay 7 right entrance-end bench."
+  },
+  {
+   "id": "bay7-aisle-spot",
+   "kind": "zone",
+   "description": "Standing spot in the central aisle beside bay 7, between its four benches."
+  },
+  {
+   "id": "bay8-left-entrance-bench",
+   "kind": "object",
+   "description": "Three-seat bench of bay 8, left of the aisle, nearer the entrance end, facing the far end; its window seat is at the wall, its aisle seat at the aisle."
+  },
+  {
+   "id": "bay8-left-far-bench",
+   "kind": "object",
+   "description": "Three-seat bench of bay 8, left of the aisle, nearer the far end, facing the entrance end, across 0.75 m of legroom from bay 8 left entrance-end bench."
+  },
+  {
+   "id": "bay8-right-entrance-bench",
+   "kind": "object",
+   "description": "Two-seat bench of bay 8, right of the aisle, nearer the entrance end, facing the far end; its window seat is at the wall, its aisle seat at the aisle."
+  },
+  {
+   "id": "bay8-right-far-bench",
+   "kind": "object",
+   "description": "Two-seat bench of bay 8, right of the aisle, nearer the far end, facing the entrance end, across 0.75 m of legroom from bay 8 right entrance-end bench."
+  },
+  {
+   "id": "bay8-aisle-spot",
+   "kind": "zone",
+   "description": "Standing spot in the central aisle beside bay 8, between its four benches."
+  },
+  {
+   "id": "bay9-left-entrance-bench",
+   "kind": "object",
+   "description": "Three-seat bench of bay 9, left of the aisle, nearer the entrance end, facing the far end; its window seat is at the wall, its aisle seat at the aisle."
+  },
+  {
+   "id": "bay9-left-far-bench",
+   "kind": "object",
+   "description": "Three-seat bench of bay 9, left of the aisle, nearer the far end, facing the entrance end, across 0.75 m of legroom from bay 9 left entrance-end bench."
+  },
+  {
+   "id": "bay9-right-entrance-bench",
+   "kind": "object",
+   "description": "Two-seat bench of bay 9, right of the aisle, nearer the entrance end, facing the far end; its window seat is at the wall, its aisle seat at the aisle."
+  },
+  {
+   "id": "bay9-right-far-bench",
+   "kind": "object",
+   "description": "Two-seat bench of bay 9, right of the aisle, nearer the far end, facing the entrance end, across 0.75 m of legroom from bay 9 right entrance-end bench."
+  },
+  {
+   "id": "bay9-aisle-spot",
+   "kind": "zone",
+   "description": "Standing spot in the central aisle beside bay 9, between its four benches."
+  },
+  {
+   "id": "bay1-left-window",
+   "kind": "object",
+   "description": "Window of bay 1 in the left wall, between its two benches."
+  },
+  {
+   "id": "bay2-left-window",
+   "kind": "object",
+   "description": "Window of bay 2 in the left wall, between its two benches."
+  },
+  {
+   "id": "bay3-left-window",
+   "kind": "object",
+   "description": "Window of bay 3 in the left wall, between its two benches."
+  },
+  {
+   "id": "bay4-left-window",
+   "kind": "object",
+   "description": "Window of bay 4 in the left wall, between its two benches."
+  },
+  {
+   "id": "bay5-left-window",
+   "kind": "object",
+   "description": "Window of bay 5 in the left wall, between its two benches."
+  },
+  {
+   "id": "bay6-left-window",
+   "kind": "object",
+   "description": "Window of bay 6 in the left wall, between its two benches."
+  },
+  {
+   "id": "bay7-left-window",
+   "kind": "object",
+   "description": "Window of bay 7 in the left wall, between its two benches."
+  },
+  {
+   "id": "bay8-left-window",
+   "kind": "object",
+   "description": "Window of bay 8 in the left wall, between its two benches."
+  },
+  {
+   "id": "bay9-left-window",
+   "kind": "object",
+   "description": "Window of bay 9 in the left wall, between its two benches."
+  },
+  {
+   "id": "left-luggage-rack",
+   "kind": "object",
+   "description": "Overhead luggage rack along the left wall above the benches."
+  },
+  {
+   "id": "bay1-right-window",
+   "kind": "object",
+   "description": "Window of bay 1 in the right wall, between its two benches."
+  },
+  {
+   "id": "bay2-right-window",
+   "kind": "object",
+   "description": "Window of bay 2 in the right wall, between its two benches."
+  },
+  {
+   "id": "bay3-right-window",
+   "kind": "object",
+   "description": "Window of bay 3 in the right wall, between its two benches."
+  },
+  {
+   "id": "bay4-right-window",
+   "kind": "object",
+   "description": "Window of bay 4 in the right wall, between its two benches."
+  },
+  {
+   "id": "bay5-right-window",
+   "kind": "object",
+   "description": "Window of bay 5 in the right wall, between its two benches."
+  },
+  {
+   "id": "bay6-right-window",
+   "kind": "object",
+   "description": "Window of bay 6 in the right wall, between its two benches."
+  },
+  {
+   "id": "bay7-right-window",
+   "kind": "object",
+   "description": "Window of bay 7 in the right wall, between its two benches."
+  },
+  {
+   "id": "bay8-right-window",
+   "kind": "object",
+   "description": "Window of bay 8 in the right wall, between its two benches."
+  },
+  {
+   "id": "bay9-right-window",
+   "kind": "object",
+   "description": "Window of bay 9 in the right wall, between its two benches."
+  },
+  {
+   "id": "right-luggage-rack",
+   "kind": "object",
+   "description": "Overhead luggage rack along the right wall above the benches."
+  },
+  {
+   "id": "ceiling-light-strip",
+   "kind": "object",
+   "description": "Light strip along the ceiling above the aisle."
+  },
+  {
+   "id": "entrance-door-spot",
+   "kind": "zone",
+   "description": "Standing spot just inside the entrance end door, at the head of the aisle."
+  },
+  {
+   "id": "far-door-spot",
+   "kind": "zone",
+   "description": "Standing spot at the foot of the aisle before the far end door."
+  }
+ ]
+}

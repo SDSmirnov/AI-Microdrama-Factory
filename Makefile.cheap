@@ -1,0 +1,21 @@
+NOVEL           ?= s01e001.txt
+TARGET_LANGUAGE ?= English
+BOOK           ?= $(NOVEL)
+BOOK_OUT       ?= book-split
+SEASON         ?= 1
+STYLE          ?= action_movie_16_9_wide/
+SCENE          ?= all
+PANEL          ?= all
+LLM            ?= openrouter
+PROVIDER       ?= grok-openrouter
+AI_QA_MODEL    ?= deepseek/deepseek-v4.1-flash-1214
+AI_TEXT_MODEL  ?= deepseek/deepseek-v4.1-flash-1214
+AI_IMAGE_MODEL ?= meta/muse-image-2
+AI_VIDEO_MODEL ?= alibaba/wan-3.0
+AI_TTS_MODEL   ?= google/gemini-3.8-flash-tts
+THRESHOLD      ?= 7
+ROOM_THRESHOLD ?= 6
+MAX_ATTEMPTS   ?= 2
+AR             ?= 16:9
+
+include Makefile.base

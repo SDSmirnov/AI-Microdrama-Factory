@@ -1,0 +1,194 @@
+{
+ "room_m": [
+  40,
+  55
+ ],
+ "room_height_m": 6.0,
+ "station": [
+  0.5,
+  0.12
+ ],
+ "objects": [
+  {
+   "id": "rooftop-slate-deck",
+   "label": "Weathered Slate Roof Deck",
+   "x": 0.5,
+   "y": 0.08,
+   "z": 0.0,
+   "width_x": 0.175,
+   "depth_y": 0.15,
+   "facing_degrees_y": -1,
+   "height_m": 0.05
+  },
+  {
+   "id": "front-brick-parapet",
+   "label": "Street-Facing Brick and Granite Parapet",
+   "x": 0.5,
+   "y": 0.156,
+   "z": 0.08,
+   "width_x": 0.175,
+   "depth_y": 0.01,
+   "facing_degrees_y": 0,
+   "height_m": 1.0
+  },
+  {
+   "id": "left-party-parapet",
+   "label": "Image-Left Brick Party Parapet",
+   "x": 0.412,
+   "y": 0.08,
+   "z": 0.05,
+   "width_x": 0.01,
+   "depth_y": 0.15,
+   "facing_degrees_y": 90,
+   "height_m": 0.6
+  },
+  {
+   "id": "right-party-parapet",
+   "label": "Image-Right Brick Party Parapet",
+   "x": 0.588,
+   "y": 0.08,
+   "z": 0.05,
+   "width_x": 0.01,
+   "depth_y": 0.15,
+   "facing_degrees_y": 270,
+   "height_m": 0.6
+  },
+  {
+   "id": "rear-roof-parapet",
+   "label": "Rear Rooftop Parapet",
+   "x": 0.5,
+   "y": 0.01,
+   "z": 0.05,
+   "width_x": 0.175,
+   "depth_y": 0.01,
+   "facing_degrees_y": 180,
+   "height_m": 0.6
+  },
+  {
+   "id": "adjacent-left-rooftop",
+   "label": "Adjacent Image-Left Rooftop",
+   "x": 0.25,
+   "y": 0.08,
+   "z": 0.0,
+   "width_x": 0.32,
+   "depth_y": 0.15,
+   "facing_degrees_y": -1,
+   "height_m": 0.5
+  },
+  {
+   "id": "adjacent-right-rooftop",
+   "label": "Adjacent Image-Right Rooftop",
+   "x": 0.75,
+   "y": 0.08,
+   "z": 0.0,
+   "width_x": 0.32,
+   "depth_y": 0.15,
+   "facing_degrees_y": -1,
+   "height_m": 0.5
+  },
+  {
+   "id": "oconnell-street-chasm",
+   "label": "O'Connell Street Gap",
+   "x": 0.5,
+   "y": 0.56,
+   "z": 0.0,
+   "width_x": 1.0,
+   "depth_y": 0.8,
+   "facing_degrees_y": -1,
+   "height_m": 0.1
+  },
+  {
+   "id": "opposite-facade-left",
+   "label": "Opposite Masonry Facade Left",
+   "x": 0.22,
+   "y": 0.96,
+   "z": 0.2,
+   "width_x": 0.42,
+   "depth_y": 0.08,
+   "facing_degrees_y": 0,
+   "height_m": 2.5
+  },
+  {
+   "id": "opposite-facade-right",
+   "label": "Opposite Masonry Facade Right",
+   "x": 0.78,
+   "y": 0.96,
+   "z": 0.2,
+   "width_x": 0.42,
+   "depth_y": 0.08,
+   "facing_degrees_y": 0,
+   "height_m": 2.5
+  },
+  {
+   "id": "opposite-left-chimneys",
+   "label": "Opposite Left Chimneys",
+   "x": 0.25,
+   "y": 0.96,
+   "z": 0.55,
+   "width_x": 0.25,
+   "depth_y": 0.03,
+   "facing_degrees_y": 0,
+   "height_m": 1.8
+  },
+  {
+   "id": "opposite-right-chimneys",
+   "label": "Opposite Right Chimneys",
+   "x": 0.76,
+   "y": 0.96,
+   "z": 0.55,
+   "width_x": 0.25,
+   "depth_y": 0.03,
+   "facing_degrees_y": 0,
+   "height_m": 1.8
+  },
+  {
+   "id": "far-city-gap",
+   "label": "Central Skyline Gap",
+   "x": 0.5,
+   "y": 0.99,
+   "z": 0.25,
+   "width_x": 0.14,
+   "depth_y": 0.02,
+   "facing_degrees_y": 0,
+   "height_m": 2.0
+  }
+ ],
+ "zones": [
+  {
+   "id": "crawling-deck-zone",
+   "label": "Clear Roof Deck Zone",
+   "x": 0.5,
+   "y": 0.13
+  },
+  {
+   "id": "parapet-firing-line",
+   "label": "Front Parapet Shelf",
+   "x": 0.5,
+   "y": 0.15
+  },
+  {
+   "id": "left-party-edge",
+   "label": "Image-Left Party Parapet Edge",
+   "x": 0.42,
+   "y": 0.11
+  },
+  {
+   "id": "right-party-edge",
+   "label": "Image-Right Party Parapet Edge",
+   "x": 0.58,
+   "y": 0.11
+  },
+  {
+   "id": "rear-deck-zone",
+   "label": "Rear Rooftop Zone",
+   "x": 0.5,
+   "y": 0.06
+  },
+  {
+   "id": "opposite-skyline-zone",
+   "label": "Opposite Rooftops and Skyline",
+   "x": 0.5,
+   "y": 0.96
+  }
+ ]
+}

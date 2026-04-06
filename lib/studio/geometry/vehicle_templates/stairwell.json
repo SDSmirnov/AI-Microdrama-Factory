@@ -1,0 +1,261 @@
+{
+ "name": "stairwell",
+ "kind": "building",
+ "match": [
+  "stairwell",
+  "stair well",
+  "back stairs",
+  "service stairs",
+  "fire stairs",
+  "emergency stairs",
+  "лестничн",
+  "подъезд",
+  "lestnichnaya",
+  "podezd",
+  "podyezd"
+ ],
+ "description": "One storey of a dog-leg stairwell, 2.7 m wide, 5.8 m deep, 3.0 m from floor to floor; every storey is the same. A 1.6 m floor landing at the storey door, a flat door in each side wall; from it a flight of nine steps climbs along the left wall to a half landing 1.5 m up across the far wall under a window; a second flight climbs back along the right wall to the opening over the floor landing, where the next storey begins; a 0.2 m well between the flights, railings on their well sides.",
+ "anchor_points": {
+  "axes": "x: image-left→image-right from the entrance; y: entrance→far wall; z: floor→ceiling (fraction of room height)",
+  "room_m": [
+   2.7,
+   5.8
+  ],
+  "room_height_m": 3.0,
+  "objects": [
+   {
+    "id": "storey-door",
+    "label": "Storey door",
+    "x": 0.5,
+    "y": 0.0017,
+    "z": 0.3417,
+    "width_x": 0.3333,
+    "depth_y": 0.0034,
+    "facing_degrees_y": 180,
+    "height_m": 2.05,
+    "notes": "Door off the floor landing into this storey's corridor (in the basement the cellar door, on the ground floor the street door); the camera of the long view stands in it.",
+    "hinge_side": "x0",
+    "opens": "outward",
+    "leaf_state": "closed"
+   },
+   {
+    "id": "left-flat-door",
+    "label": "Left flat door",
+    "x": 0.0037,
+    "y": 0.1379,
+    "z": 0.3417,
+    "width_x": 0.0074,
+    "depth_y": 0.1552,
+    "facing_degrees_y": 90,
+    "height_m": 2.05,
+    "notes": "Door of a flat in the left wall of the floor landing.",
+    "hinge_side": "y0",
+    "opens": "outward",
+    "leaf_state": "closed"
+   },
+   {
+    "id": "right-flat-door",
+    "label": "Right flat door",
+    "x": 0.9963,
+    "y": 0.1379,
+    "z": 0.3417,
+    "width_x": 0.0074,
+    "depth_y": 0.1552,
+    "facing_degrees_y": 270,
+    "height_m": 2.05,
+    "notes": "Door of a flat in the right wall of the floor landing.",
+    "hinge_side": "y0",
+    "opens": "outward",
+    "leaf_state": "closed"
+   },
+   {
+    "id": "lower-stair-flight",
+    "label": "Lower stair flight",
+    "x": 0.2315,
+    "y": 0.5,
+    "z": 0.25,
+    "width_x": 0.463,
+    "depth_y": 0.4483,
+    "facing_degrees_y": 0,
+    "height_m": 1.5,
+    "notes": "Flight of nine steps along the left wall, its foot at the floor landing, climbing 1.5 m toward the far wall to the half landing; a railing on its well side."
+   },
+   {
+    "id": "half-landing-platform",
+    "label": "Half landing",
+    "x": 0.5,
+    "y": 0.8621,
+    "z": 0.25,
+    "width_x": 1.0,
+    "depth_y": 0.2759,
+    "facing_degrees_y": -1,
+    "height_m": 1.5,
+    "notes": "Half landing across the far wall, 1.5 m up, between the two flights."
+   },
+   {
+    "id": "upper-stair-flight",
+    "label": "Upper stair flight",
+    "x": 0.7685,
+    "y": 0.5,
+    "z": 0.75,
+    "width_x": 0.463,
+    "depth_y": 0.4483,
+    "facing_degrees_y": 180,
+    "height_m": 1.5,
+    "notes": "Flight of nine steps along the right wall, its foot at the half landing, climbing 1.5 m back toward the entrance to the opening in the ceiling over the floor landing, where the next storey begins; a railing on its well side."
+   },
+   {
+    "id": "stair-window",
+    "label": "Stair window",
+    "x": 0.5,
+    "y": 0.9983,
+    "z": 0.8,
+    "width_x": 0.4444,
+    "depth_y": 0.0034,
+    "facing_degrees_y": 0,
+    "height_m": 0.9,
+    "notes": "Window in the far wall over the half landing, its sill 0.45 m above the landing."
+   },
+   {
+    "id": "wall-radiator",
+    "label": "Wall radiator",
+    "x": 0.5,
+    "y": 0.9879,
+    "z": 0.6167,
+    "width_x": 0.3704,
+    "depth_y": 0.0172,
+    "facing_degrees_y": 0,
+    "height_m": 0.5,
+    "notes": "Cast-iron radiator under the window, standing on the half landing."
+   },
+   {
+    "id": "ceiling-lamp",
+    "label": "Ceiling lamp",
+    "x": 0.5,
+    "y": 0.1379,
+    "z": 0.9833,
+    "width_x": 0.1111,
+    "depth_y": 0.0517,
+    "facing_degrees_y": -1,
+    "height_m": 0.1,
+    "notes": "Lamp on the ceiling over the floor landing.",
+    "placement": "ceiling"
+   },
+   {
+    "id": "storey-sign",
+    "label": "Storey sign",
+    "x": 0.7778,
+    "y": 0.0017,
+    "z": 0.55,
+    "width_x": 0.1111,
+    "depth_y": 0.0034,
+    "facing_degrees_y": 180,
+    "height_m": 0.3,
+    "notes": "Small storey-number plate on the entrance wall beside the storey door."
+   }
+  ],
+  "zones": [
+   {
+    "id": "floor-landing",
+    "label": "Floor landing",
+    "x": 0.5,
+    "y": 0.1379
+   },
+   {
+    "id": "lower-flight-steps",
+    "label": "Lower flight steps",
+    "x": 0.2315,
+    "y": 0.5
+   },
+   {
+    "id": "half-landing",
+    "label": "Half landing",
+    "x": 0.5,
+    "y": 0.8621
+   },
+   {
+    "id": "upper-flight-steps",
+    "label": "Upper flight steps",
+    "x": 0.7685,
+    "y": 0.5
+   }
+  ]
+ },
+ "room_vocabulary": [
+  {
+   "id": "stairwell",
+   "kind": "room-wide",
+   "description": "The stairwell itself, one storey of it: 2.7 x 5.8 m, 3.0 m from floor to floor, the flights of the storeys above and below seen through the well."
+  },
+  {
+   "id": "storey-door",
+   "kind": "object",
+   "description": "Door off the floor landing into this storey's corridor (in the basement the cellar door, on the ground floor the street door); the camera of the long view stands in it."
+  },
+  {
+   "id": "left-flat-door",
+   "kind": "object",
+   "description": "Door of a flat in the left wall of the floor landing."
+  },
+  {
+   "id": "right-flat-door",
+   "kind": "object",
+   "description": "Door of a flat in the right wall of the floor landing."
+  },
+  {
+   "id": "lower-stair-flight",
+   "kind": "object",
+   "description": "The flight up from the floor landing to the half landing, along the left wall; going down, the last flight before this storey."
+  },
+  {
+   "id": "half-landing-platform",
+   "kind": "object",
+   "description": "The half landing between storeys, across the far wall under the window."
+  },
+  {
+   "id": "upper-stair-flight",
+   "kind": "object",
+   "description": "The flight from the half landing up to the next storey, along the right wall; going down from the storey above, the first flight of this one."
+  },
+  {
+   "id": "stair-window",
+   "kind": "object",
+   "description": "Window lighting the stairwell from the far wall over the half landing."
+  },
+  {
+   "id": "wall-radiator",
+   "kind": "object",
+   "description": "Radiator under the stair window on the half landing."
+  },
+  {
+   "id": "ceiling-lamp",
+   "kind": "object",
+   "description": "Lamp over the floor landing."
+  },
+  {
+   "id": "storey-sign",
+   "kind": "object",
+   "description": "Plate beside the storey door; it carries the number of the storey a shot is on, blank in the empty views."
+  },
+  {
+   "id": "floor-landing",
+   "kind": "zone",
+   "description": "Standing spot on the floor landing between the storey door and the flat doors."
+  },
+  {
+   "id": "lower-flight-steps",
+   "kind": "zone",
+   "description": "On the steps of the lower flight, halfway."
+  },
+  {
+   "id": "half-landing",
+   "kind": "zone",
+   "description": "Standing spot on the half landing by the window."
+  },
+  {
+   "id": "upper-flight-steps",
+   "kind": "zone",
+   "description": "On the steps of the upper flight, halfway."
+  }
+ ]
+}

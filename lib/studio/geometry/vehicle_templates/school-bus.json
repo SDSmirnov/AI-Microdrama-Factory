@@ -1,0 +1,524 @@
+{
+ "name": "school-bus",
+ "match": [
+  "school bus",
+  "школьн"
+ ],
+ "description": "Passenger saloon of a school bus, 2.3 m wide, 9.0 m long from the partition behind the driver to the back wall, 1.9 m to the ceiling. 10 rows of forward-facing seats, 2+2 across, either side of an aisle; 1 passenger door in the right wall, an emergency door in the back wall; windows along both walls.",
+ "anchor_points": {
+  "axes": "x: image-left→image-right from the entrance; y: entrance→far wall; z: floor→ceiling (fraction of room height)",
+  "room_m": [
+   2.3,
+   9.0
+  ],
+  "room_height_m": 1.9,
+  "objects": [
+   {
+    "id": "cab-opening",
+    "label": "Cab opening",
+    "x": 0.5,
+    "y": 0.0011,
+    "z": 0.5132,
+    "width_x": 0.3043,
+    "depth_y": 0.0022,
+    "facing_degrees_y": 180,
+    "height_m": 1.95,
+    "notes": "Opening in the partition behind the driver's cab, at the head of the aisle.",
+    "opens": "none",
+    "leaf_state": "open"
+   },
+   {
+    "id": "front-door",
+    "label": "Front door",
+    "x": 0.9957,
+    "y": 0.0556,
+    "z": 0.5132,
+    "width_x": 0.0087,
+    "depth_y": 0.0889,
+    "facing_degrees_y": 270,
+    "height_m": 1.95,
+    "notes": "Passenger door in the right wall, 0.8 m wide.",
+    "opens": "bifold",
+    "leaf_state": "closed"
+   },
+   {
+    "id": "rear-emergency-door",
+    "label": "Rear emergency door",
+    "x": 0.5,
+    "y": 0.9989,
+    "z": 0.5132,
+    "width_x": 0.3043,
+    "depth_y": 0.0022,
+    "facing_degrees_y": 0,
+    "height_m": 1.95,
+    "notes": "Emergency door in the back wall at the end of the aisle.",
+    "opens": "outward",
+    "leaf_state": "closed"
+   },
+   {
+    "id": "row1-left-seats",
+    "label": "Row 1 left seats",
+    "x": 0.1848,
+    "y": 0.0917,
+    "z": 0.2763,
+    "width_x": 0.3696,
+    "depth_y": 0.05,
+    "facing_degrees_y": 0,
+    "height_m": 1.05,
+    "notes": "Two forward-facing seats by the left wall, row 1 from the front."
+   },
+   {
+    "id": "row2-left-seats",
+    "label": "Row 2 left seats",
+    "x": 0.1848,
+    "y": 0.1806,
+    "z": 0.2763,
+    "width_x": 0.3696,
+    "depth_y": 0.05,
+    "facing_degrees_y": 0,
+    "height_m": 1.05,
+    "notes": "Two forward-facing seats by the left wall, row 2 from the front."
+   },
+   {
+    "id": "row2-right-seats",
+    "label": "Row 2 right seats",
+    "x": 0.8152,
+    "y": 0.1806,
+    "z": 0.2763,
+    "width_x": 0.3696,
+    "depth_y": 0.05,
+    "facing_degrees_y": 0,
+    "height_m": 1.05,
+    "notes": "Two forward-facing seats by the right wall, row 2 from the front."
+   },
+   {
+    "id": "row3-left-seats",
+    "label": "Row 3 left seats",
+    "x": 0.1848,
+    "y": 0.2694,
+    "z": 0.2763,
+    "width_x": 0.3696,
+    "depth_y": 0.05,
+    "facing_degrees_y": 0,
+    "height_m": 1.05,
+    "notes": "Two forward-facing seats by the left wall, row 3 from the front."
+   },
+   {
+    "id": "row3-right-seats",
+    "label": "Row 3 right seats",
+    "x": 0.8152,
+    "y": 0.2694,
+    "z": 0.2763,
+    "width_x": 0.3696,
+    "depth_y": 0.05,
+    "facing_degrees_y": 0,
+    "height_m": 1.05,
+    "notes": "Two forward-facing seats by the right wall, row 3 from the front."
+   },
+   {
+    "id": "row4-left-seats",
+    "label": "Row 4 left seats",
+    "x": 0.1848,
+    "y": 0.3583,
+    "z": 0.2763,
+    "width_x": 0.3696,
+    "depth_y": 0.05,
+    "facing_degrees_y": 0,
+    "height_m": 1.05,
+    "notes": "Two forward-facing seats by the left wall, row 4 from the front."
+   },
+   {
+    "id": "row4-right-seats",
+    "label": "Row 4 right seats",
+    "x": 0.8152,
+    "y": 0.3583,
+    "z": 0.2763,
+    "width_x": 0.3696,
+    "depth_y": 0.05,
+    "facing_degrees_y": 0,
+    "height_m": 1.05,
+    "notes": "Two forward-facing seats by the right wall, row 4 from the front."
+   },
+   {
+    "id": "row5-left-seats",
+    "label": "Row 5 left seats",
+    "x": 0.1848,
+    "y": 0.4472,
+    "z": 0.2763,
+    "width_x": 0.3696,
+    "depth_y": 0.05,
+    "facing_degrees_y": 0,
+    "height_m": 1.05,
+    "notes": "Two forward-facing seats by the left wall, row 5 from the front."
+   },
+   {
+    "id": "row5-right-seats",
+    "label": "Row 5 right seats",
+    "x": 0.8152,
+    "y": 0.4472,
+    "z": 0.2763,
+    "width_x": 0.3696,
+    "depth_y": 0.05,
+    "facing_degrees_y": 0,
+    "height_m": 1.05,
+    "notes": "Two forward-facing seats by the right wall, row 5 from the front."
+   },
+   {
+    "id": "row6-left-seats",
+    "label": "Row 6 left seats",
+    "x": 0.1848,
+    "y": 0.5361,
+    "z": 0.2763,
+    "width_x": 0.3696,
+    "depth_y": 0.05,
+    "facing_degrees_y": 0,
+    "height_m": 1.05,
+    "notes": "Two forward-facing seats by the left wall, row 6 from the front."
+   },
+   {
+    "id": "row6-right-seats",
+    "label": "Row 6 right seats",
+    "x": 0.8152,
+    "y": 0.5361,
+    "z": 0.2763,
+    "width_x": 0.3696,
+    "depth_y": 0.05,
+    "facing_degrees_y": 0,
+    "height_m": 1.05,
+    "notes": "Two forward-facing seats by the right wall, row 6 from the front."
+   },
+   {
+    "id": "row7-left-seats",
+    "label": "Row 7 left seats",
+    "x": 0.1848,
+    "y": 0.625,
+    "z": 0.2763,
+    "width_x": 0.3696,
+    "depth_y": 0.05,
+    "facing_degrees_y": 0,
+    "height_m": 1.05,
+    "notes": "Two forward-facing seats by the left wall, row 7 from the front."
+   },
+   {
+    "id": "row7-right-seats",
+    "label": "Row 7 right seats",
+    "x": 0.8152,
+    "y": 0.625,
+    "z": 0.2763,
+    "width_x": 0.3696,
+    "depth_y": 0.05,
+    "facing_degrees_y": 0,
+    "height_m": 1.05,
+    "notes": "Two forward-facing seats by the right wall, row 7 from the front."
+   },
+   {
+    "id": "row8-left-seats",
+    "label": "Row 8 left seats",
+    "x": 0.1848,
+    "y": 0.7139,
+    "z": 0.2763,
+    "width_x": 0.3696,
+    "depth_y": 0.05,
+    "facing_degrees_y": 0,
+    "height_m": 1.05,
+    "notes": "Two forward-facing seats by the left wall, row 8 from the front."
+   },
+   {
+    "id": "row8-right-seats",
+    "label": "Row 8 right seats",
+    "x": 0.8152,
+    "y": 0.7139,
+    "z": 0.2763,
+    "width_x": 0.3696,
+    "depth_y": 0.05,
+    "facing_degrees_y": 0,
+    "height_m": 1.05,
+    "notes": "Two forward-facing seats by the right wall, row 8 from the front."
+   },
+   {
+    "id": "row9-left-seats",
+    "label": "Row 9 left seats",
+    "x": 0.1848,
+    "y": 0.8028,
+    "z": 0.2763,
+    "width_x": 0.3696,
+    "depth_y": 0.05,
+    "facing_degrees_y": 0,
+    "height_m": 1.05,
+    "notes": "Two forward-facing seats by the left wall, row 9 from the front."
+   },
+   {
+    "id": "row9-right-seats",
+    "label": "Row 9 right seats",
+    "x": 0.8152,
+    "y": 0.8028,
+    "z": 0.2763,
+    "width_x": 0.3696,
+    "depth_y": 0.05,
+    "facing_degrees_y": 0,
+    "height_m": 1.05,
+    "notes": "Two forward-facing seats by the right wall, row 9 from the front."
+   },
+   {
+    "id": "row10-left-seats",
+    "label": "Row 10 left seats",
+    "x": 0.1848,
+    "y": 0.8917,
+    "z": 0.2763,
+    "width_x": 0.3696,
+    "depth_y": 0.05,
+    "facing_degrees_y": 0,
+    "height_m": 1.05,
+    "notes": "Two forward-facing seats by the left wall, row 10 from the front."
+   },
+   {
+    "id": "row10-right-seats",
+    "label": "Row 10 right seats",
+    "x": 0.8152,
+    "y": 0.8917,
+    "z": 0.2763,
+    "width_x": 0.3696,
+    "depth_y": 0.05,
+    "facing_degrees_y": 0,
+    "height_m": 1.05,
+    "notes": "Two forward-facing seats by the right wall, row 10 from the front."
+   },
+   {
+    "id": "left-window-band",
+    "label": "Left window band",
+    "x": 0.0043,
+    "y": 0.5222,
+    "z": 0.7105,
+    "width_x": 0.0087,
+    "depth_y": 0.9111,
+    "facing_degrees_y": -1,
+    "height_m": 0.8,
+    "notes": "Windows along the left wall above the seats, between the pillars."
+   },
+   {
+    "id": "right-window-band",
+    "label": "Right window band",
+    "x": 0.9957,
+    "y": 0.5222,
+    "z": 0.7105,
+    "width_x": 0.0087,
+    "depth_y": 0.9111,
+    "facing_degrees_y": -1,
+    "height_m": 0.8,
+    "notes": "Windows along the right wall above the seats, between the pillars."
+   },
+   {
+    "id": "aisle-grab-rail",
+    "label": "Aisle overhead grab rail",
+    "x": 0.5,
+    "y": 0.4944,
+    "z": 0.8789,
+    "width_x": 0.0261,
+    "depth_y": 0.9444,
+    "facing_degrees_y": -1,
+    "height_m": 0.04,
+    "notes": "Horizontal grab rail along the ceiling over the aisle."
+   }
+  ],
+  "zones": [
+   {
+    "id": "front-door-spot",
+    "label": "Inside the front door",
+    "x": 0.587,
+    "y": 0.0556
+   },
+   {
+    "id": "aisle-row1-spot",
+    "label": "Aisle at row 1",
+    "x": 0.5,
+    "y": 0.0917
+   },
+   {
+    "id": "aisle-row3-spot",
+    "label": "Aisle at row 3",
+    "x": 0.5,
+    "y": 0.2694
+   },
+   {
+    "id": "aisle-row5-spot",
+    "label": "Aisle at row 5",
+    "x": 0.5,
+    "y": 0.4472
+   },
+   {
+    "id": "aisle-row7-spot",
+    "label": "Aisle at row 7",
+    "x": 0.5,
+    "y": 0.625
+   },
+   {
+    "id": "aisle-row9-spot",
+    "label": "Aisle at row 9",
+    "x": 0.5,
+    "y": 0.8028
+   }
+  ]
+ },
+ "room_vocabulary": [
+  {
+   "id": "school-bus",
+   "kind": "room-wide",
+   "description": "The saloon itself: 2.3 x 9.0 m, 1.9 m high."
+  },
+  {
+   "id": "cab-opening",
+   "kind": "object",
+   "description": "Opening in the partition behind the driver's cab, at the head of the aisle."
+  },
+  {
+   "id": "front-door",
+   "kind": "object",
+   "description": "Passenger door in the right wall, 0.8 m wide."
+  },
+  {
+   "id": "front-door-spot",
+   "kind": "zone",
+   "description": "Standing spot inside the front door, on the aisle."
+  },
+  {
+   "id": "rear-emergency-door",
+   "kind": "object",
+   "description": "Emergency door in the back wall at the end of the aisle."
+  },
+  {
+   "id": "row1-left-seats",
+   "kind": "object",
+   "description": "Two seats of row 1 from the front, left of the aisle, facing forward; the window seat at the wall, the aisle seat at the aisle."
+  },
+  {
+   "id": "aisle-row1-spot",
+   "kind": "zone",
+   "description": "Standing spot in the aisle beside row 1."
+  },
+  {
+   "id": "row2-left-seats",
+   "kind": "object",
+   "description": "Two seats of row 2 from the front, left of the aisle, facing forward; the window seat at the wall, the aisle seat at the aisle."
+  },
+  {
+   "id": "row2-right-seats",
+   "kind": "object",
+   "description": "Two seats of row 2 from the front, right of the aisle, facing forward; the window seat at the wall, the aisle seat at the aisle."
+  },
+  {
+   "id": "row3-left-seats",
+   "kind": "object",
+   "description": "Two seats of row 3 from the front, left of the aisle, facing forward; the window seat at the wall, the aisle seat at the aisle."
+  },
+  {
+   "id": "row3-right-seats",
+   "kind": "object",
+   "description": "Two seats of row 3 from the front, right of the aisle, facing forward; the window seat at the wall, the aisle seat at the aisle."
+  },
+  {
+   "id": "aisle-row3-spot",
+   "kind": "zone",
+   "description": "Standing spot in the aisle beside row 3."
+  },
+  {
+   "id": "row4-left-seats",
+   "kind": "object",
+   "description": "Two seats of row 4 from the front, left of the aisle, facing forward; the window seat at the wall, the aisle seat at the aisle."
+  },
+  {
+   "id": "row4-right-seats",
+   "kind": "object",
+   "description": "Two seats of row 4 from the front, right of the aisle, facing forward; the window seat at the wall, the aisle seat at the aisle."
+  },
+  {
+   "id": "row5-left-seats",
+   "kind": "object",
+   "description": "Two seats of row 5 from the front, left of the aisle, facing forward; the window seat at the wall, the aisle seat at the aisle."
+  },
+  {
+   "id": "row5-right-seats",
+   "kind": "object",
+   "description": "Two seats of row 5 from the front, right of the aisle, facing forward; the window seat at the wall, the aisle seat at the aisle."
+  },
+  {
+   "id": "aisle-row5-spot",
+   "kind": "zone",
+   "description": "Standing spot in the aisle beside row 5."
+  },
+  {
+   "id": "row6-left-seats",
+   "kind": "object",
+   "description": "Two seats of row 6 from the front, left of the aisle, facing forward; the window seat at the wall, the aisle seat at the aisle."
+  },
+  {
+   "id": "row6-right-seats",
+   "kind": "object",
+   "description": "Two seats of row 6 from the front, right of the aisle, facing forward; the window seat at the wall, the aisle seat at the aisle."
+  },
+  {
+   "id": "row7-left-seats",
+   "kind": "object",
+   "description": "Two seats of row 7 from the front, left of the aisle, facing forward; the window seat at the wall, the aisle seat at the aisle."
+  },
+  {
+   "id": "row7-right-seats",
+   "kind": "object",
+   "description": "Two seats of row 7 from the front, right of the aisle, facing forward; the window seat at the wall, the aisle seat at the aisle."
+  },
+  {
+   "id": "aisle-row7-spot",
+   "kind": "zone",
+   "description": "Standing spot in the aisle beside row 7."
+  },
+  {
+   "id": "row8-left-seats",
+   "kind": "object",
+   "description": "Two seats of row 8 from the front, left of the aisle, facing forward; the window seat at the wall, the aisle seat at the aisle."
+  },
+  {
+   "id": "row8-right-seats",
+   "kind": "object",
+   "description": "Two seats of row 8 from the front, right of the aisle, facing forward; the window seat at the wall, the aisle seat at the aisle."
+  },
+  {
+   "id": "row9-left-seats",
+   "kind": "object",
+   "description": "Two seats of row 9 from the front, left of the aisle, facing forward; the window seat at the wall, the aisle seat at the aisle."
+  },
+  {
+   "id": "row9-right-seats",
+   "kind": "object",
+   "description": "Two seats of row 9 from the front, right of the aisle, facing forward; the window seat at the wall, the aisle seat at the aisle."
+  },
+  {
+   "id": "aisle-row9-spot",
+   "kind": "zone",
+   "description": "Standing spot in the aisle beside row 9."
+  },
+  {
+   "id": "row10-left-seats",
+   "kind": "object",
+   "description": "Two seats of row 10 from the front, left of the aisle, facing forward; the window seat at the wall, the aisle seat at the aisle."
+  },
+  {
+   "id": "row10-right-seats",
+   "kind": "object",
+   "description": "Two seats of row 10 from the front, right of the aisle, facing forward; the window seat at the wall, the aisle seat at the aisle."
+  },
+  {
+   "id": "left-window-band",
+   "kind": "object",
+   "description": "Row of windows along the left wall."
+  },
+  {
+   "id": "right-window-band",
+   "kind": "object",
+   "description": "Row of windows along the right wall."
+  },
+  {
+   "id": "aisle-grab-rail",
+   "kind": "object",
+   "description": "Overhead grab rail along the aisle."
+  }
+ ]
+}

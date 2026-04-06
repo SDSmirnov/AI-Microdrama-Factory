@@ -1,0 +1,775 @@
+{
+ "name": "subway-carriage",
+ "match": [
+  "metro",
+  "метро",
+  "subway",
+  "underground train",
+  "tube train",
+  "metro car",
+  "subway car"
+ ],
+ "description": "Interior of a metro car, 2.6 m wide, 18.2 m long, 2.15 m to the ceiling. Four double-leaf sliding door pairs in each side wall, opposite each other; longitudinal benches along both side walls between the door pairs and short benches at both ends, all facing across the car; a vertical grab pole in the middle at each door pair, overhead grab rails along both sides, windows above the benches, closed end doors at both ends.",
+ "anchor_points": {
+  "axes": "x: image-left→image-right from the entrance; y: entrance→far wall; z: floor→ceiling (fraction of room height)",
+  "room_m": [
+   2.6,
+   18.2
+  ],
+  "room_height_m": 2.15,
+  "objects": [
+   {
+    "id": "entrance-end-door",
+    "label": "Entrance end door",
+    "x": 0.5,
+    "y": 0.0005,
+    "z": 0.4535,
+    "width_x": 0.2692,
+    "depth_y": 0.0011,
+    "facing_degrees_y": 180,
+    "height_m": 1.95,
+    "notes": "Hinged end door to the next car, closed to passengers; the camera of the long view stands in it.",
+    "opens": "outward",
+    "leaf_state": "closed"
+   },
+   {
+    "id": "far-end-door",
+    "label": "Far end door",
+    "x": 0.5,
+    "y": 0.9995,
+    "z": 0.4535,
+    "width_x": 0.2692,
+    "depth_y": 0.0011,
+    "facing_degrees_y": 0,
+    "height_m": 1.95,
+    "notes": "Hinged end door at the far end of the car to the next car, closed to passengers.",
+    "opens": "outward",
+    "leaf_state": "closed"
+   },
+   {
+    "id": "left-bench-end",
+    "label": "Left bench end",
+    "x": 0.0865,
+    "y": 0.0385,
+    "z": 0.2326,
+    "width_x": 0.1731,
+    "depth_y": 0.0659,
+    "facing_degrees_y": 90,
+    "height_m": 1.0,
+    "notes": "Longitudinal bench against the left wall, 2 seats; faces image right."
+   },
+   {
+    "id": "right-bench-end",
+    "label": "Right bench end",
+    "x": 0.9135,
+    "y": 0.0385,
+    "z": 0.2326,
+    "width_x": 0.1731,
+    "depth_y": 0.0659,
+    "facing_degrees_y": 270,
+    "height_m": 1.0,
+    "notes": "Longitudinal bench against the right wall, 2 seats; faces image left."
+   },
+   {
+    "id": "left-bench-a",
+    "label": "Left bench a",
+    "x": 0.0865,
+    "y": 0.2363,
+    "z": 0.2326,
+    "width_x": 0.1731,
+    "depth_y": 0.1978,
+    "facing_degrees_y": 90,
+    "height_m": 1.0,
+    "notes": "Longitudinal bench against the left wall, 7 seats; faces image right."
+   },
+   {
+    "id": "right-bench-a",
+    "label": "Right bench a",
+    "x": 0.9135,
+    "y": 0.2363,
+    "z": 0.2326,
+    "width_x": 0.1731,
+    "depth_y": 0.1978,
+    "facing_degrees_y": 270,
+    "height_m": 1.0,
+    "notes": "Longitudinal bench against the right wall, 7 seats; faces image left."
+   },
+   {
+    "id": "left-bench-b",
+    "label": "Left bench b",
+    "x": 0.0865,
+    "y": 0.5,
+    "z": 0.2326,
+    "width_x": 0.1731,
+    "depth_y": 0.1978,
+    "facing_degrees_y": 90,
+    "height_m": 1.0,
+    "notes": "Longitudinal bench against the left wall, 7 seats; faces image right."
+   },
+   {
+    "id": "right-bench-b",
+    "label": "Right bench b",
+    "x": 0.9135,
+    "y": 0.5,
+    "z": 0.2326,
+    "width_x": 0.1731,
+    "depth_y": 0.1978,
+    "facing_degrees_y": 270,
+    "height_m": 1.0,
+    "notes": "Longitudinal bench against the right wall, 7 seats; faces image left."
+   },
+   {
+    "id": "left-bench-c",
+    "label": "Left bench c",
+    "x": 0.0865,
+    "y": 0.7637,
+    "z": 0.2326,
+    "width_x": 0.1731,
+    "depth_y": 0.1978,
+    "facing_degrees_y": 90,
+    "height_m": 1.0,
+    "notes": "Longitudinal bench against the left wall, 7 seats; faces image right."
+   },
+   {
+    "id": "right-bench-c",
+    "label": "Right bench c",
+    "x": 0.9135,
+    "y": 0.7637,
+    "z": 0.2326,
+    "width_x": 0.1731,
+    "depth_y": 0.1978,
+    "facing_degrees_y": 270,
+    "height_m": 1.0,
+    "notes": "Longitudinal bench against the right wall, 7 seats; faces image left."
+   },
+   {
+    "id": "left-bench-far-end",
+    "label": "Left bench far-end",
+    "x": 0.0865,
+    "y": 0.9615,
+    "z": 0.2326,
+    "width_x": 0.1731,
+    "depth_y": 0.0659,
+    "facing_degrees_y": 90,
+    "height_m": 1.0,
+    "notes": "Longitudinal bench against the left wall, 2 seats; faces image right."
+   },
+   {
+    "id": "right-bench-far-end",
+    "label": "Right bench far-end",
+    "x": 0.9135,
+    "y": 0.9615,
+    "z": 0.2326,
+    "width_x": 0.1731,
+    "depth_y": 0.0659,
+    "facing_degrees_y": 270,
+    "height_m": 1.0,
+    "notes": "Longitudinal bench against the right wall, 2 seats; faces image left."
+   },
+   {
+    "id": "left-door-1",
+    "label": "Left side door 1",
+    "x": 0.0038,
+    "y": 0.1044,
+    "z": 0.4535,
+    "width_x": 0.0077,
+    "depth_y": 0.0659,
+    "facing_degrees_y": 90,
+    "height_m": 1.95,
+    "notes": "Double-leaf sliding passenger door 1 in the left wall.",
+    "opens": "sliding",
+    "leaf_state": "closed"
+   },
+   {
+    "id": "right-door-1",
+    "label": "Right side door 1",
+    "x": 0.9962,
+    "y": 0.1044,
+    "z": 0.4535,
+    "width_x": 0.0077,
+    "depth_y": 0.0659,
+    "facing_degrees_y": 270,
+    "height_m": 1.95,
+    "notes": "Double-leaf sliding passenger door 1 in the right wall.",
+    "opens": "sliding",
+    "leaf_state": "closed"
+   },
+   {
+    "id": "door-1-grab-post",
+    "label": "Door 1 grab post",
+    "x": 0.5,
+    "y": 0.1044,
+    "z": 0.5,
+    "width_x": 0.0231,
+    "depth_y": 0.0033,
+    "facing_degrees_y": -1,
+    "height_m": 2.15,
+    "notes": "Vertical floor-to-ceiling grab pole at the car centre between door pair 1."
+   },
+   {
+    "id": "left-door-2",
+    "label": "Left side door 2",
+    "x": 0.0038,
+    "y": 0.3681,
+    "z": 0.4535,
+    "width_x": 0.0077,
+    "depth_y": 0.0659,
+    "facing_degrees_y": 90,
+    "height_m": 1.95,
+    "notes": "Double-leaf sliding passenger door 2 in the left wall.",
+    "opens": "sliding",
+    "leaf_state": "closed"
+   },
+   {
+    "id": "right-door-2",
+    "label": "Right side door 2",
+    "x": 0.9962,
+    "y": 0.3681,
+    "z": 0.4535,
+    "width_x": 0.0077,
+    "depth_y": 0.0659,
+    "facing_degrees_y": 270,
+    "height_m": 1.95,
+    "notes": "Double-leaf sliding passenger door 2 in the right wall.",
+    "opens": "sliding",
+    "leaf_state": "closed"
+   },
+   {
+    "id": "door-2-grab-post",
+    "label": "Door 2 grab post",
+    "x": 0.5,
+    "y": 0.3681,
+    "z": 0.5,
+    "width_x": 0.0231,
+    "depth_y": 0.0033,
+    "facing_degrees_y": -1,
+    "height_m": 2.15,
+    "notes": "Vertical floor-to-ceiling grab pole at the car centre between door pair 2."
+   },
+   {
+    "id": "left-door-3",
+    "label": "Left side door 3",
+    "x": 0.0038,
+    "y": 0.6319,
+    "z": 0.4535,
+    "width_x": 0.0077,
+    "depth_y": 0.0659,
+    "facing_degrees_y": 90,
+    "height_m": 1.95,
+    "notes": "Double-leaf sliding passenger door 3 in the left wall.",
+    "opens": "sliding",
+    "leaf_state": "closed"
+   },
+   {
+    "id": "right-door-3",
+    "label": "Right side door 3",
+    "x": 0.9962,
+    "y": 0.6319,
+    "z": 0.4535,
+    "width_x": 0.0077,
+    "depth_y": 0.0659,
+    "facing_degrees_y": 270,
+    "height_m": 1.95,
+    "notes": "Double-leaf sliding passenger door 3 in the right wall.",
+    "opens": "sliding",
+    "leaf_state": "closed"
+   },
+   {
+    "id": "door-3-grab-post",
+    "label": "Door 3 grab post",
+    "x": 0.5,
+    "y": 0.6319,
+    "z": 0.5,
+    "width_x": 0.0231,
+    "depth_y": 0.0033,
+    "facing_degrees_y": -1,
+    "height_m": 2.15,
+    "notes": "Vertical floor-to-ceiling grab pole at the car centre between door pair 3."
+   },
+   {
+    "id": "left-door-4",
+    "label": "Left side door 4",
+    "x": 0.0038,
+    "y": 0.8956,
+    "z": 0.4535,
+    "width_x": 0.0077,
+    "depth_y": 0.0659,
+    "facing_degrees_y": 90,
+    "height_m": 1.95,
+    "notes": "Double-leaf sliding passenger door 4 in the left wall.",
+    "opens": "sliding",
+    "leaf_state": "closed"
+   },
+   {
+    "id": "right-door-4",
+    "label": "Right side door 4",
+    "x": 0.9962,
+    "y": 0.8956,
+    "z": 0.4535,
+    "width_x": 0.0077,
+    "depth_y": 0.0659,
+    "facing_degrees_y": 270,
+    "height_m": 1.95,
+    "notes": "Double-leaf sliding passenger door 4 in the right wall.",
+    "opens": "sliding",
+    "leaf_state": "closed"
+   },
+   {
+    "id": "door-4-grab-post",
+    "label": "Door 4 grab post",
+    "x": 0.5,
+    "y": 0.8956,
+    "z": 0.5,
+    "width_x": 0.0231,
+    "depth_y": 0.0033,
+    "facing_degrees_y": -1,
+    "height_m": 2.15,
+    "notes": "Vertical floor-to-ceiling grab pole at the car centre between door pair 4."
+   },
+   {
+    "id": "left-grab-rail",
+    "label": "Left overhead grab rail",
+    "x": 0.2212,
+    "y": 0.5,
+    "z": 0.8698,
+    "width_x": 0.0192,
+    "depth_y": 0.989,
+    "facing_degrees_y": -1,
+    "height_m": 0.04,
+    "notes": "Horizontal overhead grab rail running the car's length above the left benches' front edge."
+   },
+   {
+    "id": "left-window-end",
+    "label": "Left window end",
+    "x": 0.0038,
+    "y": 0.0385,
+    "z": 0.6395,
+    "width_x": 0.0077,
+    "depth_y": 0.0495,
+    "facing_degrees_y": -1,
+    "height_m": 0.75,
+    "notes": "Window in the left wall above bench end; tunnel wall outside."
+   },
+   {
+    "id": "left-window-a",
+    "label": "Left window a",
+    "x": 0.0038,
+    "y": 0.2363,
+    "z": 0.6395,
+    "width_x": 0.0077,
+    "depth_y": 0.1813,
+    "facing_degrees_y": -1,
+    "height_m": 0.75,
+    "notes": "Window in the left wall above bench a; tunnel wall outside."
+   },
+   {
+    "id": "left-window-b",
+    "label": "Left window b",
+    "x": 0.0038,
+    "y": 0.5,
+    "z": 0.6395,
+    "width_x": 0.0077,
+    "depth_y": 0.1813,
+    "facing_degrees_y": -1,
+    "height_m": 0.75,
+    "notes": "Window in the left wall above bench b; tunnel wall outside."
+   },
+   {
+    "id": "left-window-c",
+    "label": "Left window c",
+    "x": 0.0038,
+    "y": 0.7637,
+    "z": 0.6395,
+    "width_x": 0.0077,
+    "depth_y": 0.1813,
+    "facing_degrees_y": -1,
+    "height_m": 0.75,
+    "notes": "Window in the left wall above bench c; tunnel wall outside."
+   },
+   {
+    "id": "left-window-far-end",
+    "label": "Left window far-end",
+    "x": 0.0038,
+    "y": 0.9615,
+    "z": 0.6395,
+    "width_x": 0.0077,
+    "depth_y": 0.0495,
+    "facing_degrees_y": -1,
+    "height_m": 0.75,
+    "notes": "Window in the left wall above bench far-end; tunnel wall outside."
+   },
+   {
+    "id": "right-grab-rail",
+    "label": "Right overhead grab rail",
+    "x": 0.7788,
+    "y": 0.5,
+    "z": 0.8698,
+    "width_x": 0.0192,
+    "depth_y": 0.989,
+    "facing_degrees_y": -1,
+    "height_m": 0.04,
+    "notes": "Horizontal overhead grab rail running the car's length above the right benches' front edge."
+   },
+   {
+    "id": "right-window-end",
+    "label": "Right window end",
+    "x": 0.9962,
+    "y": 0.0385,
+    "z": 0.6395,
+    "width_x": 0.0077,
+    "depth_y": 0.0495,
+    "facing_degrees_y": -1,
+    "height_m": 0.75,
+    "notes": "Window in the right wall above bench end; tunnel wall outside."
+   },
+   {
+    "id": "right-window-a",
+    "label": "Right window a",
+    "x": 0.9962,
+    "y": 0.2363,
+    "z": 0.6395,
+    "width_x": 0.0077,
+    "depth_y": 0.1813,
+    "facing_degrees_y": -1,
+    "height_m": 0.75,
+    "notes": "Window in the right wall above bench a; tunnel wall outside."
+   },
+   {
+    "id": "right-window-b",
+    "label": "Right window b",
+    "x": 0.9962,
+    "y": 0.5,
+    "z": 0.6395,
+    "width_x": 0.0077,
+    "depth_y": 0.1813,
+    "facing_degrees_y": -1,
+    "height_m": 0.75,
+    "notes": "Window in the right wall above bench b; tunnel wall outside."
+   },
+   {
+    "id": "right-window-c",
+    "label": "Right window c",
+    "x": 0.9962,
+    "y": 0.7637,
+    "z": 0.6395,
+    "width_x": 0.0077,
+    "depth_y": 0.1813,
+    "facing_degrees_y": -1,
+    "height_m": 0.75,
+    "notes": "Window in the right wall above bench c; tunnel wall outside."
+   },
+   {
+    "id": "right-window-far-end",
+    "label": "Right window far-end",
+    "x": 0.9962,
+    "y": 0.9615,
+    "z": 0.6395,
+    "width_x": 0.0077,
+    "depth_y": 0.0495,
+    "facing_degrees_y": -1,
+    "height_m": 0.75,
+    "notes": "Window in the right wall above bench far-end; tunnel wall outside."
+   },
+   {
+    "id": "left-ceiling-light-strip",
+    "label": "Left ceiling light strip",
+    "x": 0.3077,
+    "y": 0.5,
+    "z": 0.9837,
+    "width_x": 0.0769,
+    "depth_y": 0.978,
+    "facing_degrees_y": -1,
+    "height_m": 0.05,
+    "notes": "Continuous ceiling light strip along the left half of the car."
+   },
+   {
+    "id": "right-ceiling-light-strip",
+    "label": "Right ceiling light strip",
+    "x": 0.6923,
+    "y": 0.5,
+    "z": 0.9837,
+    "width_x": 0.0769,
+    "depth_y": 0.978,
+    "facing_degrees_y": -1,
+    "height_m": 0.05,
+    "notes": "Continuous ceiling light strip along the right half of the car."
+   }
+  ],
+  "zones": [
+   {
+    "id": "door-1-spot",
+    "label": "At door pair 1",
+    "x": 0.5,
+    "y": 0.1319
+   },
+   {
+    "id": "door-2-spot",
+    "label": "At door pair 2",
+    "x": 0.5,
+    "y": 0.3956
+   },
+   {
+    "id": "door-3-spot",
+    "label": "At door pair 3",
+    "x": 0.5,
+    "y": 0.6593
+   },
+   {
+    "id": "door-4-spot",
+    "label": "At door pair 4",
+    "x": 0.5,
+    "y": 0.9231
+   },
+   {
+    "id": "aisle-a-spot",
+    "label": "Aisle at benches a",
+    "x": 0.5,
+    "y": 0.2363
+   },
+   {
+    "id": "aisle-b-spot",
+    "label": "Aisle at benches b",
+    "x": 0.5,
+    "y": 0.5
+   },
+   {
+    "id": "aisle-c-spot",
+    "label": "Aisle at benches c",
+    "x": 0.5,
+    "y": 0.7637
+   }
+  ]
+ },
+ "room_vocabulary": [
+  {
+   "id": "subway-carriage",
+   "kind": "room-wide",
+   "description": "The car itself: 2.6 x 18.2 m, 2.15 m high, lit by ceiling light strips."
+  },
+  {
+   "id": "entrance-end-door",
+   "kind": "object",
+   "description": "Hinged end door to the next car, closed to passengers; the camera of the long view stands in it."
+  },
+  {
+   "id": "far-end-door",
+   "kind": "object",
+   "description": "Hinged end door at the far end of the car to the next car, closed to passengers."
+  },
+  {
+   "id": "left-bench-end",
+   "kind": "object",
+   "description": "Short end longitudinal bench of 2 seats along the left wall, at the entrance end, facing across the car."
+  },
+  {
+   "id": "right-bench-end",
+   "kind": "object",
+   "description": "Short end longitudinal bench of 2 seats along the right wall, at the entrance end, facing across the car."
+  },
+  {
+   "id": "left-bench-a",
+   "kind": "object",
+   "description": "Long longitudinal bench of 7 seats along the left wall, between door pairs, facing across the car."
+  },
+  {
+   "id": "right-bench-a",
+   "kind": "object",
+   "description": "Long longitudinal bench of 7 seats along the right wall, between door pairs, facing across the car."
+  },
+  {
+   "id": "left-bench-b",
+   "kind": "object",
+   "description": "Long longitudinal bench of 7 seats along the left wall, between door pairs, facing across the car."
+  },
+  {
+   "id": "right-bench-b",
+   "kind": "object",
+   "description": "Long longitudinal bench of 7 seats along the right wall, between door pairs, facing across the car."
+  },
+  {
+   "id": "left-bench-c",
+   "kind": "object",
+   "description": "Long longitudinal bench of 7 seats along the left wall, between door pairs, facing across the car."
+  },
+  {
+   "id": "right-bench-c",
+   "kind": "object",
+   "description": "Long longitudinal bench of 7 seats along the right wall, between door pairs, facing across the car."
+  },
+  {
+   "id": "left-bench-far-end",
+   "kind": "object",
+   "description": "Short end longitudinal bench of 2 seats along the left wall, at the far end, facing across the car."
+  },
+  {
+   "id": "right-bench-far-end",
+   "kind": "object",
+   "description": "Short end longitudinal bench of 2 seats along the right wall, at the far end, facing across the car."
+  },
+  {
+   "id": "left-door-1",
+   "kind": "object",
+   "description": "Passenger door pair 1 counted from the entrance end, in the left wall: two leaves slide apart."
+  },
+  {
+   "id": "right-door-1",
+   "kind": "object",
+   "description": "Passenger door pair 1 counted from the entrance end, in the right wall: two leaves slide apart."
+  },
+  {
+   "id": "door-1-grab-post",
+   "kind": "object",
+   "description": "Vertical grab pole in the middle of the car between door pair 1."
+  },
+  {
+   "id": "door-1-spot",
+   "kind": "zone",
+   "description": "Standing spot in the middle of the car at door pair 1, beside its pole."
+  },
+  {
+   "id": "left-door-2",
+   "kind": "object",
+   "description": "Passenger door pair 2 counted from the entrance end, in the left wall: two leaves slide apart."
+  },
+  {
+   "id": "right-door-2",
+   "kind": "object",
+   "description": "Passenger door pair 2 counted from the entrance end, in the right wall: two leaves slide apart."
+  },
+  {
+   "id": "door-2-grab-post",
+   "kind": "object",
+   "description": "Vertical grab pole in the middle of the car between door pair 2."
+  },
+  {
+   "id": "door-2-spot",
+   "kind": "zone",
+   "description": "Standing spot in the middle of the car at door pair 2, beside its pole."
+  },
+  {
+   "id": "left-door-3",
+   "kind": "object",
+   "description": "Passenger door pair 3 counted from the entrance end, in the left wall: two leaves slide apart."
+  },
+  {
+   "id": "right-door-3",
+   "kind": "object",
+   "description": "Passenger door pair 3 counted from the entrance end, in the right wall: two leaves slide apart."
+  },
+  {
+   "id": "door-3-grab-post",
+   "kind": "object",
+   "description": "Vertical grab pole in the middle of the car between door pair 3."
+  },
+  {
+   "id": "door-3-spot",
+   "kind": "zone",
+   "description": "Standing spot in the middle of the car at door pair 3, beside its pole."
+  },
+  {
+   "id": "left-door-4",
+   "kind": "object",
+   "description": "Passenger door pair 4 counted from the entrance end, in the left wall: two leaves slide apart."
+  },
+  {
+   "id": "right-door-4",
+   "kind": "object",
+   "description": "Passenger door pair 4 counted from the entrance end, in the right wall: two leaves slide apart."
+  },
+  {
+   "id": "door-4-grab-post",
+   "kind": "object",
+   "description": "Vertical grab pole in the middle of the car between door pair 4."
+  },
+  {
+   "id": "door-4-spot",
+   "kind": "zone",
+   "description": "Standing spot in the middle of the car at door pair 4, beside its pole."
+  },
+  {
+   "id": "aisle-a-spot",
+   "kind": "zone",
+   "description": "Standing spot in the middle of the car between the two a benches, under the handrails."
+  },
+  {
+   "id": "aisle-b-spot",
+   "kind": "zone",
+   "description": "Standing spot in the middle of the car between the two b benches, under the handrails."
+  },
+  {
+   "id": "aisle-c-spot",
+   "kind": "zone",
+   "description": "Standing spot in the middle of the car between the two c benches, under the handrails."
+  },
+  {
+   "id": "left-grab-rail",
+   "kind": "object",
+   "description": "Overhead horizontal grab rail along the left side, above the bench fronts."
+  },
+  {
+   "id": "left-window-end",
+   "kind": "object",
+   "description": "Window in the left wall above the left bench end."
+  },
+  {
+   "id": "left-window-a",
+   "kind": "object",
+   "description": "Window in the left wall above the left bench a."
+  },
+  {
+   "id": "left-window-b",
+   "kind": "object",
+   "description": "Window in the left wall above the left bench b."
+  },
+  {
+   "id": "left-window-c",
+   "kind": "object",
+   "description": "Window in the left wall above the left bench c."
+  },
+  {
+   "id": "left-window-far-end",
+   "kind": "object",
+   "description": "Window in the left wall above the left bench far-end."
+  },
+  {
+   "id": "right-grab-rail",
+   "kind": "object",
+   "description": "Overhead horizontal grab rail along the right side, above the bench fronts."
+  },
+  {
+   "id": "right-window-end",
+   "kind": "object",
+   "description": "Window in the right wall above the right bench end."
+  },
+  {
+   "id": "right-window-a",
+   "kind": "object",
+   "description": "Window in the right wall above the right bench a."
+  },
+  {
+   "id": "right-window-b",
+   "kind": "object",
+   "description": "Window in the right wall above the right bench b."
+  },
+  {
+   "id": "right-window-c",
+   "kind": "object",
+   "description": "Window in the right wall above the right bench c."
+  },
+  {
+   "id": "right-window-far-end",
+   "kind": "object",
+   "description": "Window in the right wall above the right bench far-end."
+  },
+  {
+   "id": "left-ceiling-light-strip",
+   "kind": "object",
+   "description": "Light strip along the ceiling, left of the centre line."
+  },
+  {
+   "id": "right-ceiling-light-strip",
+   "kind": "object",
+   "description": "Light strip along the ceiling, right of the centre line."
+  }
+ ]
+}

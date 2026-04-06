@@ -1,0 +1,50 @@
+{
+  "novels": [
+    "s01e003.txt"
+  ],
+  "scene_files": [
+    {
+      "episode": 1,
+      "has_refined": true,
+      "has_raw": true
+    },
+    {
+      "episode": 3,
+      "has_refined": true,
+      "has_raw": true
+    },
+    {
+      "episode": 4,
+      "has_refined": true,
+      "has_raw": true
+    }
+  ],
+  "has_metadata": true,
+  "storyboards": [],
+  "prompts": {
+    "style": "action_movie_16_9_wide",
+    "custom": [
+      "archivist_guide.md",
+      "screenwriter_guide.md",
+      "setting.md",
+      "style.md"
+    ],
+    "base": [
+      "casting.patch.md",
+      "imagery.patch.md",
+      "pass1_architecture.patch.md",
+      "pass2_visual.patch.md",
+      "pass3_motion_audio.patch.md",
+      "qa.patch.md",
+      "qa_frame_scale.md",
+      "screenplay.md",
+      "screenplay_episodes.patch.md",
+      "style.md"
+    ],
+    "base_dir": "lib/prompting/action_movie_16_9_wide"
+  },
+  "story_bible": {
+    "md": true,
+    "json": true
+  }
+}

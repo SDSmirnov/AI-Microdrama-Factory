@@ -1,0 +1,167 @@
+{
+ "room_m": [
+  3.5,
+  6.0
+ ],
+ "room_height_m": 5.5,
+ "objects": [
+  {
+   "id": "laneway-exit-door",
+   "label": "Laneway Exit Door",
+   "x": 0.5,
+   "y": 0.0,
+   "z": 0.195,
+   "width_x": 0.271,
+   "depth_y": 0.0,
+   "facing_degrees_y": 180,
+   "height_m": 2.15,
+   "hinge_side": "x0",
+   "leaf_state": "closed",
+   "opens": "inward"
+  },
+  {
+   "id": "interior-doors",
+   "label": "Front Parlor Door (Interior Doors)",
+   "x": 0.0,
+   "y": 0.2,
+   "z": 0.191,
+   "width_x": 0.0,
+   "depth_y": 0.142,
+   "facing_degrees_y": 90,
+   "height_m": 2.1,
+   "hinge_side": "y0",
+   "leaf_state": "ajar",
+   "opens": "outward"
+  },
+  {
+   "id": "interior-back-room-door",
+   "label": "Back-Room Door (Interior Doors)",
+   "x": 1.0,
+   "y": 0.5,
+   "z": 0.191,
+   "width_x": 0.0,
+   "depth_y": 0.142,
+   "facing_degrees_y": 270,
+   "height_m": 2.1,
+   "hinge_side": "y1",
+   "leaf_state": "closed",
+   "opens": "inward"
+  },
+  {
+   "id": "hall-chair",
+   "label": "Hall Chair",
+   "x": 0.931,
+   "y": 0.2,
+   "z": 0.082,
+   "width_x": 0.137,
+   "depth_y": 0.08,
+   "facing_degrees_y": 270,
+   "height_m": 0.9
+  },
+  {
+   "id": "staircase-flights",
+   "label": "Lower Staircase Flight",
+   "x": 0.143,
+   "y": 0.733,
+   "z": 0.136,
+   "width_x": 0.286,
+   "depth_y": 0.2,
+   "facing_degrees_y": 0,
+   "height_m": 1.5
+  },
+  {
+   "id": "half-landing-platform",
+   "label": "Staircase Half-Landing Platform",
+   "x": 0.5,
+   "y": 0.917,
+   "z": 0.273,
+   "width_x": 1.0,
+   "depth_y": 0.167,
+   "facing_degrees_y": 0,
+   "height_m": 1.5
+  },
+  {
+   "id": "stairwell-sash-window",
+   "label": "Stairwell Sash Window",
+   "x": 0.5,
+   "y": 1.0,
+   "z": 0.545,
+   "width_x": 0.314,
+   "depth_y": 0.0,
+   "facing_degrees_y": 0,
+   "height_m": 1.8
+  },
+  {
+   "id": "upper-staircase-flight",
+   "label": "Upper Staircase Flight",
+   "x": 0.857,
+   "y": 0.708,
+   "z": 0.409,
+   "width_x": 0.286,
+   "depth_y": 0.25,
+   "facing_degrees_y": 180,
+   "height_m": 1.5
+  },
+  {
+   "id": "attic-landing-platform",
+   "label": "Attic Landing Platform",
+   "x": 0.5,
+   "y": 0.625,
+   "z": 0.545,
+   "width_x": 0.429,
+   "depth_y": 0.25,
+   "facing_degrees_y": -1,
+   "height_m": 3.0
+  },
+  {
+   "id": "attic-ladder",
+   "label": "Attic Ladder",
+   "x": 0.5,
+   "y": 0.625,
+   "z": 0.773,
+   "width_x": 0.129,
+   "depth_y": 0.183,
+   "facing_degrees_y": 180,
+   "height_m": 2.5
+  },
+  {
+   "id": "overhead-skylight",
+   "label": "Overhead Skylight",
+   "x": 0.0,
+   "y": 0.625,
+   "z": 1.0,
+   "width_x": 0.0,
+   "depth_y": 0.183,
+   "facing_degrees_y": 90,
+   "hinge_side": "y1",
+   "leaf_state": "open",
+   "opens": "outward"
+  }
+ ],
+ "zones": [
+  {
+   "id": "ground-passage-exit",
+   "label": "Ground Passage Exit Threshold",
+   "x": 0.5,
+   "y": 0.083
+  },
+  {
+   "id": "ground-passage-foot",
+   "label": "Ground Passage Foot of Stairs",
+   "x": 0.5,
+   "y": 0.633
+  },
+  {
+   "id": "stair-half-landing",
+   "label": "Staircase Half-Landing",
+   "x": 0.5,
+   "y": 0.917
+  },
+  {
+   "id": "attic-landing",
+   "label": "Attic Landing",
+   "x": 0.5,
+   "y": 0.625
+  }
+ ]
+}
