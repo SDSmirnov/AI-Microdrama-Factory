@@ -34,13 +34,6 @@ CASTING_RULES = """
 - For objects - use BLANK BACKGROUND
 - For vehicles and rooms - use BLANK BACKGROUND, SHOW THEM EMPTY, WITHOUT PEOPLE
 
-## Important for rooms:
-- Each room is split into TWO SEPARATE refs (one PNG each, architectural photography, empty):
-  - `{Room-Name}-View-From-Entrance`: wide shot from the entrance doorway looking INTO the room
-  - `{Room-Name}-View-To-Entrance`: wide shot from inside looking BACK toward the entrance door;
-    style_reference = {Room-Name}-View-From-Entrance (ensures identical furniture/materials)
-- Room visual_desc uses compass wall layout: NORTH/SOUTH/EAST/WEST walls with explicit contents
-
 ## Important for vehicles:
 - Each vehicle is split into THREE SEPARATE refs (one PNG each, empty, no people):
   - `{Vehicle-Name}-Exterior`: full exterior, three-quarter front angle
@@ -103,6 +96,9 @@ def enrich_and_regenerate_reference(
         return
 
     ref_data = json.loads(json_path.read_text(encoding='utf-8'))
+    if ref_data.get('type') in ('Room', 'Outdoor'):
+        logger.info(f"  ⏭  {ref_name}: {ref_data['type']} view — owned by room-views, not enriched")
+        return
     if len(usage_contexts) > 20:
         logger.info(f"  ℹ️  Truncating context for {ref_name}: {len(usage_contexts)} usages → 20")
     logger.info(f"🔍 Enriching: {ref_name} (used in {len(usage_contexts)} panels)")

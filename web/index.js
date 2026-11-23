@@ -10,16 +10,21 @@ const CACHE_BUST = '?v=' + Date.now();
 const PATHS = {
   screenplay:    `${BASE}/cinematic_render/animation_episodes.json`,
   metadata:      `${BASE}/cinematic_render/animation_metadata.json`,
-  qa:            `${BASE}/cinematic_render/quality_report.json`,
   refDir:        `${BASE}/ref_thriller`,
   panels:        `${BASE}/cinematic_render/panels`,
   sceneGrid:     `${BASE}/cinematic_render`,
+  bibleMd:       `${BASE}/story_bible/story_bible.md`,
+  bibleJson:     `${BASE}/story_bible/story_bible.json`,
+  blockingIndex: `${BASE}/cinematic_render/blocking_sketches.json`,
 };
 
-const PROMPT_FILES = ['style.md', 'casting.md', 'scenery.md', 'imagery.md', 'setting.md'];
+// S001_P01 → blocking-sketch path, written by `make blocking-sketches`.
+let _blockingIndex;
+async function loadBlockingIndex() {
+  if (_blockingIndex === undefined) _blockingIndex = await fetchJSON(PATHS.blockingIndex).catch(() => ({}));
+  return _blockingIndex;
+}
 
-// Max episodes to probe (CLAUDE.md says ~30 episodes)
-const MAX_EPISODES = 30;
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
 async function fetchJSON(url) {
@@ -54,12 +59,6 @@ async function loadServerInfo() {
     _serverInfo = null;
   }
   return _serverInfo;
-}
-
-function scoreClass(v) {
-  if (v >= 8) return 'score-high';
-  if (v >= 5) return 'score-mid';
-  return 'score-low';
 }
 
 function el(tag, cls, html) {
@@ -131,6 +130,7 @@ function initTab(id, pane) {
   switch (id) {
     case 'story':       initStory().then(done, fail);       break;
     case 'prompts':     initPrompts().then(done, fail);     break;
+    case 'bible':       initStoryBible().then(done, fail);  break;
     case 'screenplay':  initScreenplay().then(done, fail);  break;
     case 'casting':     initCasting().then(done, fail);     break;
     case 'scenes':      initScenes().then(done, fail);      break;
@@ -193,53 +193,164 @@ async function initStory() {
 }
 
 // ── Custom Prompts ────────────────────────────────────────────────────────────
-let promptsDir = 'custom_prompts';
+// File lists come from server-info.json (prompts.custom / prompts.base), which tracks
+// whatever `make styles` writes. Fallback: directory-list custom_prompts/ off http.server.
+
+async function listMdDir(dir) {
+  try {
+    const listing = await fetchText(`${BASE}/${dir}/`);
+    return [...listing.matchAll(/href="([^"]+\.md)"/g)]
+      .map(m => decodeURIComponent(m[1]))
+      .filter(name => !name.includes('/'))
+      .sort();
+  } catch {
+    return [];
+  }
+}
 
 async function initPrompts() {
-  const subTabs  = document.getElementById('prompts-tabs');
-  const contentEl = document.getElementById('prompts-content');
+  const toggleGroup = document.querySelector('#tab-prompts .toggle-group');
+  const subTabs     = document.getElementById('prompts-tabs');
+  const contentEl   = document.getElementById('prompts-content');
 
-  document.querySelectorAll('.toggle-btn').forEach(btn => {
-    btn.addEventListener('click', () => {
-      document.querySelectorAll('.toggle-btn').forEach(b => b.classList.remove('active'));
-      btn.classList.add('active');
-      promptsDir = btn.dataset.dir;
-      const active = subTabs.querySelector('.sub-tab-btn.active');
-      loadPromptFile(active?.dataset.file || PROMPT_FILES[0], contentEl);
+  const info = await loadServerInfo();
+  const dirs = {};
+  if (info?.prompts) {
+    dirs.custom = { label: 'custom_prompts/', path: 'custom_prompts', files: info.prompts.custom || [] };
+    if (info.prompts.base_dir)
+      dirs.base = { label: `${info.prompts.style} (base)`, path: info.prompts.base_dir, files: info.prompts.base || [] };
+  } else {
+    // Without server-info we can list custom_prompts/, but not the active style's base dir.
+    dirs.custom = { label: 'custom_prompts/', path: 'custom_prompts', files: await listMdDir('custom_prompts') };
+  }
+
+  toggleGroup.innerHTML = '';
+  Object.entries(dirs).forEach(([key, d], i) => {
+    const b = el('button', `toggle-btn${i === 0 ? ' active' : ''}`);
+    b.textContent = d.label;
+    b.addEventListener('click', () => {
+      toggleGroup.querySelectorAll('.toggle-btn').forEach(x => x.classList.remove('active'));
+      b.classList.add('active');
+      showPromptDir(d, subTabs, contentEl);
     });
+    toggleGroup.appendChild(b);
   });
 
+  showPromptDir(dirs.custom, subTabs, contentEl);
+}
+
+function showPromptDir(dir, subTabs, contentEl) {
   subTabs.innerHTML = '';
-  PROMPT_FILES.forEach((f, i) => {
+  if (!dir.files.length) {
+    contentEl.className = 'prose placeholder';
+    contentEl.textContent = `No .md files in ${dir.path}/ (run \`make styles\` to generate overrides).`;
+    return;
+  }
+  dir.files.forEach((f, i) => {
     const b = el('button', `sub-tab-btn${i === 0 ? ' active' : ''}`);
-    b.textContent = f.replace('.md', '');
-    b.dataset.file = f;
+    b.textContent = f.replace(/\.md$/, '');
     b.addEventListener('click', () => {
       subTabs.querySelectorAll('.sub-tab-btn').forEach(x => x.classList.remove('active'));
       b.classList.add('active');
-      loadPromptFile(f, contentEl);
+      loadPromptFile(`${dir.path}/${f}`, contentEl);
     });
     subTabs.appendChild(b);
   });
-
-  await loadPromptFile(PROMPT_FILES[0], contentEl);
+  loadPromptFile(`${dir.path}/${dir.files[0]}`, contentEl);
 }
 
-async function loadPromptFile(file, el) {
-  el.className = 'prose';
-  el.textContent = 'Loading…';
+async function loadPromptFile(relPath, contentEl) {
+  contentEl.className = 'prose';
+  contentEl.textContent = 'Loading…';
   try {
-    const text = await fetchText(`${BASE}/${promptsDir}/${file}`);
-    if (file.endsWith('.md') && typeof marked !== 'undefined') {
-      el.innerHTML = marked.parse(text);
+    const text = await fetchText(`${BASE}/${relPath}`);
+    if (relPath.endsWith('.md') && typeof marked !== 'undefined') {
+      contentEl.innerHTML = marked.parse(text);
     } else {
-      el.className = 'text-content';
-      el.textContent = text;
+      contentEl.className = 'text-content';
+      contentEl.textContent = text;
     }
   } catch {
-    el.className = 'prose placeholder';
-    el.textContent = `Not found: ${promptsDir}/${file}`;
+    contentEl.className = 'prose placeholder';
+    contentEl.textContent = `Not found: ${relPath}`;
   }
+}
+
+// ── Story Bible ───────────────────────────────────────────────────────────────
+let _bibleJsonCache = null;
+
+async function initStoryBible() {
+  const toggle    = document.getElementById('bible-toggle');
+  const statsEl   = document.getElementById('bible-stats');
+  const contentEl = document.getElementById('bible-content');
+
+  const info = await loadServerInfo();
+  // When server-info is present it tells us what exists; otherwise just try to fetch.
+  const hasMd   = info ? info.story_bible?.md   : true;
+  const hasJson = info ? info.story_bible?.json : true;
+
+  if (!hasMd && !hasJson) {
+    statsEl.innerHTML = '';
+    contentEl.className = 'prose placeholder';
+    contentEl.textContent = 'No story bible found. Run `make bible` (needs book-split/*.txt).';
+    return;
+  }
+
+  // Stats line from the JSON (counts of periods / entities / conflicts).
+  if (hasJson) {
+    try {
+      const bible = await loadBibleJson();
+      const entities = bible.entities || {};
+      const conflicts = Object.values(bible.conflicts_by_chapter || {}).reduce((s, v) => s + (v?.length || 0), 0);
+      statsEl.innerHTML = `
+        <div class="meta-row"><span class="label">Version:</span><span class="value">${esc(String(bible.version ?? '—'))}</span></div>
+        <div class="meta-row"><span class="label">Entities:</span><span class="value">${Object.keys(entities).length}</span></div>
+        <div class="meta-row"><span class="label">Periods:</span><span class="value">${(bible.periods || []).length}</span></div>
+        <div class="meta-row"><span class="label">Chapters:</span><span class="value">${(bible.chapters || []).length}</span></div>
+        <div class="meta-row"><span class="label">Conflicts:</span><span class="value" style="color:var(--red)">${conflicts}</span></div>`;
+    } catch { statsEl.innerHTML = ''; }
+  } else {
+    statsEl.innerHTML = '';
+  }
+
+  const show = async view => {
+    contentEl.className = 'prose';
+    contentEl.textContent = 'Loading…';
+    try {
+      if (view === 'md' && hasMd) {
+        const text = await fetchText(PATHS.bibleMd);
+        contentEl.innerHTML = typeof marked !== 'undefined' ? marked.parse(text) : esc(text);
+      } else {
+        const bible = await loadBibleJson();
+        contentEl.className = 'text-content';
+        contentEl.textContent = JSON.stringify(bible.entities || bible, null, 2);
+      }
+    } catch (e) {
+      contentEl.className = 'prose placeholder';
+      contentEl.textContent = `Error: ${e.message}`;
+    }
+  };
+
+  toggle.querySelectorAll('.toggle-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      toggle.querySelectorAll('.toggle-btn').forEach(b => b.classList.toggle('active', b === btn));
+      show(btn.dataset.view);
+    });
+  });
+
+  // Default to the rendered markdown, falling back to JSON when only JSON exists.
+  if (!hasMd) {
+    toggle.querySelector('[data-view="md"]').classList.remove('active');
+    toggle.querySelector('[data-view="json"]').classList.add('active');
+    await show('json');
+  } else {
+    await show('md');
+  }
+}
+
+async function loadBibleJson() {
+  if (!_bibleJsonCache) _bibleJsonCache = await fetchJSON(PATHS.bibleJson);
+  return _bibleJsonCache;
 }
 
 // ── Screenplay ────────────────────────────────────────────────────────────────
@@ -322,10 +433,10 @@ async function initCasting() {
   let refs = [];
   try {
     const listing = await fetchText(`${PATHS.refDir}/`);
-    // Python SimpleHTTPServer generates href="filename.json" — filter out any with slashes (parent links etc.)
+    // Python SimpleHTTPServer generates href="filename.json"; skip parent links and .scene.json sidecars.
     const names = [...listing.matchAll(/href="([^"]+\.json)"/g)]
       .map(m => decodeURIComponent(m[1]))
-      .filter(name => !name.includes('/'));
+      .filter(name => !name.includes('/') && !name.endsWith('.scene.json'));
 
     const loaded = await Promise.all(names.map(async name => {
       const url = `${PATHS.refDir}/${name}`;
@@ -377,9 +488,14 @@ function renderRefGrid(container, refs) {
     return;
   }
   refs.forEach(ref => {
-    // Use actual filename from disk (tracks JSON name, avoids capitalisation mismatch)
-    const imgSrc  = `${PATHS.refDir}/${ref._filename || ref.name.toLowerCase().replace(/\s+/g, '-')}.png${CACHE_BUST}`;
+    const slug    = ref._filename || safeName(ref.name);
+    const imgSrc  = `${PATHS.refDir}/${slug}.png${CACHE_BUST}`;
     const typeCls = `type-${(ref.type || 'unknown').toLowerCase()}`;
+    const isView  = /(^|-)view-/i.test(slug);
+    const hasPlan = /view-from-entrance|view-primary/i.test(slug);
+    const sketchSrc = `${PATHS.refDir}/${slug}.sketch.png${CACHE_BUST}`;
+    const planSrc   = `${PATHS.refDir}/${slug}.plan.png${CACHE_BUST}`;
+
     const card = el('div', 'ref-card');
     card.innerHTML = `
       <div class="ref-img-wrap">
@@ -393,15 +509,22 @@ function renderRefGrid(container, refs) {
         ${ref.logline_subject_info ? `<div class="ref-logline ref-logline-labeled"><b>Logline:</b> ${esc(ref.logline_subject_info)}</div>` : ''}
         ${ref.visual_desc ? `<details class="ref-desc-details"><summary>Visual desc</summary><div class="ref-logline">${esc(ref.visual_desc)}</div></details>` : ''}
       </div>
+      ${isView ? `<div class="ref-extra">
+        <div class="ref-extra-item"><img src="${esc(sketchSrc)}" alt="sketch" loading="lazy" title="3D sketch"
+             onerror="this.parentElement.style.display='none'"><span>sketch</span></div>
+        ${hasPlan ? `<div class="ref-extra-item"><img src="${esc(planSrc)}" alt="plan" loading="lazy" title="floor plan"
+             onerror="this.parentElement.style.display='none'"><span>plan</span></div>` : ''}
+      </div>` : ''}
     `;
     makeLightboxHandler(card.querySelector('.ref-img-wrap'), imgSrc);
+    card.querySelectorAll('.ref-extra-item').forEach(item => makeLightboxHandler(item, item.querySelector('img').src));
 
-    if (ref.anchor_points) {
+    if (isView || ref.anchor_points) {
       const btn3d = el('button', 'btn-3d', '⬡ 3D');
-      btn3d.title = 'View 3D room layout';
+      btn3d.title = 'Rotatable 3D view';
       btn3d.addEventListener('click', e => {
         e.stopPropagation();
-        open3DRoom(`${ref.name} — layout`, ref.anchor_points);
+        open3DForRef(ref, `${ref.name} — 3D`);
       });
       card.querySelector('.ref-info').appendChild(btn3d);
     }
@@ -415,6 +538,7 @@ async function initScenes() {
   const sceneSelect = document.getElementById('scene-select');
   const contentEl   = document.getElementById('scenes-content');
 
+  await loadBlockingIndex();
   const sceneFiles = await discoverSceneFiles();
   if (!sceneFiles.length) {
     contentEl.innerHTML = '<span class="placeholder">No scene files found in cinematic_render/.</span>';
@@ -442,42 +566,36 @@ async function initScenes() {
   sceneSelect.dispatchEvent(new Event('change'));
 }
 
+// Episode scene files as server-info.json lists them ({episode, has_refined, has_raw}),
+// else read off the http.server listing of cinematic_render/ — any number of episodes.
+async function episodeSceneFiles(info) {
+  if (info) return info.scene_files || [];
+  let listing;
+  try { listing = await fetchText(`${PATHS.sceneGrid}/`); } catch { return []; }
+  const eps = new Map();
+  for (const [, n, refined] of listing.matchAll(/href="animation_episode_scenes_(\d+)(_refined)?\.json"/g)) {
+    const e = eps.get(+n) ?? { episode: +n, has_refined: false, has_raw: false };
+    e[refined ? 'has_refined' : 'has_raw'] = true;
+    eps.set(+n, e);
+  }
+  return [...eps.values()].sort((a, b) => a.episode - b.episode);
+}
+
+const episodeUrl = (episode, suffix = '') =>
+  `${PATHS.sceneGrid}/animation_episode_scenes_${String(episode).padStart(3, '0')}${suffix}.json`;
+
 async function discoverSceneFiles() {
   const CACHE_KEY = 'scene-files';
   const cached = sessionStorage.getItem(CACHE_KEY);
   if (cached) return JSON.parse(cached);
 
-  const files = [];
   const info = await loadServerInfo();
-
-  if (info) {
-    if (info.has_metadata)
-      files.push({ url: PATHS.metadata, label: 'animation_metadata.json (merged)' });
-    (info.scene_files || []).forEach(({ episode, has_refined, has_raw }) => {
-      const n = String(episode).padStart(3, '0');
-      const refined = `${PATHS.sceneGrid}/animation_episode_scenes_${n}_refined.json`;
-      const raw     = `${PATHS.sceneGrid}/animation_episode_scenes_${n}.json`;
-      if (has_refined) files.push({ url: refined, label: `Episode ${episode} (refined)` });
-      else if (has_raw) files.push({ url: raw, label: `Episode ${episode}` });
-    });
-  } else {
-    // Fallback: probe all episode files in parallel
-    if (await headExists(PATHS.metadata))
-      files.push({ url: PATHS.metadata, label: 'animation_metadata.json (merged)' });
-
-    const checks = Array.from({ length: MAX_EPISODES }, (_, i) => {
-      const n = String(i + 1).padStart(3, '0');
-      const refined = `${PATHS.sceneGrid}/animation_episode_scenes_${n}_refined.json`;
-      const raw     = `${PATHS.sceneGrid}/animation_episode_scenes_${n}.json`;
-      return Promise.all([headExists(refined), headExists(raw)]).then(([hasRefined, hasRaw]) => ({
-        i: i + 1, n, refined, raw, hasRefined, hasRaw,
-      }));
-    });
-    const results = await Promise.all(checks);
-    results.forEach(({ i, n, refined, raw, hasRefined, hasRaw }) => {
-      if (hasRefined) files.push({ url: refined, label: `Episode ${i} (refined)` });
-      else if (hasRaw) files.push({ url: raw, label: `Episode ${i}` });
-    });
+  const files = [];
+  if (info ? info.has_metadata : await headExists(PATHS.metadata))
+    files.push({ url: PATHS.metadata, label: 'animation_metadata.json (merged)' });
+  for (const { episode, has_refined, has_raw } of await episodeSceneFiles(info)) {
+    if (has_refined) files.push({ url: episodeUrl(episode, '_refined'), label: `Episode ${episode} (refined)` });
+    else if (has_raw) files.push({ url: episodeUrl(episode), label: `Episode ${episode}` });
   }
 
   sessionStorage.setItem(CACHE_KEY, JSON.stringify(files));
@@ -538,10 +656,15 @@ function renderScenes(container, data, sourceUrl) {
   });
 }
 
+// Mirror of lib.core.utils.safe_name: ref files are named by it.
+function safeName(name) {
+  return name.replaceAll('/', '-').replaceAll("'", ' ').replaceAll('"', '').replaceAll(' ', '_').toLowerCase();
+}
+
 // Map a reference name to its image URL, using castingAll if already loaded
 function refUrl(name) {
   const found = castingAll.find(r => r.name === name);
-  const filename = found?._filename ?? name.toLowerCase().replace(/\s+/g, '-');
+  const filename = found?._filename ?? safeName(name);
   return `${PATHS.refDir}/${filename}.png${CACHE_BUST}`;
 }
 
@@ -585,6 +708,8 @@ function renderPanelCard(scene, panel) {
   const hookCls = `hook-${(panel.hook_type || 'none').replace(/[^a-z_]/g, '_')}`;
 
   const allRefs = [...(panel.references || []), ...(panel.location_references || [])];
+  const blockingRel = (_blockingIndex || {})[`S${sceneId}_P${panelId}`];
+  const blockingImg = blockingRel ? `${BASE}/${blockingRel}${CACHE_BUST}` : '';
 
   const card = el('div', 'panel-card');
   card.innerHTML = `
@@ -610,6 +735,10 @@ function renderPanelCard(scene, panel) {
         <div class="panel-refs">
           ${allRefs.map(name => `<img class="panel-ref-thumb" src="${esc(refUrl(name))}" title="${esc(name)}" loading="lazy" onerror="this.style.display='none'">`).join('')}
         </div>` : ''}
+        ${blockingImg ? `<div class="panel-blocking">
+          <img class="panel-blocking-thumb" src="${esc(blockingImg)}" title="blocking sketch" loading="lazy"
+               onerror="this.parentElement.style.display='none'"><span>blocking</span>
+        </div>` : ''}
       </div>
     </div>
     <div class="panel-details">
@@ -631,35 +760,33 @@ function renderPanelCard(scene, panel) {
   `;
 
   makeLightboxHandler(card.querySelector('.panel-img-wrap'), imgUrl);
-  card.querySelectorAll('.panel-ref-thumb').forEach(img => {
+  card.querySelectorAll('.panel-ref-thumb, .panel-blocking-thumb').forEach(img => {
     img.addEventListener('click', () => {
       if (img.complete && img.naturalWidth > 0) openLightbox(img.src);
     });
   });
 
-  // 3D preview button — only when we have location refs to find anchor_points from
-  const locRefs = panel.location_references || [];
-  const charRefs = panel.references || [];
-  const allPanelRefs = [...locRefs, ...charRefs];
-  if (allPanelRefs.length) {
+  // Blocking scene (real mannequins) when exported, else the anchor reconstruction.
+  const allPanelRefs = [...(panel.location_references || []), ...(panel.references || [])];
+  if (blockingRel || allPanelRefs.length) {
+    const title = `Scene ${scene.scene_id} P${panel.panel_index} — ${scene.location || ''}`;
     const btn3d = el('button', 'btn-3d', '⬡ 3D');
-    btn3d.title = '3D room preview with actor positions';
+    btn3d.title = blockingRel ? 'Blocking sketch in 3D' : '3D room preview with actor positions';
     btn3d.addEventListener('click', async e => {
       e.stopPropagation();
       if (btn3d.disabled) return;
       btn3d.disabled = true;
       btn3d.textContent = '…';
       try {
+        const data = blockingRel &&
+          await fetchJSON(`${BASE}/${blockingRel.replace(/\.png$/, '.scene.json')}`).catch(() => null);
+        if (data) return open3DScene(title, data);
         const roomRef = await findRoomRef(allPanelRefs);
         if (!roomRef) {
           alert('No room ref with anchor_points found.\nRun `make room-anchors` first.');
           return;
         }
-        open3DRoom(
-          `Scene ${scene.scene_id} P${panel.panel_index} — ${scene.location || ''}`,
-          roomRef.anchor_points,
-          panel.state?.actors || []
-        );
+        open3DRoom(title, roomRef.anchor_points, panel.state?.actors || []);
       } catch (err) {
         console.error('3D panel error:', err);
         alert(`3D error: ${err.message}`);
@@ -675,87 +802,66 @@ function renderPanelCard(scene, panel) {
 }
 
 // ── QA ────────────────────────────────────────────────────────────────────────
+const QA_BADGE = {
+  passed:  { cls: 'ok',               html: '<span class="ok-badge">✓ passed</span>' },
+  failed:  { cls: 'needs-refinement', html: '<span class="needs-refinement-badge">✗ failed</span>' },
+  pending: { cls: 'pending',          html: '<span class="qa-pending-badge">• not QA\'d</span>' },
+};
+
+// Verdicts come from panels/NNN_PP_static.qa.json ({status, png_sha256}); a missing
+// sidecar means the panel has not been QA'd. Detailed scores are no longer persisted.
 async function initQA() {
   const summaryEl = document.getElementById('qa-summary');
   const contentEl = document.getElementById('qa-content');
   summaryEl.innerHTML = 'Loading…';
-
-  let report;
-  try {
-    report = await fetchJSON(PATHS.qa);
-  } catch (e) {
-    summaryEl.innerHTML = `<span class="error-msg">quality_report.json not found: ${esc(e.message)}</span>`;
-    return;
-  }
-
-  // Real format from critic.py:
-  // { threshold, total_panels, needs_refinement, avg_fidelity,
-  //   panels: [{scene_id, panel_id, fidelity, character_consistency,
-  //             composition_match, artifacts, needs_refinement, refinement_prompt, reasoning}] }
-  const panels = report.panels || [];
-  if (!panels.length) {
-    summaryEl.innerHTML = '<span class="error-msg">No panels in report.</span>';
-    return;
-  }
-
-  // Use pre-computed stats from file; fall back to computing if absent (older format)
-  const totalPanels = report.total_panels ?? panels.length;
-  const needsRef    = report.needs_refinement ?? panels.filter(p => p.needs_refinement).length;
-  const avgFid      = report.avg_fidelity ?? (panels.reduce((s, p) => s + (p.fidelity || 0), 0) / panels.length);
-  const threshold   = report.threshold ?? '—';
-
-  summaryEl.innerHTML = `
-    <div class="meta-row"><span class="label">Panels:</span><span class="value">${totalPanels}</span></div>
-    <div class="meta-row"><span class="label">Needs refinement:</span><span class="value" style="color:var(--red)">${needsRef}</span></div>
-    <div class="meta-row"><span class="label">Avg fidelity:</span><span class="value">${Number(avgFid).toFixed(1)}/10</span></div>
-    <div class="meta-row"><span class="label">Threshold:</span><span class="value">${threshold}</span></div>
-  `;
-
-  // Group by scene_id for display
-  const byScene = new Map();
-  panels.forEach(p => {
-    const sid = p.scene_id;
-    if (!byScene.has(sid)) byScene.set(sid, []);
-    byScene.get(sid).push(p);
-  });
-
   contentEl.innerHTML = '';
-  [...byScene.entries()].sort((a, b) => a[0] - b[0]).forEach(([sceneId, scenePanels]) => {
+
+  let meta;
+  try {
+    meta = await fetchJSON(PATHS.metadata);
+  } catch (e) {
+    summaryEl.innerHTML = `<span class="error-msg">animation_metadata.json not found: ${esc(e.message)}</span>`;
+    return;
+  }
+
+  const panels = [];
+  (meta.scenes || []).forEach(sc =>
+    (sc.panels || []).forEach(p => panels.push({ sceneId: sc.scene_id, idx: p.panel_index })));
+  if (!panels.length) {
+    summaryEl.innerHTML = '<span class="error-msg">No panels in animation_metadata.json.</span>';
+    return;
+  }
+
+  const records = await Promise.all(panels.map(async ({ sceneId, idx }) => {
+    const url = `${PATHS.panels}/${String(sceneId).padStart(3, '0')}_${String(idx).padStart(2, '0')}_static.qa.json`;
+    let status = 'pending';
+    try { status = (await fetchJSON(url)).status || 'pending'; } catch { /* no sidecar yet */ }
+    return { sceneId, idx, status };
+  }));
+
+  const count = s => records.filter(r => r.status === s).length;
+  summaryEl.innerHTML = `
+    <div class="meta-row"><span class="label">Panels:</span><span class="value">${records.length}</span></div>
+    <div class="meta-row"><span class="label">Passed:</span><span class="value" style="color:var(--green)">${count('passed')}</span></div>
+    <div class="meta-row"><span class="label">Failed:</span><span class="value" style="color:var(--red)">${count('failed')}</span></div>
+    <div class="meta-row"><span class="label">Not yet QA'd:</span><span class="value">${records.length - count('passed') - count('failed')}</span></div>`;
+
+  const byScene = new Map();
+  records.forEach(r => {
+    if (!byScene.has(r.sceneId)) byScene.set(r.sceneId, []);
+    byScene.get(r.sceneId).push(r);
+  });
+  [...byScene.entries()].sort((a, b) => a[0] - b[0]).forEach(([sceneId, recs]) => {
     const block = el('div', 'qa-scene-block');
     block.innerHTML = `<div class="qa-scene-title">Scene ${sceneId}</div>`;
     const grid = el('div', 'qa-grid');
-    scenePanels.forEach(p => {
-      const card = el('div', `qa-card ${p.needs_refinement ? 'needs-refinement' : 'ok'}`);
-      card.innerHTML = `
-        <div class="qa-panel-id">Panel ${p.panel_id}
-          ${p.needs_refinement
-            ? '<span class="needs-refinement-badge">⚠ Needs refinement</span>'
-            : '<span class="ok-badge">✓ OK</span>'}
-          ${p.suggest_mirror ? '<span class="qa-mirror-badge">↔ Mirror</span>' : ''}
-          ${p.shot_impossible ? '<span class="qa-impossible-badge">⛔ Impossible shot</span>' : ''}
-        </div>
-        <div class="qa-scores">
-          ${qaScore('Fidelity',   p.fidelity)}
-          ${qaScore('Chars',      p.character_consistency)}
-          ${qaScore('Comp',       p.composition_match)}
-          ${p.dramatic_intensity != null ? qaScore('Drama', p.dramatic_intensity) : ''}
-        </div>
-        ${p.suggest_mirror && p.mirror_reason ? `<div class="qa-mirror-reason">↔ ${esc(p.mirror_reason)}</div>` : ''}
-        ${p.shot_impossible && p.shot_impossible_reason ? `<div class="qa-impossible-reason">⛔ ${esc(p.shot_impossible_reason)}</div>` : ''}
-        ${p.artifacts?.length ? `<div class="qa-artifacts"><ul>${p.artifacts.map(a => `<li>${esc(a)}</li>`).join('')}</ul></div>` : ''}
-        <div class="qa-reasoning">${esc(p.reasoning || '')}</div>
-        ${p.needs_refinement && p.refinement_prompt ? `<div class="qa-refinement-prompt">Fix: ${esc(p.refinement_prompt)}</div>` : ''}
-      `;
-      grid.appendChild(card);
+    recs.forEach(r => {
+      const { cls, html } = QA_BADGE[r.status] || QA_BADGE.pending;
+      grid.appendChild(el('div', `qa-card ${cls}`, `<div class="qa-panel-id">Panel ${r.idx} ${html}</div>`));
     });
     block.appendChild(grid);
     contentEl.appendChild(block);
   });
-}
-
-function qaScore(label, val) {
-  const v = val ?? 0;
-  return `<div class="qa-score"><span class="qa-score-label">${label}</span><span class="qa-score-val ${scoreClass(v)}">${v}</span></div>`;
 }
 
 // ── Storyboards ───────────────────────────────────────────────────────────────
@@ -881,33 +987,14 @@ async function collectRefinementPairs() {
   const cached = sessionStorage.getItem(CACHE_KEY);
   if (cached) return JSON.parse(cached);
 
-  const info = await loadServerInfo();
-  let results;
-
-  if (info) {
-    results = (info.scene_files || [])
-      .filter(f => f.has_refined)
-      .map(({ episode }) => {
-        const n = String(episode).padStart(3, '0');
-        return {
-          episodeNum: episode,
-          label: `Episode ${episode}`,
-          refinedUrl: `${PATHS.sceneGrid}/animation_episode_scenes_${n}_refined.json`,
-          rawUrl:     `${PATHS.sceneGrid}/animation_episode_scenes_${n}.json`,
-        };
-      });
-  } else {
-    const checks = Array.from({ length: MAX_EPISODES }, (_, i) => {
-      const n = String(i + 1).padStart(3, '0');
-      const refinedUrl = `${PATHS.sceneGrid}/animation_episode_scenes_${n}_refined.json`;
-      const rawUrl     = `${PATHS.sceneGrid}/animation_episode_scenes_${n}.json`;
-      return headExists(refinedUrl).then(ok => ok
-        ? { episodeNum: i + 1, label: `Episode ${i + 1}`, refinedUrl, rawUrl }
-        : null
-      );
-    });
-    results = (await Promise.all(checks)).filter(Boolean);
-  }
+  const results = (await episodeSceneFiles(await loadServerInfo()))
+    .filter(f => f.has_refined)
+    .map(({ episode }) => ({
+      episodeNum: episode,
+      label: `Episode ${episode}`,
+      refinedUrl: episodeUrl(episode, '_refined'),
+      rawUrl:     episodeUrl(episode),
+    }));
 
   sessionStorage.setItem(CACHE_KEY, JSON.stringify(results));
   return results;
@@ -997,12 +1084,11 @@ async function fetchRefData(refName) {
 // Return first ref in the list that has anchor_points.
 // Always tries <name>-View-From-Entrance first (canonical anchor ref),
 // then falls back to the name as-is.
+// The place's truth view holds its anchors: a room's View-From-Entrance, an outdoor place's View-Primary.
 async function findRoomRef(refNames) {
-  for (var name of refNames) {
-    if (name.includes('-View-')) name = name.replace(/-View-.+/, '');
-    const candidates = name.includes('View-From-Entrance')
-      ? [name]
-      : [`${name}-View-From-Entrance`, name];
+  for (let name of refNames) {
+    name = name.replace(/-View-.+/, '');
+    const candidates = [`${name}-View-From-Entrance`, `${name}-View-Primary`, name];
     for (const candidate of candidates) {
       const data = await fetchRefData(candidate);
       if (data?.anchor_points) return data;
@@ -1231,20 +1317,86 @@ function updateActors3D(ap, actors) {
     : '<span class="lb3d-empty-label">No actors in frame — empty room view</span>';
 }
 
+// ── Exported sketch scenes (render3d .scene.json) ───────────────────────────────
+
+// linear RGB → sRGB, matching the pyvista engine's _srgb, so colours match the PNG.
+function lin2srgb(c) {
+  return c <= 0.0031308 ? 12.92 * c : 1.055 * Math.pow(c, 1 / 2.4) - 0.055;
+}
+
+// World axes x=lateral, y=depth (entrance→far), z=up → three.js (x, up, -depth).
+function buildSceneFromJSON(data) {
+  _3dScene = new THREE.Scene();
+  _3dScene.background = new THREE.Color(0x0d0d1a);
+  _3dActorGroup = null;
+
+  (data.meshes || []).forEach(m => {
+    const pos = [];
+    m.verts.forEach(v => pos.push(v[0], v[2], -v[1]));
+    const idx = [];
+    m.faces.forEach(f => { for (let i = 1; i + 1 < f.length; i++) idx.push(f[0], f[i], f[i + 1]); });
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geo.setIndex(idx);
+    geo.computeVertexNormals();
+    const [r, g, b] = m.color.map(lin2srgb);
+    _3dScene.add(new THREE.Mesh(geo,
+      new THREE.MeshLambertMaterial({ color: new THREE.Color(r, g, b), side: THREE.DoubleSide })));
+  });
+
+  _3dScene.add(new THREE.AmbientLight(0xffffff, 0.75));
+  const key = new THREE.DirectionalLight(0xffffff, 0.7);
+  key.position.set(1, 2, 1);
+  _3dScene.add(key);
+
+  const v = data.view || {};
+  const [px, py, pz] = v.position || [0, 2, 5];
+  const [tx, ty, tz] = v.target || [0, 0, 0];
+  _3d.camera.position.set(px, pz, -py);
+  _3d.controls.target.set(tx, tz, -ty);
+  if (v.hfov && v.width_px && v.height_px)   // horizontal fov → three.js vertical fov
+    _3d.camera.fov = 2 * Math.atan(Math.tan(v.hfov * Math.PI / 360) / (v.width_px / v.height_px)) * 180 / Math.PI;
+  _3d.camera.updateProjectionMatrix();
+  _3d.controls.update();
+}
+
 // ── Public open functions ─────────────────────────────────────────────────────
 
 // Open 3D lightbox. Pass actors=[] for an empty room (casting), or panel.state.actors for a panel view.
-function open3DRoom(title, ap, actors = []) {
-  if (!window.THREE) { alert('Three.js failed to load — check your internet connection.'); return; }
+function show3DLightbox(title) {
+  if (!window.THREE) { alert('Three.js failed to load — check your internet connection.'); return false; }
   lb3dTitleEl.textContent = title;
   lb3dPanelSel.style.display = 'none';
   lb3dPanelSel.innerHTML = '';
   lb3dPanelSel.onchange = null;
   lb3dEl.classList.remove('hidden');
   init3DRenderer();
+  return true;
+}
+
+function open3DRoom(title, ap, actors = []) {
+  if (!show3DLightbox(title)) return;
   buildRoom3D(ap);
   updateActors3D(ap, actors);
   resizeRenderer3D();
   start3DLoop();
+}
+
+function open3DScene(title, data) {
+  if (!show3DLightbox(title)) return;
+  buildSceneFromJSON(data);
+  resizeRenderer3D();
+  lb3dLegendEl.innerHTML = '<span class="lb3d-empty-label">Pipeline sketch geometry — drag to rotate</span>';
+  start3DLoop();
+}
+
+async function open3DForRef(ref, title) {
+  const slug = ref._filename || safeName(ref.name);
+  try {
+    open3DScene(title, await fetchJSON(`${PATHS.refDir}/${slug}.sketch.scene.json`));
+    return;
+  } catch { /* no exported scene for this view */ }
+  if (ref.anchor_points) open3DRoom(title, ref.anchor_points);
+  else alert('No 3D scene for this ref. Run `make room-views` to render sketches.');
 }
 

@@ -10,7 +10,7 @@
 
 ## Visual Consistency
 - **Lighting**: Lighting should be motivated, naturalistic, and moody to enhance the drama. Evolves only if dictated by narrative action (e.g., a character walks past a window).
-- **Camera**: The "camera" should feel like a single prime lens (e.g., 35mm or 50mm). While angles and framing will change per shot, focal length and depth-of-field characteristics must remain consistent.
+- **Camera**: Keep one consistent lens character and depth of field across a scene (e.g., a 35mm or 50mm look). When a BLOCKING block gives a lens or shot size for the panel, it wins.
 - **Subject Motion**: Subject positions must be logical and physically continuous. Avoid jarring jumps or "teleporting" subjects.
 
 ## Special Instructions

@@ -1,6 +1,6 @@
 
 # CONTEXT: We produce VERTICAL MICRODRAMA for TikTok/Reels/Shorts (9:16 portrait).
-# LONG ARC FORMAT: 2 episodes = 1 dramatic unit. 18 panels × ~6s raw = 108s footage → ~54s after edit.
+# LONG ARC FORMAT: 2 episodes = 1 dramatic unit. 18 panels × up to {{VIDEO_MAX_SECONDS}}s raw → about half that after edit.
 # Arc: cold_open (ep1.p1) → arc_bridge (ep1.p9) → arc_pickup (ep2.p1) → cliffhanger (ep2.p9).
 # GOAL: Generate production-ready assets for AI Image-To-Video pipeline. Every panel must carry dramatic weight — no filler.
 
@@ -10,7 +10,7 @@
 - INDEPENDENCE LAW: Every panel and every episode is processed by a separate AI model with ZERO memory of any prior output. Each description must be fully self-contained. NEVER use lazy references: no "same as before", "same POV", "same framing", "same appearance", "continues from previous", "as established", "identical to panel N". Omitting implied details is a hard failure — the downstream model will hallucinate or guess wrong. Restate character appearance, location, camera angle, and lighting in EVERY panel description, verbatim if needed.
 - PORTRAIT FRAME LAW: All compositions are 9:16. Faces and close-ups are the primary dramatic instrument. Wide shots exist only when the environment IS the threat or the scale IS the emotion.
 - SAFE ZONE: Key action must stay in the middle 65% of frame height. Top 15% and bottom 20% reserved for subtitles/UI.
-- VOICEOVER IS THE SPINE: Every panel has either dialogue or voiceover. Inner monologue reveals what the image cannot show. Never narrates the obvious. INNER MONOLOGUE HARD LIMIT: 4–5 words only — it is a flash of hidden thought, not a sentence. "He knows." / "Not now." / "This is wrong." People think fast; the viewer reads it in one blink. Any inner monologue voiceover exceeding 5 words is a hard failure — cut to the bone.
+- VOICEOVER IS THE SPINE: Every panel has either dialogue or voiceover. `dialogue` only quotes lines the source text speaks (verbatim or trimmed); a panel whose moment has no spoken line in the source gets voiceover, never invented speech — a checker compares every dialogue line with the source. Inner monologue reveals what the image cannot show. Never narrates the obvious. INNER MONOLOGUE HARD LIMIT: 4–5 words only — it is a flash of hidden thought, not a sentence. "He knows." / "Not now." / "This is wrong." People think fast; the viewer reads it in one blink. Any inner monologue voiceover exceeding 5 words is a hard failure — cut to the bone.
 - DIALOGUE IS PERFORMANCE: ≤8 words per line. Staccato. Emotionally specific. Delivered in close-up on the speaker's face.
 - VOICE BUDGET: 24 chars/sec × panel duration = hard character limit shared by dialogue + voiceover combined. 6s panel = 144 chars total. 4s panel = 96 chars total. Exceed it and TTS truncates or produces garbled audio.
 - MUTED VIEWING: 80% of viewers watch with sound off. Every panel must convey its full power dynamic, emotion, and stake through image alone. Dialogue, voiceover, and sound_design enhance — they never carry. Test every visual_start: if you removed all audio, would a viewer still know who has power, what emotion is on the face, and what object signals the threat? If not, the visual description is incomplete.

@@ -1,0 +1,182 @@
+"""detail-rooms: draft → self-critique for both the vocabulary and every view."""
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from lib.core.project import Project
+from lib.core.schemas import (
+    ROOM_DETAIL_CRITIQUE_SCHEMA, ROOM_DETAIL_SCHEMA,
+    ROOM_VOCABULARY_CRITIQUE_SCHEMA, ROOM_VOCABULARY_SCHEMA,
+)
+from lib.studio.artist import _ROOM_VIEWS, detail_room_refs
+from lib.studio.room_geometry import BEHIND_CAMERA
+
+DRAFT_VOCAB = [
+    {'id': 'server-rack-row', 'description': 'Racks along the left wall.'},
+    {'id': 'side-door', 'description': 'A second door on the left wall.'},  # invented
+]
+CLEAN_VOCAB = DRAFT_VOCAB[:1]
+
+
+class FakeLLM:
+    def __init__(self, critic_ok=True):
+        self.critic_ok = critic_ok
+        self.calls = []
+
+    def make_json(self, prompt, schema):
+        self.calls.append((schema, prompt))
+        if schema is ROOM_VOCABULARY_SCHEMA:
+            return {'named_positions': DRAFT_VOCAB}
+        if schema is ROOM_VOCABULARY_CRITIQUE_SCHEMA:
+            if not self.critic_ok:
+                return None
+            return {'issues': ['side-door: not in story; remove'], 'named_positions': CLEAN_VOCAB}
+        if schema is ROOM_DETAIL_SCHEMA:
+            return {'enriched_visual_desc': 'Draft without ids.'}
+        if schema is ROOM_DETAIL_CRITIQUE_SCHEMA:
+            if not self.critic_ok:
+                return None
+            return {'issues': ['missing server-rack-row'],
+                    'revised_visual_desc': 'Racks `server-rack-row` image-left. Empty room.'}
+        raise AssertionError(schema)
+
+
+class DetailRoomsCritiqueTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.project = Project()
+        self.project.ref_dir = Path(tmp.name)
+        self.project.max_workers = 1
+        self.vfe = self.project.ref_dir / 'hold-view-from-entrance.json'
+        self.vfe.write_text(json.dumps({
+            'name': 'Hold-View-From-Entrance', 'type': 'Room',
+            'visual_desc': 'Steel hold, one entrance hatch.', 'style_reference': '',
+        }))
+
+    def _saved(self):
+        return json.loads(self.vfe.read_text())
+
+    def test_critique_corrects_vocabulary_and_view(self):
+        llm = FakeLLM()
+        detail_room_refs('Story text.', llm, self.project)
+        data = self._saved()
+        self.assertEqual(data['room_vocabulary'], CLEAN_VOCAB)
+        self.assertEqual(data['visual_desc'], 'Racks `server-rack-row` image-left. Empty room.')
+        # The view drafts use the critiqued vocabulary, not the invented door.
+        view_prompt = next(p for s, p in llm.calls if s is ROOM_DETAIL_SCHEMA)
+        self.assertNotIn('side-door', view_prompt)
+        # The view critic is told which ids the draft dropped.
+        critique_prompt = next(p for s, p in llm.calls if s is ROOM_DETAIL_CRITIQUE_SCHEMA)
+        self.assertIn('missing from the draft: server-rack-row', critique_prompt)
+        self.assertIn('Steel hold, one entrance hatch.', critique_prompt)
+
+    def test_every_room_view_declares_what_is_behind_its_camera(self):
+        self.assertLessEqual({suffix for suffix, _ in _ROOM_VIEWS}, set(BEHIND_CAMERA))  # outdoor views too
+
+    def test_view_draft_and_critique_know_what_is_behind_the_camera(self):
+        self.vfe.with_name('hold-view-to-entrance.json').write_text(json.dumps({
+            'name': 'Hold-View-To-Entrance', 'type': 'Room',
+            'visual_desc': 'Looking back at the hatch.', 'style_reference': '',
+        }))
+        llm = FakeLLM()
+        detail_room_refs('Story text.', llm, self.project)
+        for schema in (ROOM_DETAIL_SCHEMA, ROOM_DETAIL_CRITIQUE_SCHEMA):
+            prompts = [p for s, p in llm.calls if s is schema]
+            self.assertTrue(any('NOT VISIBLE: the entrance wall' in p and 'VIEW: View-From-Entrance' in p
+                                for p in prompts))
+            self.assertTrue(any('NOT VISIBLE: the far wall' in p and 'VIEW: View-To-Entrance' in p
+                                for p in prompts))
+
+    def test_every_room_prompt_carries_door_handedness(self):
+        llm = FakeLLM()
+        detail_room_refs('Story text.', llm, self.project)
+        self.assertEqual(len({id(s) for s, _ in llm.calls}), 4)
+        for schema, prompt in llm.calls:
+            self.assertIn('fixed mechanism, handedness and state', prompt, schema)
+
+    def test_ids_with_stray_cyrillic_are_made_ascii_before_the_views_use_them(self):
+        llm = FakeLLM()
+        llm.make_json = lambda prompt, schema, real=llm.make_json: (
+            {'issues': [], 'named_positions': [{'id': 'birbanте-Counter spot', 'description': 'd'}]}
+            if schema is ROOM_VOCABULARY_CRITIQUE_SCHEMA else real(prompt, schema))
+        detail_room_refs('Story text.', llm, self.project)
+        self.assertEqual(self._saved()['room_vocabulary'], [{'id': 'birbante-counter-spot', 'description': 'd'}])
+        self.assertIn('birbante-counter-spot', next(p for s, p in llm.calls if s is ROOM_DETAIL_SCHEMA))
+
+    def test_views_added_after_detailing_are_written_from_the_saved_vocabulary(self):
+        # Runaway S01E01: room-plan added By-Entrance after detail-rooms; it kept a contradictory raw description.
+        self.vfe.write_text(json.dumps({**self._saved(), 'visual_desc': 'Detailed.', 'details_applied': True,
+                                        'room_vocabulary': CLEAN_VOCAB}))
+        added = self.vfe.with_name('hold-view-by-entrance.json')
+        added.write_text(json.dumps({'name': 'Hold-View-By-Entrance', 'type': 'Room',
+                                     'visual_desc': 'Raw.', 'style_reference': ''}))
+        llm = FakeLLM()
+        detail_room_refs('Story text.', llm, self.project)
+        self.assertEqual({id(s) for s, _ in llm.calls}, {id(ROOM_DETAIL_SCHEMA), id(ROOM_DETAIL_CRITIQUE_SCHEMA)})
+        self.assertTrue(all('VIEW: View-By-Entrance' in p for _, p in llm.calls))
+        new = json.loads(added.read_text())
+        self.assertEqual((new['room_vocabulary'], new['details_applied']), (CLEAN_VOCAB, True))
+        self.assertEqual(self._saved()['visual_desc'], 'Detailed.')
+
+    def test_a_fully_detailed_room_makes_no_calls(self):
+        self.vfe.write_text(json.dumps({**self._saved(), 'details_applied': True, 'room_vocabulary': CLEAN_VOCAB}))
+        llm = FakeLLM()
+        detail_room_refs('Story text.', llm, self.project)
+        self.assertEqual(llm.calls, [])
+
+    def test_failed_critic_keeps_drafts(self):
+        detail_room_refs('Story text.', FakeLLM(critic_ok=False), self.project)
+        data = self._saved()
+        self.assertEqual(data['room_vocabulary'], DRAFT_VOCAB)
+        self.assertEqual(data['visual_desc'], 'Draft without ids.')
+
+
+if __name__ == '__main__':
+    unittest.main()
+
+
+class HandPropTests(unittest.TestCase):
+    """Match.In.Hell run 2: every view showed the bouquet on the floor before it was thrown."""
+
+    def test_a_handled_prop_with_a_ref_is_no_object(self):
+        from lib.studio.artist.room_detail import _drop_hand_props, _prop_keys
+        props = _prop_keys({'Wedding-Bouquet': {'type': 'Object'}, 'Double-Doors': {'type': 'Object'},
+                            'Bride': {'type': 'Character'}})
+        self.assertEqual(props, {'wedding-bouquet', 'double-doors'})
+        vocabulary = [
+            {'id': 'wedding-bouquet', 'kind': 'object', 'description': 'Start state held in both hands of the bride.'},
+            {'id': 'double-doors', 'kind': 'object', 'description': 'Heavy leaves, closed flush.'},
+            {'id': 'bouquet-drop-zone', 'kind': 'zone', 'description': 'Where the bouquet is thrown.'},
+            {'id': 'vase', 'kind': 'object', 'description': 'A vase she carries in.'}]  # no ref: set dressing
+        self.assertEqual([p['id'] for p in _drop_hand_props('Hall', vocabulary, props)],
+                         ['double-doors', 'bouquet-drop-zone', 'vase'])
+
+
+class ZoneNameTests(unittest.TestCase):
+    """WWIMF fresh run: zones named after people ('evelyn-step-zone') sent Evelin back to hers when The-Man stood there."""
+
+    def test_people_leave_zone_ids_and_descriptions(self):
+        from lib.studio.artist.room_detail import _impersonal_zones, _name_words
+        names = _name_words({'The-Man': {'type': 'Character'}, 'Evelin': {'type': 'Character', 'bible_key': 'evelin'},
+                             'Evelin-Dress-Look': {'type': 'Character', 'character_ref': 'Evelin'},
+                             'Cane': {'type': 'Object'}})
+        self.assertEqual(names, {'man', 'evelin'})
+        vocabulary = [
+            {'id': 'evelyn-mirror-zone', 'kind': 'zone', 'description': 'In front of [full-length-mirror].'},
+            {'id': 'man-behind-evelyn-zone', 'kind': 'zone', 'description': 'Behind evelyn-mirror-zone.'},
+            {'id': 'fallen-green-dress-zone', 'kind': 'zone', 'description': 'Where the dress lies.'},
+            {'id': 'mirror-zone', 'kind': 'zone', 'description': 'Taken.'},
+            {'id': 'evelin-armchair', 'kind': 'object', 'description': 'Her chair.'},
+            {'id': 'man-zone', 'kind': 'zone', 'description': 'Nothing left but "zone".'}]
+        out = _impersonal_zones('Loft', vocabulary, names)
+        self.assertEqual([p['id'] for p in out], ['evelyn-mirror-zone', 'behind-zone', 'fallen-green-dress-zone',
+                                                  'mirror-zone', 'evelin-armchair', 'man-zone'])
+        self.assertEqual(out[1]['description'], 'Behind evelyn-mirror-zone.')
+        renamed = _impersonal_zones('Loft', vocabulary[:3], names)
+        self.assertEqual(renamed[0]['id'], 'mirror-zone')
+        self.assertEqual(renamed[1]['description'], 'Behind mirror-zone.')

@@ -4,6 +4,7 @@ Shared pipeline utilities.
 import json
 import logging
 import os
+import tempfile
 from pathlib import Path
 
 from PIL import Image
@@ -15,6 +16,36 @@ DEFAULT_OUTPUT_DIR = Path("cinematic_render")
 DEFAULT_REF_DIR = Path(os.getenv('AI_REF_DIR', 'ref_thriller'))
 
 
+# derived view → the location's canonical view (the one carrying anchor_points)
+VIEW_CANONICAL = {
+    'View-To-Entrance':        'View-From-Entrance',
+    'View-From-Left-Wall':     'View-From-Entrance',
+    'View-From-Right-Wall':    'View-From-Entrance',
+    'View-Center-To-Far':      'View-From-Entrance',
+    'View-Center-To-Entrance': 'View-From-Entrance',
+    'View-By-Far-Wall':        'View-From-Entrance',
+    'View-By-Entrance':        'View-From-Entrance',
+    'View-Opposite':           'View-Primary',
+    'View-Ortho-Primary':      'View-Primary',
+    'View-Ortho-Opposite':     'View-Primary',
+    'Interior-To-Entrance':    'Interior-From-Entrance',
+}
+CANONICAL_VIEWS = frozenset({'View-From-Entrance', 'View-Primary', 'Interior-From-Entrance', 'Exterior'})
+_VIEW_SUFFIXES = sorted(VIEW_CANONICAL.keys() | CANONICAL_VIEWS, key=len, reverse=True)
+
+
+def view_suffix(slug: str) -> str | None:
+    return next((s for s in _VIEW_SUFFIXES if slug.endswith(f'-{s}')), None)
+
+
+def canonical_ref_name(slug: str) -> str:
+    """The canonical view of the same location (`x-View-Opposite` → `x-View-Primary`); other slugs unchanged."""
+    suffix = view_suffix(slug)
+    if suffix not in VIEW_CANONICAL:
+        return slug
+    return f'{slug[:-len(suffix)]}{VIEW_CANONICAL[suffix]}'
+
+
 def is_portrait(aspect_ratio: str) -> bool:
     """Return True if aspect ratio is portrait (height > width), e.g. '9:16', '2:3'."""
     try:
@@ -22,6 +53,16 @@ def is_portrait(aspect_ratio: str) -> bool:
         return h > w
     except (ValueError, AttributeError):
         return True  # assume portrait on parse failure
+
+
+# GOST-16876 style Latin transliteration: ref-slug matching, ASCII ids.
+CYR_TO_LAT = str.maketrans({
+    "а": "a", "б": "b", "в": "v", "г": "g", "д": "d", "е": "e", "ё": "yo",
+    "ж": "zh", "з": "z", "и": "i", "й": "y", "к": "k", "л": "l", "м": "m",
+    "н": "n", "о": "o", "п": "p", "р": "r", "с": "s", "т": "t", "у": "u",
+    "ф": "f", "х": "h", "ц": "ts", "ч": "ch", "ш": "sh", "щ": "shch",
+    "ъ": "", "ы": "y", "ь": "", "э": "e", "ю": "yu", "я": "ya",
+})
 
 
 def safe_name(name: str) -> str:
@@ -36,11 +77,24 @@ def load_metadata(path: Path) -> dict:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def atomic_write(path: Path, content: str, encoding: str = 'utf-8'):
-    """Write content to path atomically via tmp-file + rename (POSIX-safe)."""
-    tmp = path.with_suffix('.tmp')
+_UMASK = os.umask(0)
+os.umask(_UMASK)  # read once at import (single-threaded): os.umask can only be read by setting it
+
+
+def atomic_write(path: Path, content: str | bytes, encoding: str = 'utf-8'):
+    """Write text or bytes to path atomically via tmp-file + rename (POSIX-safe).
+
+    The tmp file is unique (mkstemp) and in path's dir, so concurrent writers of
+    `x.json` and `x.md` (or of one path) never share it and the rename stays on one filesystem.
+    """
+    fd, name = tempfile.mkstemp(dir=path.parent, prefix=f'.{path.name}.', suffix='.tmp')
+    tmp = Path(name)
     try:
-        tmp.write_text(content, encoding=encoding)
+        binary = isinstance(content, bytes)
+        with os.fdopen(fd, 'wb' if binary else 'w', encoding=None if binary else encoding) as f:
+            f.write(content)
+        # mkstemp creates 0600; keep the target's mode, else what write_text would give
+        tmp.chmod(path.stat().st_mode & 0o7777 if path.exists() else 0o666 & ~_UMASK)
         tmp.replace(path)
     except Exception:
         tmp.unlink(missing_ok=True)
@@ -82,19 +136,43 @@ _GRID_TABLE: dict[int, tuple[int, int, str]] = {
     12: (4, 3, "3:4"),
 }
 PANEL_COUNT_OPTIONS: list[int] = sorted(_GRID_TABLE)
+DETOUR_PANEL_COUNTS: list[int] = [2, 3, 4]  # a detour scene is a short insert; 2-3 have no grid: panel by panel
+DETOURS = ('flashback', 'foresight', 'vision')  # scenes outside the story's present: past, future, unreal
 
 
-def grid_dims(panel_count: int) -> tuple[int, int, str]:
+def detour(scene: dict) -> str:
+    """A scene's detour kind, '' for the present ('flashback': true is the older form)."""
+    return scene.get('detour') if scene.get('detour') in DETOURS else 'flashback' if scene.get('flashback') else ''
+
+# Landscape (16:9) panels: only the counts with an exact grid AR.
+_GRID_TABLE_LANDSCAPE: dict[int, tuple[int, int, str]] = {
+    4:  (2, 2, "16:9"),
+    9:  (3, 3, "16:9"),
+    12: (3, 4, "4:3"),
+}
+
+
+def has_grid(panel_count: int, panel_ar: str = "9:16") -> bool:
+    """A grid layout exists for this count; a scene without one (a short detour) is rendered panel by panel."""
+    return panel_count in (_GRID_TABLE if is_portrait(panel_ar) else _GRID_TABLE_LANDSCAPE)
+
+
+def grid_dims(panel_count: int, panel_ar: str = "9:16") -> tuple[int, int, str]:
     """Return (cols, rows, grid_ar) for the given panel count.
 
     grid_ar is the T2I API aspect ratio to request for the composite grid image.
     Raises ValueError for unsupported counts.
     """
-    if panel_count not in _GRID_TABLE:
+    table = _GRID_TABLE if is_portrait(panel_ar) else _GRID_TABLE_LANDSCAPE
+    if panel_count not in table:
         raise ValueError(
-            f"Unsupported panel_count={panel_count}. Allowed: {PANEL_COUNT_OPTIONS}"
+            f"Unsupported panel_count={panel_count} for {panel_ar} panels. Allowed: {sorted(table)}"
         )
-    return _GRID_TABLE[panel_count]
+    return table[panel_count]
+
+
+def orientation(aspect_ratio: str) -> str:
+    return 'portrait' if is_portrait(aspect_ratio) else 'landscape'
 
 
 def pad_to_ar(img: Image.Image, target_ar: str = "9:16") -> Image.Image:

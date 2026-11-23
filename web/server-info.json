@@ -1,6 +1,7 @@
 {
   "novels": [
-    "s01e01.txt"
+    "s01e001.txt",
+    "s01e12.txt"
   ],
   "scene_files": [
     {
@@ -12,13 +13,47 @@
       "episode": 2,
       "has_refined": true,
       "has_raw": true
-    },
-    {
-      "episode": 3,
-      "has_refined": true,
-      "has_raw": false
     }
   ],
   "has_metadata": true,
-  "storyboards": []
+  "storyboards": [
+    {
+      "scene": 1,
+      "current": "cinematic_render/scene_001_grid_combined.png",
+      "backups": [
+        "cinematic_render/scene_001_grid_combined_backup-20261203.png"
+      ]
+    },
+    {
+      "scene": 2,
+      "current": "cinematic_render/scene_002_grid_combined.png",
+      "backups": [
+        "cinematic_render/scene_002_grid_combined_backup-20261203.png"
+      ]
+    }
+  ],
+  "prompts": {
+    "style": "vertical_9_16_microdrama",
+    "custom": [
+      "setting.md",
+      "style.md"
+    ],
+    "base": [
+      "book-shrinker.md",
+      "casting.patch.md",
+      "episode_type_pov.md",
+      "episode_type_transition.md",
+      "pass1_architecture.md",
+      "qa.md",
+      "refinement_arc_rule.md",
+      "screenplay.md",
+      "screenplay_episodes.md",
+      "style.md"
+    ],
+    "base_dir": "lib/prompting/vertical_9_16_microdrama"
+  },
+  "story_bible": {
+    "md": true,
+    "json": true
+  }
 }

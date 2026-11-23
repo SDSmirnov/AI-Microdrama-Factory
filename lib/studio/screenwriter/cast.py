@@ -1,0 +1,208 @@
+"""The refs every screenwriter pass reads: who and what each ref is in the story, under which names the text calls
+it, and the one ref name every name field must use — scoped to the chapter, and for scene passes to the scene.
+
+A bare list of 100+ ref slugs from a multi-episode casting left the model to map 'Рэйден', 'чайная' or 'катана' to
+'Toryumon-Reyden', 'Tea-House' or 'Muramasa-Sword' on its own; weak models invented names, took another person's
+variation or another chapter's room, and every later episode inherited the drift.
+
+A unit is what the story names: a person (base ref + variations), a place (its views) or a thing (one ref).
+Scoping only narrows prompts; checks and canonicalization see every ref, so a unit the scope missed still resolves.
+"""
+import json
+import logging
+import re
+
+from lib.core.prompts import TARGET_LANGUAGE
+from lib.studio.archivist import find_entity, match_ref, ref_key
+from lib.studio.ledger import area_of
+
+logger = logging.getLogger(__name__)
+
+ALIASES = 6  # other names shown per unit: enough to recognise it, short enough for a big cast
+PLACE_TYPES = frozenset({'room', 'vehicle', 'outdoor', 'location'})
+TRUTH_VIEWS = ('-View-From-Entrance', '-View-Primary', '-Interior-From-Entrance', '-Exterior')
+KINDS = ('person', 'place', 'thing')
+
+
+def kind(info: dict) -> str:
+    t = (info.get('type') or '').lower()  # text casting writes the type in any case
+    return 'person' if t == 'character' else 'place' if t in PLACE_TYPES else 'thing'
+
+
+def is_person(info: dict) -> bool:
+    """A base character ref."""
+    return kind(info) == 'person' and not info.get('character_ref')
+
+
+def unit(name: str, info: dict) -> str:
+    """The unit a ref belongs to: a variation's base, a view's place, else the ref itself."""
+    return info.get('character_ref') or (area_of(name) if kind(info) == 'place' else name)
+
+
+def units(refs: dict) -> dict[str, list[str]]:
+    """unit → its refs: a person's base first, a place's truth view first."""
+    out: dict[str, list[str]] = {}
+    for n, i in refs.items():
+        out.setdefault(unit(n, i), []).append(n)
+    for u, members in out.items():
+        members.sort(key=lambda n: (n != u, not n.endswith(TRUTH_VIEWS)))
+    return out
+
+
+def chapter_of(bible: dict | None, stem: str = '', sha: str | None = None) -> str | None:
+    """The bible chapter a screenplay source is: by file stem (as casting finds it), else by text hash."""
+    chapters = (bible or {}).get('chapters') or []
+    return next((c['id'] for c in chapters if c['id'] == stem), None) or \
+        next((c['id'] for c in chapters if sha and c.get('sha') == sha), None)
+
+
+def annotate(refs: dict, bible: dict | None, chapter: str | None = None) -> None:
+    """Each ref gets, in memory only, its entity's name in the text's script, aliases and story role; with a chapter,
+    in_chapter marks whether the bible sees the entity in it (a ref the bible lacks stays in scope)."""
+    for name, info in refs.items():
+        e = (bible or {}).get('entities', {}).get(info.get('bible_key') or '') or find_entity(bible, name)
+        if not e:
+            continue
+        own = ref_key(e['ref_name'])
+        native = next((a for a in e['aliases'] if ref_key(a) == own), '')
+        info.update(display_name=native, aliases=[a for a in e['aliases'] if a != native], role=e.get('role', ''))
+        if chapter:
+            info['in_chapter'] = chapter in e.get('chapters', [])
+    if chapter:
+        out = {unit(n, i) for n, i in refs.items() if i.get('in_chapter') is False}
+        logger.info(f"🎭 Refs scoped to {chapter}: {len(units(visible(refs)))} unit(s) kept, "
+                    f"{len(out)} of other chapters left out")
+
+
+def visible(refs: dict) -> dict:
+    """The refs in the chapter's scope."""
+    return {n: i for n, i in refs.items() if i.get('in_chapter') is not False}
+
+
+def _common(info: dict) -> dict:
+    return {'name': info.get('display_name', ''), 'aliases': (info.get('aliases') or [])[:ALIASES],
+            'who': info.get('role') or info.get('logline_subject_info', '')}
+
+
+def entries(refs: dict, behaviour: bool = False) -> dict[str, list[dict]]:
+    """Visible units by kind: people with variations, places with views, things."""
+    out: dict[str, list[dict]] = {k: [] for k in KINDS}
+    for u, members in units(visible(refs)).items():
+        head = refs[members[0]]
+        k = kind(head)
+        if k == 'person':
+            if u not in refs:  # variations whose base has no ref
+                continue
+            e = {'ref_name': u, **_common(head), 'setting': head.get('setting', ''),
+                 'variations': [{k: x for k, x in (('ref_name', v), ('when', refs[v].get('context', '')),
+                                                   ('setting', refs[v].get('setting', ''))) if x}
+                                for v in members[1:]]}
+            if behaviour:
+                e['behaviour'] = ' | '.join(filter(None, (head.get('behavioral_signature'),
+                                                          head.get('physical_vocabulary'))))
+        elif k == 'place':
+            e = {'place': u, 'type': head.get('type', ''), **_common(head), 'setting': head.get('setting', ''),
+                 'views': members}
+        else:
+            e = {'ref_name': u, **_common(head), 'setting': head.get('setting', '')}
+        out[k].append({key: v for key, v in e.items() if v})
+    return {k: v for k, v in out.items() if v}
+
+
+def block(refs: dict, behaviour: bool = False) -> str:
+    """The REFS prompt block, or '' when there are none."""
+    roster = entries(refs, behaviour)
+    if not roster:
+        return ''
+    return f"""REFS — every person, place and thing with a reference card. The text calls each by `name` or an alias (inflected forms too).
+- People: every name field you write (characters, pov_character, actor name, character, visual_ref, targets) is a person's ref_name, copied exactly. A look of another time or setting takes that person's variation ref_name in visual_ref (its `when` and `setting` say which), else the base ref_name; never another person's variation.
+- A ref with a `setting` belongs to that world (era, technology, dress): a scene in it uses those refs, a scene in the book's own setting the refs without one. Anyone else: the name the text gives them, else a role word ('Waiter', 'Guard-2'); visual_ref '' — never an invented name.
+- Places: a scene's location names its place; location_references are that place's views, copied exactly. A listed place is never renamed or re-invented.
+- Things: a prop or reference with a card is its ref_name, copied exactly; any other object is a short noun.
+- Dialogue, voiceover and captions call people by `name` in {TARGET_LANGUAGE}.
+{json.dumps(roster, ensure_ascii=False, indent=1)}"""
+
+
+def _names(u: str, info: dict) -> list[str]:
+    """Every spelling of a unit, longest first: its name with and without hyphens, bible name, aliases."""
+    return sorted({u, u.replace('-', ' '), info.get('display_name') or '', *(info.get('aliases') or [])} - {''},
+                  key=len, reverse=True)
+
+
+_ENDING = re.compile(r'[аяоеёыийьую]{1,2}$', re.I)  # a Russian nominative ending: 'Чайная' → 'Чайн'
+STEM = 4  # shortest stem kept: 'Хидео' stays whole rather than match every 'Хид…'
+
+
+def _word(word: str) -> str:
+    stem = _ENDING.sub('', word)
+    return re.escape(stem if len(stem) >= STEM else word) + r'\w{0,3}'
+
+
+def _mention(spelling: str) -> str:
+    """A whole-word mention of an inflected form: each word's nominative ending dropped, then up to 3 letters
+    ('Рэйдена', 'в чайной', 'меча Мурамасы')."""
+    return rf'(?<!\w){r"[\s-]+".join(map(_word, spelling.split()))}(?!\w)'
+
+
+def named_in(text: str, refs: dict) -> set[str]:
+    """Units a text mentions by any of their spellings."""
+    return {u for u, members in units(refs).items()
+            if any(re.search(_mention(a), text or '', re.I) for a in _names(u, refs[members[0]]))}
+
+
+def resolve(name: str, refs: dict) -> str | None:
+    """The ref `name` means: match_ref first, else the unit whose bible name or alias it is — a person's base,
+    a place's truth view, a thing."""
+    if hit := match_ref(name, refs):
+        return hit
+    if not (key := ref_key(name or '')):
+        return None
+    return next((members[0] for u, members in units(refs).items()
+                 if key in {ref_key(a) for a in _names(u, refs[members[0]])}), None)
+
+
+def person(name: str, refs: dict) -> str | None:
+    """The base character ref `name` means (a variation gives its base), or None for an extra or a non-person."""
+    hit = resolve(name, refs)
+    return unit(hit, refs[hit]) if hit and kind(refs[hit]) == 'person' else None
+
+
+def thing(name: str, refs: dict) -> str | None:
+    """The object ref `name` means, or None."""
+    hit = resolve(name, refs)
+    return hit if hit and kind(refs[hit]) == 'thing' else None
+
+
+def scoped(refs: dict, scene_spec: dict, prev_exit: dict | None = None) -> dict:
+    """The refs this scene's prompts show, per kind: the units its contract lists, its location, disposition and
+    instructions mention, or the previous scene ended with — they outrank the chapter scope; a kind with none of
+    them keeps the chapter's units."""
+    text = ' '.join(scene_spec.get(k) or '' for k in ('location', 'initial_disposition', 'scene_instructions'))
+    state = (prev_exit or {}).get('state') or {}
+    listed = [i.get('character', '') for k in ('entry_state', 'exit_state') for i in scene_spec.get(k) or []] + \
+        [a.get('name', '') for a in state.get('actors', [])] + [p.get('name', '') for p in state.get('props', [])]
+    us = units(refs)
+    kinds = {u: kind(refs[m[0]]) for u, m in us.items()}
+    keep = named_in(text, refs) | {unit(h, refs[h]) for n in listed if (h := resolve(n, refs))}
+    chapter = {unit(n, i) for n, i in visible(refs).items()}
+    chosen = set().union(*({u for u in keep if kinds[u] == k} or {u for u in chapter if kinds[u] == k}
+                           for k in KINDS))
+    if keep:
+        logger.info(f"      🎭 Scene refs: {', '.join(sorted(keep))}")
+    return {n: {**i, 'in_chapter': True} if u in keep else i for n, i in refs.items() if (u := unit(n, i)) in chosen}
+
+
+def with_used(scene_refs: dict, refs: dict, p1a: dict | None) -> dict:
+    """scene_refs plus every ref Pass 1A put on an actor (and its base), so Pass 2 describes who is actually there."""
+    used = {a.get('visual_ref') for p in (p1a or {}).get('panels', []) for a in p.get('state', {}).get('actors', [])}
+    used |= {refs[n].get('character_ref') for n in used if n in refs}
+    return {**scene_refs, **{n: refs[n] for n in used if n in refs and n not in scene_refs}}
+
+
+def name_people(text: str, refs: dict) -> str:
+    """Free text with every person's other spellings replaced by their ref_name, so code that finds people by name in
+    a gaze_target ('смотрит на Рэйдена') finds the actor canonical_refs renamed."""
+    for n, i in refs.items():
+        if is_person(i) and (others := [a for a in _names(n, i) if a != n]):
+            text = re.sub('|'.join(_mention(a) for a in others), n, text, flags=re.I)
+    return text

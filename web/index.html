@@ -12,6 +12,7 @@
     <nav id="tabs">
       <button class="tab-btn active" data-tab="story">Story Text</button>
       <button class="tab-btn" data-tab="prompts">Custom Prompts</button>
+      <button class="tab-btn" data-tab="bible">Story Bible</button>
       <button class="tab-btn" data-tab="screenplay">Screenplay</button>
       <button class="tab-btn" data-tab="casting">Casting</button>
       <button class="tab-btn" data-tab="scenes">Scenes</button>
@@ -42,6 +43,19 @@
       </div>
       <div id="prompts-tabs" class="sub-tabs"></div>
       <div id="prompts-content" class="text-content placeholder">Loading…</div>
+    </section>
+
+    <!-- Story Bible -->
+    <section id="tab-bible" class="tab-pane">
+      <div class="section-header">
+        <h2>Story Bible</h2>
+        <div class="toggle-group" id="bible-toggle">
+          <button class="toggle-btn active" data-view="md">Rendered</button>
+          <button class="toggle-btn" data-view="json">Entities (JSON)</button>
+        </div>
+      </div>
+      <div id="bible-stats" class="meta-block"></div>
+      <div id="bible-content" class="prose placeholder">Loading…</div>
     </section>
 
     <!-- Screenplay -->
@@ -111,7 +125,7 @@
 
   <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/marked@15.0.12/marked.min.js"></script>
   <script src="index.js"></script>
 </body>
 </html>
