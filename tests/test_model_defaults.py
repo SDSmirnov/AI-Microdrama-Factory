@@ -95,7 +95,7 @@ class ModelDefaultTests(unittest.TestCase):
         llm = _make_vision_llm("openrouter", p)
         self.assertEqual(llm.text_model, p.text_model)
 
-    def test_qa_judge_is_flash_with_low_reasoning_and_not_deprecated(self):
+    def test_qa_judge_is_flash_with_medium_reasoning_and_not_deprecated(self):
         from lib.commands.common import _make_vision_llm
         from lib.core.project import QA_JUDGE_MODEL, QA_REASONING_EFFORT
 
@@ -104,7 +104,7 @@ class ModelDefaultTests(unittest.TestCase):
         llm = _make_vision_llm("openrouter", self.p, model=QA_JUDGE_MODEL,
                                reasoning_effort=QA_REASONING_EFFORT)
         self.assertEqual((llm.text_model, llm.reasoning_effort),
-                         ("google/gemini-3.8-flash", "low"))
+                         ("google/gemini-3.8-flash", "medium"))
 
     def test_reasoning_effort_is_sent_only_when_set(self):
         from unittest import mock

@@ -31,8 +31,8 @@ __DRAMATIC_INTENSITY_PANEL_TYPE__
   - Actor whose `body turned to` points OPPOSITE to camera direction → expected PROFILE is `FRONTAL`. Flag if visual_start says `BACK`.
   Only apply this check when both "Camera direction" and "Actors" block are present.
 - **needs_refinement**: True if fidelity < __THRESHOLD__ OR character_consistency < __THRESHOLD__
-  OR dramatic_intensity < __THRESHOLD__ OR critical artifacts exist.
-- **refinement_prompt**: If needs_refinement, describe EXACTLY what to fix.
+  OR dramatic_intensity < __DRAMA_FLOOR__ OR critical artifacts exist; any other defect you fail it for goes in artifacts.
+- **refinement_prompt** (fix_action regen; see REPORT, THEN FIX): describe EXACTLY what the re-render must enforce. Local fixes go in edit_instructions.
   For character/fidelity issues: "Character's face does not match reference — wrong jaw shape, hair should be silver not brown."
   For dramatic_intensity failures: specify the concrete visual element to add or change — power indicator, emotional expression, or stake object.
   Example: "Panel is static and inert. Add visible power imbalance: reframe so character A stands over seated character B. Add character A's hand resting on B's shoulder from above. Insert a prop in foreground (unsigned contract, phone with lit screen) to signal what is at stake. B's face should show jaw clenched, eyes averted downward — not neutral."

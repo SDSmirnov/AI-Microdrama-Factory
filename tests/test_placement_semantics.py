@@ -1,6 +1,7 @@
 """Placement semantics and group framing, from the Match.In.Hell S01E01 run: a kiss split 2.1 m across a staircase,
 'on the staircase' at its foot, zones offset from their own point, a two-shot down the line where one back hides
 the other, a crowd 12 m away framed as part of a medium shot, an eyeline naming the person in between."""
+import dataclasses
 import math
 import sys
 import unittest
@@ -11,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from lib.studio.artist.view_geometry import _VIEW_CAMERA
 from lib.studio.positions import resolve
 from lib.studio.room_blocking import (
-    _group, _hidden, background_line, blocking_block, gaze_target, head_pitch, panel_blocking, sketch_spec,
+    _group, _hidden, _subject, background_line, blocking_block, gaze_target, head_pitch, panel_blocking, sketch_spec,
 )
 from lib.studio.room_models import classify_object, walkable_floor_m
 from lib.studio.room_plan import validate_plan
@@ -95,6 +96,13 @@ class WalkableTests(unittest.TestCase):
 
 
 class RelativeTests(unittest.TestCase):
+    def test_behind_a_zone_is_deeper_from_the_entrance(self):
+        """WWIMF S1: 'behind' a zone near the entrance put the Man between it and the entrance."""
+        y = {rel: resolve(panel(actor('Man', 'ceremonial-path', rel, distance=0.6)), HALL)['Man'].y
+             for rel in ('behind', 'in-front-of')}
+        self.assertGreater(y['behind'], 0.25)
+        self.assertLess(y['in-front-of'], 0.25)
+
     def test_a_kiss_is_not_split_across_the_stairs(self):
         """Pass 1B: the Groom at the landing, the Bride 0.15 m in front of him. Settling pushed him off the 'door'
         staircase on his own, 2.1 m from her."""
@@ -283,6 +291,21 @@ class DeepFocusTests(unittest.TestCase):
         b = panel_blocking(p, None, HALL_REFS.get)
         self.assertEqual(b.ots, 'Groom')
         self.assertIn('over-the-shoulder foreground', blocking_block(b))
+
+    def test_a_shoulder_facing_the_lens_is_no_back(self):
+        """WWIMF S2P4: the Man walks out toward the camera, his back to Evelin; 'face toward the camera; over-the-
+        shoulder foreground: their back' drew him facing her."""
+        p = panel(actor('Bride', 'hall-centre', gaze='Groom'), actor('Groom', 'entrance-threshold', gaze='Bride'),
+                  drama_requirements={'focus_priority': {'primary_target': 'Bride', 'secondary_target': 'Groom small',
+                                                         'focus_depth': 'Deep'}})
+        b = panel_blocking(p, None, HALL_REFS.get)
+
+        def groom():
+            return next(ln for ln in blocking_block(b).splitlines() if ln.startswith('- Groom'))
+        self.assertIn('their back and shoulder', groom())
+        b.poses['Groom'] = dataclasses.replace(b.poses['Groom'], facing_deg=0.0)  # turned to the doors behind the lens
+        self.assertIn('face toward the camera', groom())
+        self.assertIn('their face and shoulder', groom())
 
     def test_without_deep_focus_a_far_partner_is_no_shoulder(self):
         p = panel(actor('Bride', 'hall-centre', gaze='Groom'), actor('Groom', 'entrance-threshold', gaze='Bride'))
@@ -499,6 +522,43 @@ class FeetInsertTests(unittest.TestCase):
         self.assertIn('eyes, nose and mouth', blocking_block(b))
 
 
+class MannequinColourTests(unittest.TestCase):
+    def test_a_colour_keeps_when_someone_leaves_the_scene(self):
+        """WWIMF S2: the Man's mannequin turned from blue to red once the Bride left."""
+        both = panel(actor('Man', 'hall-centre'), actor('Bride', 'ceremonial-path'))
+        alone = {**panel(actor('Man', 'hall-centre')), 'panel_index': 2}
+        scene = {'panels': [both, alone]}
+        colours = [panel_blocking(p, scene, HALL_REFS.get).colors()['Man'] for p in (both, alone)]
+        self.assertEqual(colours[0], colours[1])
+
+
+class FrontalShoulderTests(unittest.TestCase):
+    def test_a_partner_facing_the_lens_keeps_the_face_in_frame(self):
+        """WWIMF S2P4: the Man walking out toward the lens was cut by the frame edge at the nose."""
+        from lib.studio.blocking import project
+        from lib.studio.room_blocking import _head
+        p = panel(actor('Groom', 'entrance-threshold', gaze='inner-double-doors'), actor('Bride', 'hall-centre', gaze='Groom'),
+                  drama_requirements={'shot_scale': 'MS', 'focus_priority': {
+                      'primary_target': 'Bride', 'secondary_target': 'Groom', 'focus_depth': 'Deep'}})
+        b = panel_blocking(p, None, HALL_P4_REFS.get)
+        self.assertEqual(b.ots, 'Groom')
+        self.assertTrue(0.15 < project(b.camera, _head(b.poses['Groom'], b.room_m))[0] < 0.85)
+
+
+class MirrorTests(unittest.TestCase):
+    def test_a_close_shot_at_a_mirror_turns_to_the_face(self):
+        """WWIMF S2P7/P9: Evelin at the right-wall mirror, shot in profile from View-To-Entrance."""
+        anchors = {**HALL, 'objects': [*HALL['objects'], {'id': 'wall-mirror', 'label': 'Wall Mirror', 'x': 0.98,
+                                                          'y': 0.25, 'width_x': 0.02, 'depth_y': 0.1,
+                                                          'facing_degrees_y': 270}]}
+        refs = {**HALL_REFS, 'Hall-View-From-Entrance': {'type': 'Room', 'anchor_points': anchors}}
+        p = panel(actor('Bride', 'ceremonial-path', gaze='her reflection in the wall-mirror'), scale='ECU',
+                  ref='Hall-View-To-Entrance', drama_requirements={'shot_scale': 'ECU'})
+        b = panel_blocking(p, None, refs.get)
+        self.assertEqual(round(b.poses['Bride'].facing_deg), 90)
+        self.assertEqual(b.suffix, 'View-From-Right-Wall')
+
+
 class HeldPropFocusTests(unittest.TestCase):
     """S2 P6: an MCU on the bouquet in the Bride's fist left her out of frame, and the bouquet floated."""
 
@@ -519,6 +579,13 @@ class HeldPropFocusTests(unittest.TestCase):
         b = panel_blocking(self.p, None, HALL_REFS.get)
         self.assertEqual(b.ots, 'Groom')
         self.assertAlmostEqual(b.camera.target[1], b.poses['Bride'].y * 15)
+
+    def test_a_prop_at_the_secondary_targets_body_frames_them(self):
+        """WWIMF S1P7: the ECU on the knife at Evelin's shoulder was computed on the Man who held it."""
+        bride = next(a for a in self.p['state']['actors'] if a['name'] == 'Bride')
+        bride['in_frame'] = True
+        self.p['state']['props'][0]['position'] = "in the Bride's left fist against the Groom's lapel"
+        self.assertEqual(_subject(self.p, panel_blocking(self.p, None, HALL_REFS.get).poses), 'Groom')
 
     def test_a_held_prop_is_no_landmark(self):
         """Run 2 S2 P6: the held bouquet matched the floor anchor 'wedding-bouquet'; the CU showed her back."""

@@ -12,11 +12,11 @@ from typing import Any, Dict, List, Optional
 
 from PIL import Image
 
-from lib.core.prompts import POSTURE_CLASSES
+from lib.core.prompts import POSTURE_CLASSES, spell_orientation, visual_facings
 from lib.core.schemas import PANEL_QA_SCHEMA, ROOM_VIEW_QA_SCHEMA
 from lib.studio.archivist import match_ref
-from lib.studio.qa_gate import CRITICAL_TAGGING, apply_critical_artifact_gate
-from lib.core.utils import DEFAULT_OUTPUT_DIR, canonical_ref_name, grid_dims, panel_boxes, view_suffix
+from lib.studio.qa_gate import DRAMA_FLOOR, FRAME_SCALE_RULE, apply_score_gate, CRITICAL_TAGGING, QA_FIX_RULE, SCORE_SCALE, UNEXPLAINED_QUESTION, apply_critical_artifact_gate, unexplained_scores
+from lib.core.utils import DEFAULT_OUTPUT_DIR, canonical_ref_name, grid_dims, panel_boxes, ref_jsons, view_suffix
 from lib.llm.base import BaseLLM
 from lib.studio.room_geometry import WALL_INSET_M, WALL_NAMES, behind_camera_rule, resolve_room_height_m
 from lib.studio.blocking import blocking_mode
@@ -457,7 +457,7 @@ def load_ref_catalog(ref_dir: Path) -> Dict[str, Dict]:
         logger.warning(f"⚠️  Ref dir not found: {ref_dir}")
         return catalog
 
-    for json_file in ref_dir.glob("*.json"):
+    for json_file in ref_jsons(ref_dir):
         try:
             data = json.loads(json_file.read_text(encoding="utf-8"))
         except Exception as e:
@@ -511,7 +511,7 @@ def slice_grid(grid_path: Path, panels_count: int) -> List[Image.Image]:
 # ---------------------------------------------------------------------------
 
 def _blocking_qa_block(panel_meta: Dict, scene_meta: Dict, ref_catalog: Dict[str, Dict],
-                       size: tuple[int, int]) -> tuple[str, bool]:
+                       size: tuple[int, int], scale_rule: str = FRAME_SCALE_RULE) -> tuple[str, bool]:
     """(people → frame truth, replaces the anchor block) projected with the judged image's own aspect."""
     if blocking_mode() == 'off':
         return '', False
@@ -524,10 +524,30 @@ def _blocking_qa_block(panel_meta: Dict, scene_meta: Dict, ref_catalog: Dict[str
         "\n## BLOCKING GROUND TRUTH\n"
         f"{block_text(blocking)}\n"
         "Check every visible person against this list. A mirrored frame side (a person on frame-left who must be "
-        f"on frame-right), a person drawn who must be out of frame, {'a wrong seat or an extra seat row' if car else 'a person at the wrong furniture or a wrong posture'}, "
+        f"on frame-right) or people in another left-to-right order, a person drawn who must be out of frame, {'a wrong seat or an extra seat row' if car else 'a person at the wrong furniture or a wrong posture'}, "
         "or a camera position the location cannot hold is a CRITICAL artifact: prefix each with "
         f"'BLOCKING:', cap composition_match at 4 and set needs_refinement. {POSTURE_CLASSES}\n"
+        f"{scale_rule.strip()}\n"
     ), car
+
+
+_OUTCOME = {True: 'kept, still failing', False: 'rejected: new defects or a lower score', None: 'applied: this is its result'}
+
+
+def _judge_error(artifact: str, reasoning: str) -> dict:
+    return {"fidelity": 0, "character_consistency": 0, "composition_match": 0, "dramatic_intensity": 0,
+            "artifacts": [artifact], "needs_refinement": True, "api_error": True,
+            "refinement_prompt": "API call failed, manual review required.", "reasoning": reasoning,
+            "suggest_mirror": False, "mirror_reason": "", "shot_impossible": False, "shot_impossible_reason": ""}
+
+
+def _history_block(history: list | None) -> str:
+    if not history:
+        return ''
+    lines = [f"{h.get('attempt')}. {h.get('action')}: {str(h.get('fix') or '')[:400]} -> "
+             f"{_OUTCOME[h.get('kept')]}" for h in history]
+    return ("\n## EARLIER FIXES ON THIS PANEL\n" + '\n'.join(lines)
+            + "\nDo not prescribe a fix that did not hold again: write a different one, or fix_action regen.\n")
 
 
 def analyze_panel(
@@ -541,7 +561,12 @@ def analyze_panel(
     threshold: int,
     prev_scene_terminal: str = None,
     prompts: dict = None,
+    drama_floor: int = DRAMA_FLOOR,
+    history: list | None = None,
 ) -> Dict:
+    """drama_floor: config.json qa.drama_floor (qa_gate.drama_floor); the frame-scale rule is the style's
+    qa_frame_scale.md, else qa_gate.FRAME_SCALE_RULE. history: the earlier fixes on this panel
+    ({'attempt', 'action', 'fix', 'kept'}), so the judge does not prescribe one that did not hold."""
     char_ref_names = panel_meta.get("references", [])
     loc_ref_names = panel_meta.get("location_references", [])
     ref_names = list(dict.fromkeys(char_ref_names + loc_ref_names))  # preserve order, dedupe
@@ -568,7 +593,7 @@ def analyze_panel(
 
     visual_start = panel_meta.get("visual_start", "")
     visual_end = panel_meta.get("visual_end", "")
-    visual_desc = visual_start or visual_end
+    visual_desc = spell_orientation(visual_start or visual_end, visual_facings(panel_meta))
     actors_info = [
         f"{a.get('name','?')}: {a.get('pose','')} {a.get('position','')}, looking at {a.get('gaze_target','?')}, body turned to {a.get('chest_direction','?')}, head turned to {a.get('head_direction','?')}."
         for a in panel_meta.get('state', {}).get('actors', []) if a.get('in_frame')
@@ -628,7 +653,8 @@ Flag in artifacts if there is an unexplained discontinuity.
     dramatic_intensity_panel_type = "  Evaluate: is there a visible power struggle, physical threat, raw emotion on a face, or a visual secret in the frame?"
 
     spatial_ground_truth = _compute_background_ground_truth(panel_meta, ref_catalog)
-    people, replaces_anchors = _blocking_qa_block(panel_meta, scene_meta, ref_catalog, panel_img.size)
+    people, replaces_anchors = _blocking_qa_block(panel_meta, scene_meta, ref_catalog, panel_img.size,
+                                                  (prompts or {}).get('qa_frame_scale') or FRAME_SCALE_RULE)
     anchor_visibility = people + ('' if replaces_anchors else _compute_anchor_visibility(panel_meta, ref_catalog))
 
     qa_criteria = (prompts or {}).get('qa', '')
@@ -636,6 +662,7 @@ Flag in artifacts if there is an unexplained discontinuity.
         scoring_section = (
             qa_criteria
             .replace('__THRESHOLD__', str(threshold))
+            .replace('__DRAMA_FLOOR__', str(min(threshold, drama_floor)))
             .replace('__DRAMATIC_INTENSITY_PANEL_TYPE__', dramatic_intensity_panel_type)
         )
     else:
@@ -658,8 +685,8 @@ Flag in artifacts if there is an unexplained discontinuity.
 - **artifacts**: List ALL visual problems (extra limbs, wrong face, melted features,
   text overlays, wrong number of people, missing objects, etc.)
 - **needs_refinement**: True if fidelity < {threshold} OR character_consistency < {threshold}
-  OR dramatic_intensity < {threshold} OR critical artifacts exist.
-- **refinement_prompt**: If needs_refinement, describe EXACTLY what to fix.
+  OR dramatic_intensity < {min(threshold, drama_floor)} OR critical artifacts exist; any other defect you fail it for goes in artifacts.
+- **refinement_prompt** (fix_action regen; see REPORT, THEN FIX): describe EXACTLY what the re-render must enforce. Local fixes go in edit_instructions.
   For character/fidelity issues: "Character's face does not match reference — wrong jaw shape, hair should be silver not brown."
   For dramatic_intensity failures: specify the concrete visual element to add or change — power indicator, emotional expression, or stake object.
   Example: "Panel is static and inert. Add visible power imbalance: reframe so character A stands over seated character B. Add character A's hand resting on B's shoulder from above. Insert a prop in foreground (unsigned contract, phone with lit screen) to signal what is at stake. B's face should show jaw clenched, eyes averted downward — not neutral."
@@ -675,7 +702,7 @@ Flag in artifacts if there is an unexplained discontinuity.
 """
 
     prompt = f"""{scoring_section}
-{CRITICAL_TAGGING}{spatial_ground_truth}{anchor_visibility}
+{CRITICAL_TAGGING}{SCORE_SCALE}{QA_FIX_RULE}{spatial_ground_truth}{anchor_visibility}
 ## TASK
 Analyze this PANEL IMAGE against its script description and character references.
 Score the visual fidelity and decide if the panel needs regeneration.
@@ -686,7 +713,7 @@ Location: {scene_meta.get('location', 'N/A')}
 Setup: {scene_meta.get('pre_action_description', '')}
 Camera master: {scene_meta.get('camera_master', 'N/A')}
 Lighting master: {scene_meta.get('lighting_master', 'N/A')}
-{inter_scene_block}
+{inter_scene_block}{_history_block(history)}
 ## PREVIOUS PANELS - FOR CONTEXT AND CONSISTENCY CHECKS
 <PREV_PANELS>{json.dumps(prev_panels, ensure_ascii=False, indent=2)}</PREV_PANELS>
 
@@ -706,64 +733,36 @@ Expected characters/objects: {', '.join(ref_names) if ref_names else 'None speci
     image_contents.append(f"\n# PANEL {panel_id} TO ANALYZE\n")
     image_contents.append(panel_img)
 
+    def judge(text: str) -> dict:
+        try:
+            raw = llm.analyze_image(image=image_contents, prompt=text, schema=PANEL_QA_SCHEMA)
+        except Exception as e:
+            logger.error(f"  ❌ Gemini error scene {scene_id} panel {panel_id}: {e}")
+            return _judge_error(f"API_ERROR: {str(e)[:200]}", f"Error: {e}")
+        # A weaker judge can return a JSON array (or a string) instead of the object the schema asks for.
+        if isinstance(raw, list):
+            raw = raw[0] if raw and isinstance(raw[0], dict) else {}
+        if not isinstance(raw, dict) or not raw:
+            logger.error(f"  ❌ QA judge returned a non-object result (scene {scene_id} panel {panel_id})")
+            return _judge_error("API_ERROR: judge returned a non-object result", "Judge returned a non-object result.")
+        # Hard-artifact gate: a perspective/scale/duplicate-character defect leaves the numeric scores HIGH, so the
+        # panel used to PASS with broken geometry. Promote the critical classes to a hard needs_refinement trigger.
+        return apply_critical_artifact_gate(apply_score_gate(raw, threshold, drama_floor))
+
     try:
-        result = llm.analyze_image(
-            image=image_contents,
-            prompt=prompt,
-            schema=PANEL_QA_SCHEMA,
-        )
-    except Exception as e:
-        logger.error(f"  ❌ Gemini error scene {scene_id} panel {panel_id}: {e}")
-        result = {
-            "fidelity": 0,
-            "character_consistency": 0,
-            "composition_match": 0,
-            "dramatic_intensity": 0,
-            "artifacts": [f"API_ERROR: {str(e)[:200]}"],
-            "needs_refinement": True,
-            "api_error": True,
-            "refinement_prompt": "API call failed, manual review required.",
-            "reasoning": f"Error: {e}",
-            "suggest_mirror": False,
-            "mirror_reason": "",
-            "shot_impossible": False,
-            "shot_impossible_reason": "",
-        }
+        result = judge(prompt)
+        if unexplained := unexplained_scores(result, threshold):
+            # Fidelity 7 with no artifacts, fix_action none and praise for reasoning: a fail with nothing to fix.
+            logger.warning(f"  ❓ Panel {panel_id}: {', '.join(unexplained)} with no defect named — asking again")
+            second = judge(prompt + UNEXPLAINED_QUESTION.format(scores=', '.join(unexplained), threshold=threshold,
+                                                                reasoning=result.get('reasoning') or ''))
+            if not second.get('api_error'):
+                result = second
+            if unexplained_scores(result, threshold):
+                logger.warning(f"  ❓ Panel {panel_id}: still no defect named — a fresh render, undirected")
     finally:
         for img in opened_ref_imgs:
             img.close()
-
-    # A weaker judge can return a JSON array (or a string) instead of the
-    # object the schema asks for. Unwrapping it here keeps one malformed
-    # response from crashing the whole panel loop.
-    if isinstance(result, list):
-        result = result[0] if result and isinstance(result[0], dict) else {}
-    elif not isinstance(result, dict):
-        result = {}
-    if not result:
-        logger.error(f"  ❌ QA judge returned a non-object result "
-                     f"(scene {scene_id} panel {panel_id})")
-        result = {
-            "fidelity": 0,
-            "character_consistency": 0,
-            "composition_match": 0,
-            "dramatic_intensity": 0,
-            "artifacts": ["API_ERROR: judge returned a non-object result"],
-            "needs_refinement": True,
-            "api_error": True,
-            "refinement_prompt": "API call failed, manual review required.",
-            "reasoning": "Judge returned a non-object result.",
-            "suggest_mirror": False,
-            "mirror_reason": "",
-            "shot_impossible": False,
-            "shot_impossible_reason": "",
-        }
-
-    # Hard-artifact gate: a perspective/scale/duplicate-character defect
-    # leaves the numeric scores HIGH (the face is fine, the lighting is
-    # fine), so the panel used to PASS with broken geometry. Promote the
-    # critical classes to a hard needs_refinement trigger.
-    result = apply_critical_artifact_gate(result)
 
     result["scene_id"] = scene_id
     result["panel_id"] = panel_id
@@ -1049,7 +1048,9 @@ def analyze_room_view(
             f"\n## GEOMETRY SKETCH — authoritative for THIS view, not materials\n"
             f"Image {sketch_index} is a bare 3D sketch of the view under evaluation. "
             "Use it for camera angle, perspective, foreshortening, occlusion, and "
-            "the left/right/background placement of objects. It carries no "
+            "the left/right/background placement of objects, and for the floor between "
+            "them: furniture pushed against a wall or window the sketch keeps clear of "
+            "it is a geometry defect. It carries no "
             "materials, colors or lighting; ignore its lines and fills as style. "
             f"Wall views are cut {WALL_INSET_M:.1f} m inside the camera wall and the "
             "sketch camera may stand behind that cut, outside the room (fourth wall "
@@ -1267,179 +1268,3 @@ place at the same spot: RIGHT, BEHIND, LEFT. Anything the image invents is copie
     image_content = [f"# VIEW TO EVALUATE: {OUTDOOR_TRUTH}\n", view_img]
     result, api_error = _call_room_qa(llm, image_content, prompt, OUTDOOR_TRUTH)
     return normalize_room_view_qa(result, pass_threshold=threshold, api_error=api_error)
-
-
-def run_room_view_qa(
-    llm: BaseLLM,
-    project,  # Project
-    max_attempts: int = 3,
-    threshold: int = ROOM_QA_PASS_THRESHOLD,
-    view_filter: Optional[List[str]] = None,
-) -> dict:
-    """Discover all derived room view PNGs, QA-score them, and regenerate failing ones.
-
-    Mirrors the panel-by-panel-with-qa loop in artist.py.
-    Returns a summary dict: { view_name: { "attempts": [...], "passed": bool } }
-    """
-    # Import here to avoid circular dependency (artist imports from critic indirectly)
-    from lib.studio.artist import (
-        _load_entrance_anchor_points,
-        _parse_room_dims,
-        _render_single_ref,
-        _view_aspect_ratio,
-        load_character_refs,
-    )
-    from lib.studio.room_geometry import resolve_room_height_m
-    from lib.core.utils import safe_name
-
-    load_character_refs(project)
-    config: dict = {}  # _render_single_ref only needs config for aspect ratio; use defaults
-
-    ref_dir: Path = project.ref_dir
-    summary: dict = {}
-
-    for suffix in _DERIVED_VIEW_SUFFIXES:
-        if view_filter and suffix not in view_filter:
-            continue
-
-        truth_suffixes = _VIEW_TRUTH_SOURCES[suffix]
-
-        view_jsons = sorted(ref_dir.glob(f"*-{safe_name(suffix)}.json"))
-        for view_json in view_jsons:
-            view_png = view_json.with_suffix('.png')
-            if not view_png.exists():
-                logger.info(f"  ⏭  No PNG for {view_json.stem}, skipping")
-                continue
-
-            view_data = json.loads(view_json.read_text(encoding='utf-8'))
-            view_ref_name = view_data.get('name', view_json.stem)
-            base_name = (
-                view_ref_name[: -(len(suffix) + 1)]
-                if view_ref_name.endswith(f'-{suffix}')
-                else None
-            )
-
-            # Resolve all truth source PNGs
-            truth_pngs: list[tuple[str, Path]] = []
-            for ts in truth_suffixes:
-                source_ref = f"{base_name}-{ts}" if base_name else f"{view_json.stem}-{ts}"
-                source_png = ref_dir / f"{safe_name(source_ref)}.png"
-                if source_png.exists():
-                    truth_pngs.append((ts, source_png))
-                else:
-                    logger.warning(f"  ⚠️  Truth PNG not found: {source_png} — skipping {ts}")
-
-            if not truth_pngs:
-                logger.warning(f"  ⚠️  No truth PNGs for {view_ref_name}, skipping")
-                continue
-
-            logger.info(f"  🔍 QA: {view_ref_name}  (truth: {[s for s,_ in truth_pngs]})")
-            key = view_ref_name
-            summary[key] = {'attempts': [], 'passed': False}
-            sketch_png = ref_dir / f"{safe_name(view_ref_name)}.sketch.png"
-
-            # Load anchor_points for geometry-aware QA prompt
-            ap = view_data.get('anchor_points') or (
-                _load_entrance_anchor_points(view_ref_name, suffix, project)
-                if hasattr(project, 'ref_dir') else {}
-            )
-
-            # Physical framing target, derived from the same room dimensions
-            # and ceiling height used by the render prompt and the sketch.
-            dims = None
-            room_m = ap.get('room_m') if isinstance(ap, dict) else None
-            if isinstance(room_m, (list, tuple)) and len(room_m) >= 2:
-                dims = (float(room_m[0]), float(room_m[1]))
-            else:
-                dims = _parse_room_dims(view_data.get('visual_desc', ''))
-            expected_aspect = None
-            if dims:
-                room_h, _ = resolve_room_height_m(
-                    ap if isinstance(ap, dict) else {},
-                    view_data.get('visual_desc', ''),
-                )
-                expected_aspect = _view_aspect_ratio(
-                    suffix, dims, config, room_h
-                )
-
-            for attempt in range(1, max_attempts + 1):
-                source_views: list[tuple[str, Image.Image]] = []
-                for ts, tp in truth_pngs:
-                    img = Image.open(tp)
-                    source_views.append((ts, img.copy()))
-                    img.close()
-
-                with Image.open(view_png) as vi:
-                    view_img = vi.copy()
-
-                sketch_img = Image.open(sketch_png).copy() if sketch_png.exists() else None
-
-                result = analyze_room_view(
-                    llm=llm,
-                    view_img=view_img,
-                    source_views=source_views,
-                    view_suffix=suffix,
-                    visual_desc=view_data.get('visual_desc', ''),
-                    threshold=threshold,
-                    anchor_points=ap or None,
-                    expected_aspect=expected_aspect,
-                    sketch_img=sketch_img,
-                )
-                for _, img in source_views:
-                    img.close()
-                view_img.close()
-                if sketch_img is not None:
-                    sketch_img.close()
-
-                result['attempt'] = attempt
-                summary[key]['attempts'].append(result)
-
-                con = result['consistency_score']
-                geo = result['geometry_score']
-                overall = result['overall_score']
-                need = result['needs_regeneration']
-                logger.info(
-                    f"    attempt {attempt}: overall={overall}/10  style={result['style_score']}/10  "
-                    f"architecture={result['architecture_score']}/10  geometry={geo}/10  "
-                    f"consistency={con}/10  action={result['action']}  "
-                    + ("🔴 regenerate" if need else "🟢 OK")
-                )
-                for issue in result.get('issues', []):
-                    logger.info(f"      ⚠️  {issue}")
-
-                if not need:
-                    summary[key]['passed'] = True
-                    break
-
-                if attempt < max_attempts:
-                    regen_prompt = (
-                        result.get('regeneration_prompt')
-                        or result.get('edit_prompt')
-                        or '; '.join(result.get('issues', []))
-                    )
-                    if regen_prompt:
-                        patched = dict(view_data)
-                        patched['visual_desc'] = (
-                            f"{view_data.get('visual_desc', '')}. "
-                            f"CORRECTION REQUIRED: {regen_prompt}"
-                        )
-                        # Use View-From-Entrance as style reference for material anchoring
-                        entrance_png = next(
-                            (p for s, p in truth_pngs if s == 'View-From-Entrance'), None
-                        )
-                        if entrance_png and base_name:
-                            patched['style_reference'] = f"{base_name}-View-From-Entrance"
-                        logger.info(f"    🔄 Regenerating (attempt {attempt + 1})...")
-                        _render_single_ref(patched, config, project, llm, force=True)
-                        if view_json.exists():
-                            view_data = json.loads(view_json.read_text(encoding='utf-8'))
-
-            if not summary[key]['passed']:
-                logger.warning(f"  ❌ {view_ref_name} failed after {max_attempts} attempts")
-
-    passed = sum(1 for v in summary.values() if v['passed'])
-    total = len(summary)
-    logger.info(f"\n📄 Room view QA complete: {passed}/{total} passed")
-    return summary
-
-

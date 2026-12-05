@@ -70,6 +70,9 @@ def sanitize_schema_for_gemini(schema) -> dict | None:
         if key == "additionalProperties":
             continue
         cleaned[key] = sanitize_schema_for_gemini(value) if isinstance(value, dict) else value
+    if isinstance(props := cleaned.get("properties"), dict):
+        # Gemini writes properties alphabetically unless told: a report-then-fix schema must stay in its order
+        cleaned.setdefault("property_ordering", list(props))
     return cleaned
 
 # AI_SAFETY_LEVEL=permissive (default) disables all content filters — required for
@@ -82,6 +85,10 @@ _SAFETY_PERMISSIVE = [
     {"category": "HARM_CATEGORY_DANGEROUS_CONTENT", "threshold": "BLOCK_NONE"},
 ]
 SAFETY = _SAFETY_PERMISSIVE if os.getenv('AI_SAFETY_LEVEL', 'permissive') == 'permissive' else []
+
+
+def _thinking(effort: str) -> dict:
+    return {'thinking_config': {'thinking_level': effort.upper()}} if effort else {}
 
 
 def _is_path(text: str) -> bool:
@@ -215,13 +222,14 @@ class GeminiLLM(BaseLLM):
         contents.append(types.Part.from_text(text=prompt))
 
         @retry_on_errors(max_retries=3, backoff_factor=2)
-        def _call():
+        def _call(effort: str):
             self.limiter.acquire()
             try:
                 resp = self.client.models.generate_content(
                     model=self.image_model,
                     contents=contents,
                     config={
+                        **_thinking(effort),
                         'response_modalities': ['Image'],
                         'temperature': 0.45 if temperature is None else temperature,
                         # Vary per call: the provider treats the seed as a
@@ -243,7 +251,7 @@ class GeminiLLM(BaseLLM):
                 logger.error(f"❌ Gemini image error: {e}")
                 raise
 
-        return _call()
+        return self._with_image_reasoning(_call)
 
     def edit_image(self, src_img, prompt: str, refs=None,
                    aspect_ratio: str = None, image_size: str = None) -> bytes:
@@ -288,13 +296,13 @@ class GeminiLLM(BaseLLM):
             gen_config['image_config'] = img_cfg
 
         @retry_on_errors(max_retries=3, backoff_factor=2)
-        def _call():
+        def _call(effort: str):
             self.limiter.acquire()
             try:
                 resp = self.client.models.generate_content(
                     model=self.image_model,
                     contents=contents,
-                    config=gen_config,
+                    config={**gen_config, **_thinking(effort)},
                 )
                 if data := _image_bytes(resp):
                     return data
@@ -305,7 +313,7 @@ class GeminiLLM(BaseLLM):
                 raise
 
         try:
-            return _call()
+            return self._with_image_reasoning(_call)
         finally:
             for img in opened:
                 img.close()
@@ -342,8 +350,7 @@ class GeminiLLM(BaseLLM):
             "temperature": 0.2,
             "max_output_tokens": 32048,
         }
-        if getattr(self, 'reasoning_effort', ''):
-            config["thinking_config"] = {"thinking_level": self.reasoning_effort.upper()}
+        config.update(_thinking(getattr(self, 'reasoning_effort', '')))
         if schema:
             config["response_mime_type"] = "application/json"
             config["response_schema"] = sanitize_schema_for_gemini(schema)

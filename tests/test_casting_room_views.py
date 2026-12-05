@@ -34,7 +34,7 @@ class DetailRoomsCommandTests(unittest.TestCase):
                 mock.patch.object(setup, 'remake_room_refs', side_effect=lambda *a, **kw: order.append(('remake', kw))), \
                 mock.patch.object(setup, 'detail_room_refs', side_effect=lambda *a, **kw: order.append(('detail', kw))):
             setup.cmd_detail_rooms(args)
-        self.assertEqual(order, [('remake', {'create_only': True}), ('detail', {'force': False})])
+        self.assertEqual(order, [('remake', {}), ('detail', {'force': False})])
 
 
 if __name__ == '__main__':

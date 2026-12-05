@@ -12,10 +12,11 @@ from typing import Dict, List, Optional, Tuple
 from PIL import Image
 
 from lib.core.project import Project
-from lib.core.prompts import actor_line
-from lib.core.utils import DEFAULT_OUTPUT_DIR, DEFAULT_REF_DIR, orientation, safe_name
+from lib.core.prompts import actor_line, spell_orientation, visual_facings
+from lib.core.utils import DEFAULT_OUTPUT_DIR, DEFAULT_REF_DIR, atomic_write, orientation, safe_name
 from lib.llm.base import BaseLLM
 from lib.studio.blocking import ROOM_BLOCKING_TITLE
+from lib.studio.qa_gate import critical_artifacts
 from lib.studio.artist.render_utils import _ref_label
 
 logger = logging.getLogger(__name__)
@@ -99,6 +100,79 @@ _SCALE_DEFECT_PATTERNS = (
 )
 
 
+def _regen_reason(fidelity, correction: str, artifacts: list) -> str:
+    """Why a full T2I re-render replaces an I2I edit ('' = edit). Panels with very low fidelity are too broken
+    for an edit. A shot-scale/framing defect is structurally unfixable by one (the edit inherits the source crop —
+    measured 2026-11-11, all three image models kept the full-body crop through a reframe instruction), and so is
+    a BLOCKING defect: an edit keeps who stands where (WWIMF S1P8: Groom and Evelin swapped after every edit)."""
+    if fidelity < _REGEN_FIDELITY_THRESHOLD:
+        return f"fidelity {fidelity} < {_REGEN_FIDELITY_THRESHOLD}"
+    if _is_scale_defect(correction):
+        return "a shot-scale/framing change (an I2I edit cannot change the source crop)"
+    if any('BLOCKING:' in str(a) for a in artifacts):
+        return "a BLOCKING defect (an I2I edit cannot move people)"
+    return ''
+
+
+# More local defects than this is another picture: re-render it.
+MAX_PANEL_EDITS = 3
+
+
+def edit_ops(qa: dict) -> list[dict]:
+    """The judge's edit_instructions that name an op and a target."""
+    return [o for o in (qa.get('edit_instructions') or [])
+            if isinstance(o, dict) and o.get('op') and str(o.get('target') or '').strip()]
+
+
+def refine_plan(qa: dict, escalate: bool = False) -> tuple[str, str]:
+    """('targeted' | 'edit' | 'regen', why). The judge's fix_action decides, and code overrules it only toward a
+    re-render: a hard scale or BLOCKING artifact, a broken panel, too many ops. 'targeted' edits only the judge's ops;
+    'edit' is the free-text I2I edit of a judge that gave none. escalate: the last edit left the panel failing, and
+    the same edit would again."""
+    fidelity, artifacts = qa.get('fidelity', 10), qa.get('artifacts') or []
+    if escalate:
+        return 'regen', 'the last edit did not fix the panel'
+    if qa.get('fix_action') == 'regen':  # the judge saw a pose, a place or a scale an edit cannot change
+        return 'regen', "the judge's fix is a re-render"
+    ops = edit_ops(qa)
+    if 0 < len(ops) <= MAX_PANEL_EDITS:
+        # the judge called every defect local; only a hard scale or BLOCKING artifact overrules it, never a stray
+        # 'close up' in its prose
+        reason = _regen_reason(fidelity, ' '.join(critical_artifacts(artifacts)), artifacts)
+        return ('regen', reason) if reason else ('targeted', f'{len(ops)} edit op(s)')
+    if len(ops) > MAX_PANEL_EDITS:
+        return 'regen', f'{len(ops)} edit ops > {MAX_PANEL_EDITS}'
+    correction = (qa.get('refinement_prompt') or '').strip()
+    if qa and not correction and not artifacts:
+        # a verdict failed on a score alone: an edit would get the generic 'refine everything' prompt and recompose
+        # the frame (no verdict at all keeps that edit)
+        return 'regen', 'no defect named: a fresh render'
+    reason = _regen_reason(fidelity, correction, artifacts)
+    return ('regen', reason) if reason else ('edit', '')
+
+
+def _op_line(o: dict) -> str:
+    """One supervisor's note: 'turn The-Man's head (now: frame-left) → toward Evelin, as in the reference Kerk'."""
+    region, to, ref = (str(o.get(k) or '').strip() for k in ('region', 'to', 'ref'))
+    return (f"{o['op']} {o['target'].strip()}" + (f" (now: {region})" if region else '') + (f" → {to}" if to else '')
+            + (f", its look exactly as in the reference {ref}" if ref else ''))
+
+
+def targeted_edit_prompt(ops: list[dict]) -> str:
+    """The judge's ops alone, under a keep-everything-else lock: no generation template, no scene masters."""
+    return ("Edit the source image. Apply ONLY the numbered changes below and keep everything they do not name "
+            "pixel-identical: camera, framing and crop, composition, every person's place, pose and face, lighting, "
+            "background. A person a change turns, flips or dresses keeps their face and identity.\n"
+            "CHANGES:\n" + '\n'.join(f"{i}. {_op_line(o)}" for i, o in enumerate(ops, 1)))
+
+
+def edit_refs(references: list[str], ops: list[dict]) -> list[str]:
+    """The refs an op names (its ref, target or end state): the knife's ref for moving the knife, not the whole cast."""
+    named = {str(o.get('ref') or '').strip().lower() for o in ops}
+    text = ' '.join(f"{o.get('target', '')} {o.get('to', '')}" for o in ops).lower()
+    return [r for r in references if r.lower() in named or r.lower() in text]
+
+
 def _wants_reframe(correction: str) -> bool:
     """Does this refinement request a change of framing / camera / scale?
 
@@ -149,7 +223,10 @@ def refine_panel(
     quality_prompts: Dict[str, dict] = None,
     project: Project = None,
     prompts: Dict = None,
-) -> bool:
+    escalate: bool = False,
+) -> str:
+    """Write refined/<panel>_refined.png. Returns the action taken ('targeted' | 'edit' | 'regen'), '' on failure.
+    escalate: the last edit did not fix the panel, so re-render it."""
     from lib.studio.artist import _panel_image_size
     panels_dir = project.panels_dir if project else DEFAULT_OUTPUT_DIR / "panels"
     refined_dir = project.refined_dir if project else DEFAULT_OUTPUT_DIR / "refined"
@@ -157,7 +234,7 @@ def refine_panel(
     data = find_scene_panel(metadata, scene_id, panel_id)
     if not data:
         logger.error(f"❌ Panel {panel_id} not found in scene {scene_id}")
-        return False
+        return ''
 
     scene = data['scene']
     panel = data['panel']
@@ -171,23 +248,32 @@ def refine_panel(
 
     if not original_path.exists():
         logger.error(f"❌ Panel file not found: {original_path}")
-        return False
+        return ''
 
-    references = list(dict.fromkeys(panel.get('references', []) + panel.get('location_references', [])))
+    qa_data = (quality_prompts or {}).get(f"{scene_id}_{panel_id}", {})
+    if not isinstance(qa_data, dict):
+        qa_data = {'refinement_prompt': str(qa_data)}
+    panel_specific = qa_data.get('refinement_prompt', '')
+    fidelity = qa_data.get('fidelity', 10)
+    mode, why = refine_plan(qa_data, escalate)
+    ops = edit_ops(qa_data) if mode == 'targeted' else []
+
+    all_references = list(dict.fromkeys(panel.get('references', []) + panel.get('location_references', [])))
     if project and project.character_images:
         from lib.studio.artist.render_utils import known_refs
-        references = known_refs(references, project.character_images)
-    if not references:
+        all_references = known_refs(all_references, project.character_images)
+    references = edit_refs(all_references, ops) if ops else all_references  # none named: the ops alone steer the edit
+    if not ops and not references:
         logger.warning(
             f"⚠️  Scene {scene_id} panel {panel_id}: no references specified, "
             f"cannot refine. Add refs to metadata or regenerate via 'storyboard'."
         )
-        return False
+        return ''
 
     ref_content, loaded_refs, opened_ref_imgs = load_character_references(references, project.ref_dir if project else DEFAULT_REF_DIR)
-    if not ref_content:
+    if references and not ref_content:
         logger.warning("⚠️  Could not load any references")
-        return False
+        return ''
 
     original_img = Image.open(original_path)
 
@@ -197,23 +283,9 @@ def refine_panel(
         visual_desc = panel.get('visual_start', '')
     else:  # static
         visual_desc = panel.get('visual_start', panel.get('visual_end', ''))
+    visual_desc = spell_orientation(visual_desc, visual_facings(panel))
 
-    qa_data = (quality_prompts or {}).get(f"{scene_id}_{panel_id}", {})
-    panel_specific = qa_data.get('refinement_prompt', '') if isinstance(qa_data, dict) else str(qa_data)
-    fidelity = qa_data.get('fidelity', 10) if isinstance(qa_data, dict) else 10
-
-    # Panels with very low fidelity are too broken for I2I to fix — regenerate from scratch
-    force_regen = fidelity < _REGEN_FIDELITY_THRESHOLD
-    # A shot-scale/framing defect is ALSO structurally unfixable by an I2I
-    # edit (the edit inherits the source crop — measured 2026-11-11, all
-    # three image models kept the full-body crop through a reframe
-    # instruction). Those panels must be re-rendered from scratch.
-    if not force_regen and _is_scale_defect(panel_specific):
-        force_regen = True
-        logger.info(
-            "🔄 Refinement requests a shot-scale/framing change — full T2I "
-            "regeneration (an I2I edit cannot change the source crop)."
-        )
+    force_regen = mode == 'regen'
 
     refined_filename = f"{scene_id:03d}_{panel_id:02d}_{frame_type}_refined.png"
     refined_path = refined_dir / refined_filename
@@ -221,7 +293,7 @@ def refine_panel(
 
     if refined_path.exists():
         logger.info(f"⏭  Refined version already exists: {refined_path}")
-        return True
+        return mode
 
     aspect_ratio = config['image_generation'].get('aspect_ratio', '9:16')
     char_refs = []
@@ -242,11 +314,26 @@ def refine_panel(
     img_bytes = None
     try:
         if force_regen:
-            logger.info(
-                f"🔄 Fidelity={fidelity} < {_REGEN_FIDELITY_THRESHOLD} — full T2I regeneration "
-                f"(using {len(loaded_refs)} refs)..."
-            )
+            logger.info(f"🔄 Full T2I regeneration for {why} (using {len(loaded_refs)} refs)...")
             img_bytes = _regenerate_t2i(llm, scene, panel, frame_type, regen_refs, aspect_ratio, prompts=prompts, anchor_context=anchor_context, correction=panel_specific, config=config)
+        elif ops:
+            prompt = targeted_edit_prompt(ops)
+            logger.info(f"🎯 Targeted edit, {why} (refs: {', '.join(loaded_refs) or 'none'}):\n{prompt}")
+            try:
+                img_bytes = llm.edit_image(src_img=original_img, prompt=prompt, refs=ref_content,
+                                           aspect_ratio=aspect_ratio, image_size=_panel_image_size(config))
+            except Exception as e:
+                logger.warning(f"  ⚠️  edit_image failed ({e}), falling back to T2I regeneration...")
+                mode = 'regen'
+                # The re-render draws the whole panel: it needs the full cast and places, and the ops as its correction.
+                full_content, _, full_imgs = load_character_references(
+                    all_references, project.ref_dir if project else DEFAULT_REF_DIR)
+                opened_ref_imgs.extend(full_imgs)
+                char_refs = ["# CHARACTER/LOCATION REFERENCE LIBRARY\nUse these for accurate visual details:\n",
+                             *full_content] if full_content else []
+                anchor_context, regen_refs = regen_context(True)
+                fix = panel_specific.strip() or '; '.join(map(_op_line, ops))
+                img_bytes = _regenerate_t2i(llm, scene, panel, frame_type, regen_refs, aspect_ratio, prompts=prompts, anchor_context=anchor_context, correction=fix, config=config)
         else:
             logger.info(f"🎨 I2I refinement (fidelity={fidelity}, using {len(loaded_refs)} refs)...")
             disposition = panel.get('visual_disposition', '')
@@ -303,11 +390,12 @@ def refine_panel(
                 )
             except Exception as e:
                 logger.warning(f"  ⚠️  edit_image failed ({e}), falling back to T2I regeneration...")
+                mode = 'regen'
                 anchor_context, regen_refs = regen_context(True)
                 img_bytes = _regenerate_t2i(llm, scene, panel, frame_type, regen_refs, aspect_ratio, prompts=prompts, anchor_context=anchor_context, correction=panel_specific, config=config)
     except Exception as e:
         logger.error(f"❌ Generation error: {e}", exc_info=True)
-        return False
+        return ''
     finally:
         original_img.close()
         for img in opened_ref_imgs:
@@ -315,7 +403,7 @@ def refine_panel(
 
     try:
         if img_bytes:
-            refined_path.write_bytes(img_bytes)
+            atomic_write(refined_path, img_bytes)
             logger.info(f"✅ Saved: {refined_path}")
 
             meta_path = refined_path.with_suffix('.json')
@@ -326,13 +414,15 @@ def refine_panel(
                 'original_file': str(original_path),
                 'references_used': loaded_refs,
                 'visual_description': visual_desc,
+                'action': mode,
+                **({'edit_instructions': ops} if ops else {}),
             }
             meta_path.write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding='utf-8')
-            return True
+            return mode
         else:
             logger.error("❌ Empty image response")
-            return False
+            return ''
 
     except Exception as e:
         logger.error(f"❌ Write error: {e}", exc_info=True)
-        return False
+        return ''

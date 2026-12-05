@@ -14,21 +14,24 @@ ROW_H, CAP, COLS, GUTTER = 560, 36, 3, 40
 
 
 def _shape(cells: list, default: float) -> float:
-    path = next((p for p, _ in cells if p and p.exists()), None)
-    if not path:
-        return default
-    with Image.open(path) as img:
-        return img.width / img.height
+    """The widest image's width / height, so a widened blocking sketch shows whole, not only its frame band."""
+    ratios = []
+    for path, _ in cells:
+        if path and path.exists():
+            with Image.open(path) as img:
+                ratios.append(img.width / img.height)
+    return max(ratios, default=default)
 
 
 def _cell(path: Path | None, w: int, h: int) -> Image.Image:
     if not (path and path.exists()):
         return Image.new('RGB', (w, h), (225, 225, 225))
     with Image.open(path) as src:
-        scale = max(w / src.width, h / src.height)
-        img = src.convert('RGB').resize((round(src.width * scale), round(src.height * scale)))
-    x, y = (img.width - w) // 2, (img.height - h) // 2
-    return img.crop((x, y, x + w, y + h))
+        scale = min(w / src.width, h / src.height)  # fit, never crop: a sketch's dimmed sides are the point
+        img = src.convert('RGB').resize((max(1, round(src.width * scale)), max(1, round(src.height * scale))))
+    cell = Image.new('RGB', (w, h), 'white')
+    cell.paste(img, ((w - img.width) // 2, (h - img.height) // 2))
+    return cell
 
 
 def compose(grids: list[list], ratios: list[float], cols: int = COLS, row_h: int = ROW_H) -> Image.Image:
@@ -50,7 +53,7 @@ def compose(grids: list[list], ratios: list[float], cols: int = COLS, row_h: int
 
 def build_sheets(project: Project, scenes: list[dict], aspect: str, blender_cmd: str = 'blender') -> list[Path]:
     from lib.studio.blocking_sketch import render_blockings, scene_blockings  # blocking_sketch imports artist
-    found = scene_blockings(scenes, project.character_info.get, aspect)
+    found = scene_blockings(scenes, project.character_info.get, aspect, images=project.character_images)
     try:
         rendered = render_blockings([b for *_, b in found], project.ref_dir, blender_cmd)
     except RuntimeError as exc:

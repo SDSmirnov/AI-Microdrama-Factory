@@ -16,7 +16,9 @@ PROVIDER  ?= grok
 LLM       ?= gemini
 # Project Makefiles set AI_* overrides as make variables; the CLI reads them from the environment.
 # OPENCODE_SERVER_PASSWORD: the opencode text backend (AI_TEXT_LLM=opencode) logs in with it.
-export TARGET_LANGUAGE OPENCODE_SERVER_PASSWORD $(filter AI_%,$(.VARIABLES))
+# VIDEO_PROMPT_SIMPLE=1: grok-openrouter sends the old (pre-3cb39d1) x.ai prompt and the first frame only.
+# NO_VOICEOVER=1: video prompts carry no off-screen voiceover (voice it separately with tts/dub); dialogue stays.
+export TARGET_LANGUAGE OPENCODE_SERVER_PASSWORD VIDEO_PROMPT_SIMPLE NO_VOICEOVER $(filter AI_%,$(.VARIABLES))
 
 # Post-production defaults
 JSON        ?= cinematic_render/animation_metadata.json
@@ -37,7 +39,6 @@ IMAGE       ?=
 EDIT        ?=
 FRAME      ?= both
 THRESHOLD  ?= 5
-ROOM_THRESHOLD ?= 9
 MAX_ATTEMPTS ?= 3
 REFS           ?=
 VOICEOVER_DIR  ?= cinematic_render/voiceover
@@ -46,8 +47,8 @@ NARRATIVE      ?=
 INDEX          ?=
 AR             ?= 16:9
 
-.PHONY: help init workdirs styles book logic-book bible casting detail-rooms refs refs-entrance remake-room-refs room-anchors room-plan room-sketches car-sketches blocking-sketches positions continuity-check room-views extra-room-refs-qa screenplay scenes reverse-refine disposition spatial-rewrite consistency storyboard rebuild-storyboard sheets-sketch-background-render animation \
-        autocut imgedit tts voiceover dub duck summary split-book panel-by-panel-with-qa extra-panel suno-prompt logic draft draft-with-sketches production full-frame quick-and-dirty-play symlink-lib \
+.PHONY: help init workdirs styles book logic-book bible casting detail-rooms refs room-plan car-sketches blocking-sketches positions continuity-check room-views screenplay scenes reverse-refine consistency storyboard rebuild-storyboard sheets-sketch-background-render animation \
+        autocut imgedit tts voiceover dub duck summary split-book panel-by-panel-with-qa extra-panel suno-prompt logic draft-with-sketches production full-frame quick-and-dirty-play symlink-lib \
         srt dynamic-subtitles dynamic-subtitles-overlay webserver lint test test-fast test-cov
 
 help:  ## Show this help
@@ -84,26 +85,11 @@ detail-rooms:  ## Enrich room ref descriptions with named furniture, equipment, 
 refs:  ## Render missing/stale reference PNGs (NO_ROOMS=1 skips Room views; TYPES=Outdoor,Vehicle filters)
 	python cli.py --llm $(LLM) --style $(STYLE) refs $(if $(NO_ROOMS),--no-rooms,) $(if $(TYPES),--types $(TYPES),)
 
-remake-room-refs:  ## Split Room/Vehicle refs into separate per-view refs and render them (CREATE_ONLY=1 → JSONs only)
-	python cli.py --llm $(LLM) --style $(STYLE) remake-room-refs $(if $(CREATE_ONLY),--json-only,)
-
-refs-entrance:  ## Render only the two entrance-axis room views (run before room-anchors)
-	python cli.py --llm $(LLM) --style $(STYLE) refs --entrance-views-only
-
-room-anchors:  ## Generate spatial anchor_points for room/outdoor primary views
-	python cli.py --llm $(LLM) --style $(STYLE) room-anchors
-
 room-plan:  ## Floor plan first: checked VFE anchors from the description, *.plan.png to review (ROOMS=a,b FORCE=1)
 	python cli.py --llm $(LLM) --style $(STYLE) room-plan $(if $(ROOMS),--rooms $(ROOMS),) $(if $(FORCE),--force,)
 
-room-sketches:  ## Render bare 3D sketches for derived room views (requires Blender on PATH)
-	python cli.py --llm $(LLM) --style $(STYLE) room-sketches
-
 room-views:  ## Truth-aware room + outdoor chains: truth view QA → anchors/sketch → derived views + QA
 	python cli.py --llm $(LLM) --style $(STYLE) room-views $(if $(ROOMS),--rooms $(ROOMS),) $(if $(NO_SKETCHES),--no-sketches,) $(if $(FORCE),--force,) $(if $(ALLOW_UNVERIFIED_VTE),--allow-unverified-vte,) $(if $(ALLOW_UNVERIFIED_VFE),--allow-unverified-vfe,)
-
-extra-room-refs-qa:  ## Legacy: QA and auto-regenerate derived room views (ROOM_THRESHOLD=9, MAX_ATTEMPTS=3)
-	python cli.py --llm $(LLM) --style $(STYLE) extra-room-refs-qa --threshold $(ROOM_THRESHOLD) $(if $(MAX_ATTEMPTS),--max-attempts $(MAX_ATTEMPTS),) $(if $(VIEW),--view $(VIEW),)
 
 book:  ## Whole book: split-book into BOOK_RAW (once) → logic → bible → logic on bible conflicts → bible
 	@ls $(BOOK_RAW)/*.txt >/dev/null 2>&1 || $(MAKE) split-book SPLIT_OUT=$(BOOK_RAW)
@@ -130,14 +116,6 @@ reverse-refine:  ## Refinement + reversal pass on existing raw episode JSON (SCE
 continuity-check:  ## Story ledger check: unexplained moves/seat swaps/wardrobe changes (SCENE=N|all [STRICT=1])
 	python cli.py --llm $(LLM) --style $(STYLE) continuity-check $(SCENE) $(if $(STRICT),--strict,)
 
-disposition:  ## LLM visual_disposition for panels code could not place (no resolved positions); SCENE=N|all
-	cp cinematic_render/animation_metadata.json cinematic_render/animation_metadata_before_disposition.json
-	python cli.py --llm $(LLM) --style $(STYLE) disposition $(SCENE)
-
-spatial-rewrite:  ## Fix visual_start/motion_prompt contradictions with visual_disposition on panels code could not place (after disposition; SCENE=N or omit for all)
-	cp cinematic_render/animation_metadata.json cinematic_render/animation_metadata_before_spatial_rewrite.json
-	python cli.py --llm $(LLM) --style $(STYLE) spatial-rewrite $(SCENE)
-
 consistency:  ## Continuity enforcer: enrich ref JSONs + align scene prompts (Room views untouched); DRY_RUN=1 → no PNG renders (follow with make refs)
 	python cli.py --llm $(LLM) --style $(STYLE) consistency $(if $(DRY_RUN),--dry-run,--no-dry-run)
 
@@ -158,7 +136,7 @@ sheets-sketch-background-render:  ## Per scene: sketch | selected background | r
 rebuild-storyboard:  ## Rebuild scene grid images from current panels/ (backup originals)
 	python cli.py rebuild-storyboard $(SCENE)
 
-animation:  ## Generate video clips using PROVIDER (veo|grok|grok-openrouter)
+animation:  ## Generate video clips using PROVIDER (veo|grok|grok-openrouter; VIDEO_PROMPT_SIMPLE=1 → grok-openrouter uses the old simple x.ai prompt, first frame only; NO_VOICEOVER=1 → no off-screen voiceover in the clip)
 	python cli.py animation $(PROVIDER) $(SCENE) $(PANEL)
 
 autocut:  ## AI-trim clips in CLIPS_DIR using JSON metadata → OUT_DIR
@@ -216,18 +194,6 @@ TARGET_SECONDS ?= 10
 
 quick-and-dirty-play:  ## Synthesize quickplay.json for multi-ref clips (Seedance/Kling/Grok); TARGET_SECONDS=6|8|10|15
 	python cli.py --llm $(LLM) quick-play $(if $(EPISODES),--json $(EPISODES),) $(if $(QUICKPLAY),--output $(QUICKPLAY),) $(if $(WORKERS),--workers $(WORKERS),) --target-seconds $(TARGET_SECONDS)
-
-draft:  ## Full draft pipeline: bible → casting → detail-rooms → refs → room-anchors → remake-room-refs → screenplay → disposition → spatial-rewrite → storyboard
-	@[ -z "$(CHAPTERS)" ] || $(MAKE) bible
-	$(MAKE) casting
-	$(MAKE) detail-rooms
-	$(MAKE) refs
-	$(MAKE) room-anchors
-	$(MAKE) remake-room-refs
-	$(MAKE) screenplay
-	$(MAKE) disposition
-	$(MAKE) spatial-rewrite
-	$(MAKE) storyboard
 
 draft-with-sketches:  ## Geometry-first draft: rooms via room-plan → room-views, then screenplay → grid storyboard
 	@[ -z "$(CHAPTERS)" ] || $(MAKE) bible

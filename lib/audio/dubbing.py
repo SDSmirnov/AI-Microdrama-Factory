@@ -455,7 +455,8 @@ def _resolve_overlaps(segments: list[dict]) -> list[dict]:
         else:
             cur["adjusted_start"] = cur_start
 
-        cur["adjusted_end"] = cur["end"]
+        # a segment pushed past its predecessor keeps its length
+        cur["adjusted_end"] = cur["end"] + (cur["adjusted_start"] - cur_start)
         resolved.append(cur)
     return resolved
 
@@ -493,7 +494,7 @@ def assemble_audio(
         slot_ms = (seg_end - seg_start) * 1000
         actual_ms = len(audio)
 
-        if actual_ms > slot_ms:
+        if 0 < slot_ms < actual_ms:
             factor = min(actual_ms / slot_ms, SPEED_TOLERANCE)
             if factor > 1.05:
                 audio = audio.speedup(playback_speed=factor)

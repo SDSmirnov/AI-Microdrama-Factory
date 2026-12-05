@@ -14,9 +14,5 @@ from lib.studio.screenwriter.scenes import (
     analyze_scenes_for_episode,
     generate_scene_4pass,
 )
-from lib.studio.screenwriter.spatial import (
-    apply_spatial_disposition_pass,
-    apply_spatial_rewrite_pass,
-)
 
-__all__ = ['analyze_episodes_master', 'analyze_scenes_for_episode', 'generate_scene_4pass', 'apply_reversal_pass', 'apply_spatial_disposition_pass', 'apply_spatial_rewrite_pass', 'process_single_scene', 'run_scenes_pipeline', 'merge_scenes', 'analyze_scenes_master', '_write_episode_checkpoint']
+__all__ = ['analyze_episodes_master', 'analyze_scenes_for_episode', 'generate_scene_4pass', 'apply_reversal_pass', 'process_single_scene', 'run_scenes_pipeline', 'merge_scenes', 'analyze_scenes_master', '_write_episode_checkpoint']

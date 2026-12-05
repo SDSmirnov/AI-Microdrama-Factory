@@ -62,7 +62,6 @@ from lib.studio.artist.ref_render import (
     render_character_refs,
 )
 from lib.studio.artist.room_views import (
-    _qa_and_refine_room_view,
     derived_desc,
     remake_room_refs,
     _VIEW_DESC_SCHEMA,
@@ -114,6 +113,7 @@ from lib.studio.artist.panels import (
     SKETCH_LABEL,
     _build_panel_prompt,
     _build_ref_contents,
+    _dutch,
     _panel_image_size,
     _panel_output_path,
     _render_single_panel,

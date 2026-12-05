@@ -81,6 +81,7 @@ class RoomViewAspectTests(unittest.TestCase):
         self.assertIn('GEOMETRY SKETCH', llm.prompt)
         self.assertIn('Image 3 is "View-To-Entrance"', llm.prompt)
         self.assertIn('must NOT be reported as missing', llm.prompt)
+        self.assertIn('furniture pushed against a wall or window the sketch keeps clear of it', llm.prompt)
         # source, sketch, evaluated — the sketch sits between truth and candidate
         images = [item for item in llm.image if not isinstance(item, str)]
         self.assertEqual(len(images), 3)

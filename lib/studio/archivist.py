@@ -55,7 +55,7 @@ ENRICH_BATCH = 8        # entities described per call when each fits ENRICH_BUDG
 SETUP_BATCH = 4         # setup notes read per call, together within chunk_chars
 GROUNDED = 0.5          # a story chunk's reply with fewer of its quotes in the text is a loop or copied examples
 GROUNDED_MIN = 30       # ... judged only from this many facts: a short reply may paraphrase
-MENTIONS = 5            # a character named this often gets a ref even when the text barely describes them
+MENTIONS = 5            # a character or object named this often gets a ref even when the text barely describes it
 
 
 def _unaccent(text: str) -> str:
@@ -1422,11 +1422,12 @@ def mentions(entity: dict, texts: dict[str, str]) -> int:
 
 
 def needs_ref(entity: dict, texts: dict[str, str] | None = None) -> bool:
-    """Anything the book shows more than in passing: 3+ references or 2+ chapters, or a character named
-    MENTIONS+ times (a lead the text barely describes still needs a face). A one-off extra (a messenger,
-    a corridor) gets no ref; the screenplay stages it as background."""
+    """Anything the book shows more than in passing: 3+ references or 2+ chapters, or a character or object
+    named MENTIONS+ times (a lead the text barely describes still needs a face; Evelin's cane, named six times
+    with two facts, is in every panel of hers). A one-off extra (a messenger, a corridor) gets no ref; the
+    screenplay stages it as background."""
     return (len(entity['refs']) >= 3 or len(entity['chapters']) >= 2
-            or entity['type'] == 'Character' and mentions(entity, texts or {}) >= MENTIONS)
+            or entity['type'] in ('Character', 'Object') and mentions(entity, texts or {}) >= MENTIONS)
 
 
 def place_block(bible: dict | None, base: str) -> str:

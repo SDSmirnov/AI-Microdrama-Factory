@@ -129,14 +129,17 @@ def _location_bites(catalog: _RefCatalog, panel: dict, next_tag) -> tuple[list, 
 def _character_region_slugs(state: dict | None, panel: dict,
                             known_locations: set) -> list:
     """Ordered (slug, actor_entry | None, role) candidates for the character
-    region. With state: state.actors in_frame only (an actor listed but
-    off-frame must not enter the call), respecting visual_ref variants.
+    region. With state: state.actors in_frame, then the out-of-frame ones the
+    prompt lets enter (not off_screen), respecting visual_ref variants.
     Without state: panel.references (chars + props, minus location slugs)."""
     if state and state.get('actors') is not None:
+        from lib.animation.prompt_builder import off_screen  # prompt_builder imports this module
+        away = set(off_screen(panel))
         return [
             (a.get('visual_ref') or a.get('name', ''), a, "character")
-            for a in state['actors']
-            if a.get('in_frame') and (a.get('visual_ref') or a.get('name'))
+            for a in sorted(state['actors'], key=lambda a: not a.get('in_frame'))
+            if (a.get('in_frame') or a.get('in_frame') is False and a.get('name') not in away)
+            and (a.get('visual_ref') or a.get('name'))
         ]
     out = []
     for slug in panel.get('references') or []:

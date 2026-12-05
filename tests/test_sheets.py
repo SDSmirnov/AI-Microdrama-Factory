@@ -9,7 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from PIL import Image
 
-from lib.studio.artist.sheets import CAP, GUTTER, compose
+from lib.studio.artist.sheets import CAP, GUTTER, _shape, compose
 
 
 class ComposeTests(unittest.TestCase):
@@ -27,6 +27,21 @@ class ComposeTests(unittest.TestCase):
         self.assertEqual(sheet.getpixel((28, y)), (255, 0, 0))           # panel 4's sketch
         self.assertEqual(sheet.getpixel((3 * 56 + GUTTER + 89, y)), (225, 225, 225))  # its missing view, same row
         self.assertEqual(sheet.getpixel((56 + 28, y)), (255, 255, 255))  # no fifth panel
+
+
+    def test_widened_sketch_shows_whole(self):
+        """A sketch widened to its view keeps its dimmed sides: the column takes its shape, nothing is cropped."""
+        wide = self.tmp / 'wide.png'
+        img = Image.new('RGB', (160, 90), (0, 0, 255))
+        img.paste((0, 255, 0), (0, 0, 20, 90))                          # left margin
+        img.save(wide)
+        sketches = [(wide, 'P1'), (self.red, 'P2')]
+        ratio = _shape(sketches, 9 / 16)
+        self.assertAlmostEqual(ratio, 16 / 9)
+        sheet = compose([sketches], [ratio], cols=2, row_h=90)
+        self.assertEqual(sheet.getpixel((5, CAP + 45)), (0, 255, 0))      # left margin kept
+        self.assertEqual(sheet.getpixel((160 + 80, CAP + 45)), (255, 0, 0))  # narrow sketch, letterboxed
+        self.assertEqual(sheet.getpixel((160 + 10, CAP + 45)), (255, 255, 255))
 
 
 class ImportOrderTests(unittest.TestCase):

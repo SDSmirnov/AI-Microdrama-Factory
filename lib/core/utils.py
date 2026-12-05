@@ -70,6 +70,14 @@ def safe_name(name: str) -> str:
     return name.replace("/", "-").replace("'", " ").replace('"', '').replace(" ", "_").lower()
 
 
+ROOM_QA_SUMMARY = 'room_view_qa.json'  # room-views' report, written into the ref dir
+
+
+def ref_jsons(ref_dir: Path) -> list[Path]:
+    """The ref JSONs in ref_dir: not the room-view QA summary nor the 3D sketches' .scene.json viewer sidecars."""
+    return sorted(p for p in ref_dir.glob('*.json') if p.name != ROOM_QA_SUMMARY and not p.name.endswith('.scene.json'))
+
+
 def load_metadata(path: Path) -> dict:
     """Load animation_metadata.json; raises FileNotFoundError if missing."""
     if not path.exists():

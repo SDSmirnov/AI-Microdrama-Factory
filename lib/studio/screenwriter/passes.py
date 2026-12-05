@@ -12,7 +12,7 @@ from lib.core.schemas import (
 )
 from lib.llm.base import BaseLLM
 from lib.studio.blocking_sketch import block_text, panel_blocking
-from lib.studio.room_blocking import RoomBlocking, world_disposition
+from lib.studio.room_blocking import RoomBlocking, missed, repoint_camera, subject, world_disposition
 from lib.studio.room_geometry import camera_z_scale_m
 from lib.studio.screenwriter import cast, reversal
 from lib.studio.screenwriter.episodes import _episode_narrative_block
@@ -30,6 +30,7 @@ def _pass1_architecture(
     episode_type_block: str,
     prev_episode_exit: dict = None,
     character_info: dict = None,
+    correction: str = '',
 ) -> dict | None:
     """Pass 1: scene_trajectories + panel skeletons (hook_type, duration, scale, motion_intent, dialogue_seed)."""
     setting = prompts.get('setting', '')
@@ -63,6 +64,7 @@ SCENE INSTRUCTIONS:
 
 EPISODE CONTEXT:
 {json.dumps(episode_context, ensure_ascii=False, indent=2)}
+{correction}
 """
     result = llm.make_json(prompt, PASS1_SCHEMA)
     if not result or not result.get('scenes'):
@@ -340,6 +342,20 @@ def _turn_views(scene_spec: dict, p1_scene: dict, p1a_result: dict | None, p1b_r
         (x, y, z), (w, d) = b.camera.position, b.room_m
         p1b.update(camera_x=round(x / w, 3), camera_y=round(y / d, 3),
                    camera_z=round(min(1.0, z / camera_z_scale_m(b.room_h)), 3))
+        repoint_camera(p1b, b)
+
+
+def pass2_frames(scene_spec: dict, p1_scene: dict, p1a_result: dict | None, p1b_result: dict | None,
+                 character_info: dict, config: dict) -> dict[int, tuple[str | None, set[str]]]:
+    """{panel index: (subject, actors its BLOCKING says not to draw)} for the room panels Pass 2 got blocking for."""
+    aspect = (config.get('image_generation') or {}).get('aspect_ratio', '9:16')
+    by_index = [{p.get('panel_index'): p for p in (r or {}).get('panels', [])} for r in (p1a_result, p1b_result)]
+    frames = {}
+    for skeleton in p1_scene.get('panels', []):
+        panel = {**skeleton, **by_index[0].get(idx := skeleton.get('panel_index'), {}), **by_index[1].get(idx, {})}
+        if isinstance(b := panel_blocking(panel, scene_spec, character_info.get, aspect), RoomBlocking):
+            frames[idx] = subject(panel, b), missed(panel, b) | b.hidden
+    return frames
 
 
 def _pass2_blocking_block(scene_spec: dict, p1_scene: dict, p1a_result: dict | None, p1b_result: dict | None,
@@ -710,7 +726,7 @@ def _merge_scene_passes(
         'lighting_master': p2_result.get('lighting_master', ''),
         'scene_trajectories': p1_scene.get('scene_trajectories', []),
         'panels': merged_panels,
-        # the scene contract: continuity-check and the disposition fallback read it from the metadata
+        # the scene contract: continuity-check reads it from the metadata
         **{k: scene_spec[k] for k in SCENE_CONTRACT if scene_spec.get(k)},
     }
     bg = scene_spec.get('background_activity')

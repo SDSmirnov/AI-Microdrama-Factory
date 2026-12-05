@@ -1,4 +1,5 @@
 """Car-interior blocking: seats, shot choice, projection, aspect handling, prompt/QA wiring."""
+import math
 import os
 import sys
 import tempfile
@@ -249,10 +250,15 @@ class AspectTests(unittest.TestCase):
             b = blocking(p, aspect)
             self.assertTrue(place(b, 'Kidnapper')[1] and place(b, 'Girl')[1], aspect)
 
-    def test_tight_scales_fix_short_side(self):
+    def test_tight_scales_fit_their_orientations_subject_size_on_the_short_side(self):
+        """A portrait CU fits 0.32 m across its width, a landscape CU 0.6 m down its height: one table cut 16:9 CUs at
+        the chin."""
+        from lib.studio.blocking import scale_frame_m
         p = panel(REAR_PAIR, scale='CU', vehicle_shot='ots:rear-left>rear-right')
-        tall, wide = blocking(p, '9:16').camera, blocking(p, '16:9').camera
-        self.assertAlmostEqual(min(tall.hfov, tall.vfov), min(wide.hfov, wide.vfov))
+        for aspect, ratio in (('9:16', (9, 16)), ('16:9', (16, 9))):
+            cam = blocking(p, aspect).camera
+            short = 2 * math.dist(cam.position, cam.target) * math.tan(math.radians(min(cam.hfov, cam.vfov)) / 2)
+            self.assertAlmostEqual(short, scale_frame_m('CU', ratio), delta=0.02)
 
     def test_sketch_size_follows_aspect(self):
         p = panel(REAR_PAIR, vehicle_shot='mirror-back')
@@ -286,7 +292,8 @@ class WiringTests(unittest.TestCase):
 
     def test_without_sketch_the_block_never_mentions_image_1(self):
         from lib.studio.artist.panels import _panel_blocking_context
-        project = SimpleNamespace(character_info={'Black-SUV-Exterior': SUV}, ref_dir=Path('/nonexistent'))
+        project = SimpleNamespace(character_info={'Black-SUV-Exterior': SUV}, character_images={},
+                                  ref_dir=Path('/nonexistent'))
         p = panel(REAR_PAIR, camera_position='between-front-seats')
         with mock.patch('lib.studio.blocking_sketch.panel_sketch', side_effect=AssertionError('rendered')):
             text, sketch = _panel_blocking_context({}, p, project, '9:16', with_sketch=False)
@@ -296,7 +303,8 @@ class WiringTests(unittest.TestCase):
 
     def test_panel_context_replaces_anchor_block_and_respects_mode(self):
         from lib.studio.artist.panels import _panel_blocking_context
-        project = SimpleNamespace(character_info={'Black-SUV-Exterior': SUV}, ref_dir=Path('/nonexistent'))
+        project = SimpleNamespace(character_info={'Black-SUV-Exterior': SUV}, character_images={},
+                                  ref_dir=Path('/nonexistent'))
         p = panel(REAR_PAIR, camera_position='between-front-seats')
         with mock.patch.dict(os.environ, {'AI_BLOCKING': 'text'}):
             text, sketch = _panel_blocking_context({}, p, project, '16:9')

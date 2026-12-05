@@ -29,8 +29,8 @@ logger = logging.getLogger(__name__)
 
 SPEAKER_LIMIT = 3
 
-_GENDER_WORDS = {"male": "male", "мужской": "male", "female": "female",
-                 "женский": "female", "муж": "male", "жен": "female"}
+_GENDER_WORDS = {"female": "female", "male": "male", "жен": "female", "муж": "male"}  # 'male' is in 'female'
+_GENDER_LETTERS = {"f": "female", "m": "male", "ж": "female", "м": "male"}  # steady_voices' one-letter tags
 
 
 def _norm(name: str) -> str:
@@ -47,6 +47,8 @@ def _gender_word(head: str, settings: dict) -> str:
     ann = re.search(r"\(([^)]*)\)", head or "")
     raw = (settings or {}).get("gender") or (ann.group(1) if ann else "")
     raw = (raw or "").lower().strip()
+    if raw in _GENDER_LETTERS:
+        return _GENDER_LETTERS[raw]
     for key, word in _GENDER_WORDS.items():
         if key in raw:
             return word
@@ -93,11 +95,10 @@ def resolve_voice(panel: dict, bites: list) -> list:
     Speaker identity comes from the dialogue nick first (the dialogue prefix
     IS who speaks; CRAB data shows 9/13 panels carry a mismatched
     voiceover_settings.actor). The settings profile (age/tone) is trusted
-    only when it names the same character as the nick binding.
+    only when it names the same character as the nick binding; on a panel
+    with voiceover and no dialogue it is the narrator's own.
     """
     heads = [h for h, _ in _split_dialogue(panel.get("dialogue", "")) if h]
-    if not heads:
-        return []
     if len(heads) > SPEAKER_LIMIT:
         logger.warning(
             "    %d dialogue speakers exceeds the %d-voice limit; speakers %s "
@@ -121,4 +122,8 @@ def resolve_voice(panel: dict, bites: list) -> list:
             voices.append(VoiceBite(tag="", speaker=_label(head),
                                     line="", kind="dialogue",
                                     descriptor=descriptor))
+    if not heads and (panel.get("voiceover") or "").strip() and (
+            descriptor := _descriptor("", settings, actor_bite, use_profile=True)):
+        voices.append(VoiceBite(tag="", speaker=settings.get("actor") or "", line="",
+                                kind="voiceover", descriptor=descriptor))
     return voices

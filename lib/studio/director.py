@@ -5,42 +5,17 @@ Port of 06_continuity_enforcer.py using a BaseLLM backend.
 """
 import json
 import logging
-import os
 import shutil
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
 from pathlib import Path
 from typing import Dict, List
 
-from PIL import Image
-
 from lib.core.schemas import UPDATED_REF_SCHEMA, SCENE_REWRITE_SCHEMA
-from lib.core.utils import DEFAULT_OUTPUT_DIR, DEFAULT_REF_DIR, atomic_write, safe_name
+from lib.core.utils import DEFAULT_OUTPUT_DIR, DEFAULT_REF_DIR, atomic_write, ref_jsons, safe_name
 from lib.llm.base import BaseLLM
 
 logger = logging.getLogger(__name__)
-
-CASTING_RULES = """
-## Reference Generation
-- **Shot Type**: Close-up portrait for characters, medium view for objects, architectural wide shot for rooms/vehicles
-- **Expression for characters**: Neutral, professional
-- **Lighting**: Uniform studio lighting
-- **Background**: Solid neutral backdrop
-- **Quality**: 8K resolution, sharp focus
-
-## **IMPORTANT Background RULES**
-- For characters - use EMPTY BACKGROUND
-- For locations/places - use SHOW EMPTY SPACE WITHOUT PEOPLE
-- For objects - use BLANK BACKGROUND
-- For vehicles and rooms - use BLANK BACKGROUND, SHOW THEM EMPTY, WITHOUT PEOPLE
-
-## Important for vehicles:
-- Each vehicle is split into THREE SEPARATE refs (one PNG each, empty, no people):
-  - `{Vehicle-Name}-Exterior`: full exterior, three-quarter front angle
-  - `{Vehicle-Name}-Interior-From-Entrance`: cabin view from driver/main door; style_reference = Exterior
-  - `{Vehicle-Name}-Interior-To-Entrance`: cabin view toward entrance from rear; style_reference = Interior-From-Entrance
-"""
-
 
 def _backup_refs(ref_dir: Path, extra_files: list = None) -> Path:
     """Copy all ref JSON + PNG files (and any extra_files) into ref_dir/backup-YYYYMMDDHHmm/."""
@@ -79,17 +54,14 @@ def collect_reference_usage(metadata: Dict) -> Dict[str, List[str]]:
     return ref_usage
 
 
-def enrich_and_regenerate_reference(
+def enrich_reference(
     ref_name: str,
     usage_contexts: List[str],
     llm: BaseLLM,
     ref_dir: Path = DEFAULT_REF_DIR,
-    dry_run: bool = True,
 ):
-    """Enrich reference description and regenerate the portrait image."""
-    sname = safe_name(ref_name)
-    json_path = ref_dir / f"{sname}.json"
-    png_path = ref_dir / f"{sname}.png"
+    """Enrich a reference description and mark its PNG stale for `refs` to render."""
+    json_path = ref_dir / f"{safe_name(ref_name)}.json"
 
     if not json_path.exists():
         logger.warning(f"⚠️  JSON for {ref_name} not found, skipping.")
@@ -173,8 +145,6 @@ def enrich_and_regenerate_reference(
     ONLY permanent, initial visual design features.
     For characters: also return updated behavioral_signature and physical_vocabulary merging existing + new evidence.
     For non-characters: return empty strings for behavioral_signature and physical_vocabulary.
-
-    {CASTING_RULES}
     """
 
     updated_desc = llm.make_json(prompt, UPDATED_REF_SCHEMA)
@@ -189,57 +159,8 @@ def enrich_and_regenerate_reference(
             ref_data['behavioral_signature'] = updated_desc['behavioral_signature']
         if updated_desc.get('physical_vocabulary'):
             ref_data['physical_vocabulary'] = updated_desc['physical_vocabulary']
-    # Always mark before any write — cleared only on successful PNG render.
-    # Ensures make refs can retry if a crash occurs between JSON write and PNG render.
     ref_data['needs_regenerate'] = True
     atomic_write(json_path, json.dumps(ref_data, ensure_ascii=False, indent=2))
-
-    if dry_run:
-        logger.info(f"  ⏭️  Dry-run: skipping PNG regeneration for {ref_name} (run `make refs` to render)")
-        return
-
-    logger.info(f"  🎨 Regenerating PNG for {ref_name}...")
-    ref_prompt = (
-        f"CINEMATIC REFERENCE FOR {ref_data.get('type', 'Entity')}: {ref_name}. "
-        f"{ref_data['visual_desc']}. \n\n{CASTING_RULES}"
-    )
-
-    refs = []
-    opened_imgs = []
-
-    # Backup existing PNG and use it as style anchor so regeneration preserves visual identity.
-    backup_path = ref_dir / f"{sname}-before-refinement.png"
-    if png_path.exists():
-        shutil.copy2(png_path, backup_path)
-        logger.info(f"  💾 Backed up existing PNG → {backup_path.name}")
-        refs.append(f"## Visual Style reference for {ref_name} (existing portrait — preserve identity)")
-        img = Image.open(backup_path)
-        opened_imgs.append(img)
-        refs.append(img)
-    elif ref_data.get('style_reference') and ref_data['style_reference'] != ref_name:
-        style_path = ref_dir / f"{safe_name(ref_data['style_reference'])}.png"
-        if style_path.exists():
-            refs.append(f"## Visual Style reference for {ref_data['style_reference']}")
-            img = Image.open(style_path)
-            opened_imgs.append(img)
-            refs.append(img)
-
-    try:
-        img_bytes = llm.make_image(ref_prompt, refs=refs,
-                                   aspect_ratio=os.getenv('AI_REF_ASPECT_RATIO', '9:16'),
-                                   image_size='1K')
-        if img_bytes:
-            png_path.write_bytes(img_bytes)
-            logger.info(f"    ✅ PNG saved: {png_path}")
-            ref_data.pop('needs_regenerate', None)
-            atomic_write(json_path, json.dumps(ref_data, ensure_ascii=False, indent=2))
-        else:
-            logger.error(f"    ❌ Empty image response for {ref_name}")
-    except Exception as e:
-        logger.error(f"    ❌ Failed to render {ref_name}: {e}")
-    finally:
-        for img in opened_imgs:
-            img.close()
 
 
 def align_scene_prompts(scene: Dict, all_refs_data: Dict, llm: BaseLLM) -> Dict:
@@ -258,7 +179,7 @@ def align_scene_prompts(scene: Dict, all_refs_data: Dict, llm: BaseLLM) -> Dict:
     for ref in scene_refs:
         ref_key = safe_name(ref)
         if ref_key in all_refs_data:
-            ref_context[ref] = all_refs_data[ref_key]['video_visual_desc']
+            ref_context[ref] = all_refs_data[ref_key].get('video_visual_desc') or all_refs_data[ref_key].get('visual_desc', '')
             bsig = all_refs_data[ref_key].get('behavioral_signature', '')
             pvoc = all_refs_data[ref_key].get('physical_vocabulary', '')
             if bsig or pvoc:
@@ -330,12 +251,11 @@ def run_continuity_pass(
     ref_dir: Path = DEFAULT_REF_DIR,
     max_workers: int = 5,
     output_dir: Path = DEFAULT_OUTPUT_DIR,
-    dry_run: bool = True,
 ) -> Path:
     """
     Full continuity pipeline:
     1. Collect reference usage across all scenes
-    2. Enrich + regenerate reference images
+    2. Enrich reference descriptions (their PNGs marked needs_regenerate)
     3. Align scene prompts to approved references
     4. Save animation_metadata_consistent.json
     """
@@ -356,7 +276,7 @@ def run_continuity_pass(
     error_count = 0
     with ThreadPoolExecutor(max_workers=max_workers) as executor:
         futures = {
-            executor.submit(enrich_and_regenerate_reference, ref_name, usages, llm, ref_dir, dry_run): ref_name
+            executor.submit(enrich_reference, ref_name, usages, llm, ref_dir): ref_name
             for ref_name, usages in ref_usage.items()
         }
         for future in as_completed(futures):
@@ -368,7 +288,7 @@ def run_continuity_pass(
         logger.warning(f"⚠️  {error_count}/{len(ref_usage)} enrichment(s) failed. Proceeding with available data.")
 
     all_refs_data = {}
-    for ref_file in ref_dir.glob("*.json"):
+    for ref_file in ref_jsons(ref_dir):
         all_refs_data[ref_file.stem] = json.loads(ref_file.read_text(encoding='utf-8'))
 
     logger.info("=== STEP 3: ALIGNING SCENE PROMPTS ===")

@@ -104,8 +104,29 @@ class ResolveVoiceTests(unittest.TestCase):
             voices = resolve_voice(_panel(dialogue=dialogue, settings=REAL_SETTINGS), _bites())
         self.assertEqual(len(voices), 3)
 
+    def test_one_letter_gender_tags_name_the_gender(self):
+        """steady_voices shrinks '(муж.)' to '(м)'; the descriptor read it as 'м voice' (WWIMF gemini-2 S1P3)."""
+        for tag, word in (("м", "male"), ("ж", "female"), ("m", "male"), ("f", "female"), ("муж.", "male")):
+            [v] = resolve_voice(_panel(dialogue=f"Ху ({tag}): Опять учения.", settings={"gender": ""}), [])
+            self.assertEqual(v.descriptor, f"{word} voice.", tag)
+
     def test_no_dialogue_no_voices(self):
         self.assertEqual(resolve_voice(_panel(dialogue=""), _bites()), [])
+
+    def test_voiceover_without_dialogue_gets_the_narrator_voice(self):
+        p = {**_panel(dialogue="", settings={"gender": "female", "actor": "Private-Hu", "age": "26",
+                                              "tone": "cold"}), "voiceover": "Отступать некуда."}
+        [v] = resolve_voice(p, _bites())
+        self.assertEqual((v.kind, v.speaker), ("voiceover", "Private-Hu"))
+        self.assertIn("female voice, ~26 years old, cold delivery", v.descriptor)
+        self.assertIn("<IMAGE_3>", v.descriptor)
+        audio = build_video_prompt(p, _bites(), [v], 4).split("AUDIO:")[1]
+        self.assertIn("Voice: Private-Hu: female voice", audio)
+        self.assertIn("Private-Hu speaks it, lips do not move", audio)
+
+    def test_voiceover_beside_dialogue_keeps_dialogue_voices_only(self):
+        p = {**_panel(settings=REAL_SETTINGS), "voiceover": "Тихо."}
+        self.assertEqual({v.kind for v in resolve_voice(p, _bites())}, {"dialogue"})
 
 
 class VoiceRenderTests(unittest.TestCase):
@@ -119,6 +140,12 @@ class VoiceRenderTests(unittest.TestCase):
         self.assertIn("Линь", audio)
         self.assertIn("tired, analytical", audio)
         self.assertIn("<IMAGE_2>", audio)
+
+    def test_a_continued_line_is_no_second_speaker(self):
+        """WWIMF S2P5: a quote broken over two lines locked 'Exactly 2 persons speak (Мужчина, )'."""
+        p = _panel(dialogue="Ху (м): «Здесь решения принимаю я.»\n«А твоя задача — подчиняться.»")
+        prompt = build_video_prompt(p, _bites(), resolve_voice(p, _bites()), 4)
+        self.assertIn("Exactly 1 person speaks in this clip (Ху)", prompt)
 
     def test_no_voices_audio_block_unchanged(self):
         p = _panel(settings=REAL_SETTINGS)

@@ -23,8 +23,8 @@ from support import StubLLM, make_ref_project
 class Harness(unittest.TestCase):
     def setUp(self):
         self._orig_env = {k: os.environ.get(k) for k in
-                          ("DRY", "AI_OPENROUTER_LAST_FRAME", "AI_VIDEO_MAX_REFS")}
-        for k in ("DRY", "AI_OPENROUTER_LAST_FRAME", "AI_VIDEO_MAX_REFS"):
+                          ("DRY", "AI_OPENROUTER_LAST_FRAME", "AI_VIDEO_MAX_REFS", "VIDEO_PROMPT_SIMPLE")}
+        for k in self._orig_env:
             os.environ.pop(k, None)
 
         self.tmp = tempfile.TemporaryDirectory()
@@ -192,6 +192,21 @@ class WireUpTests(Harness):
         self.animator().run_all(self.metadata_path, self.panels_dir, self.out_dir)
         self.assertEqual(self.llm.calls[0]["duration"], 7)
 
+    def test_duration_is_clamped_for_the_animators_own_model(self):
+        """AI_VIDEO_MODEL's 10 s reference cap clamped a clip for a 15 s model passed in explicitly."""
+        self.metadata["scenes"][0]["panels"][0]["duration"] = 15
+        self.metadata_path.write_text(json.dumps(self.metadata))
+        os.environ["AI_VIDEO_MODEL"] = "x-ai/grok-imagine-video"
+        self.addCleanup(os.environ.pop, "AI_VIDEO_MODEL", None)
+        self.animator(model="x-ai/grok-imagine-video-1.5").run_all(self.metadata_path, self.panels_dir, self.out_dir)
+        self.assertEqual(self.llm.calls[0]["duration"], 15)
+
+    def test_a_null_duration_takes_the_animators_default(self):
+        self.metadata["scenes"][0]["panels"][0]["duration"] = None
+        self.metadata_path.write_text(json.dumps(self.metadata))
+        self.animator(duration=9).run_all(self.metadata_path, self.panels_dir, self.out_dir)
+        self.assertEqual(self.llm.calls[0]["duration"], 9)
+
     def test_end_frame_env_warns_and_disables_probe2_rejected(self):
         # Probe 2 (2026-11-10): OpenRouter 400 "the provider integration for
         # model x-ai/grok-imagine-video-1.5 does not support last_frame
@@ -215,6 +230,31 @@ class WireUpTests(Harness):
         os.environ["AI_OPENROUTER_LAST_FRAME"] = "1"
         self.animator().run_all(self.metadata_path, self.panels_dir, self.out_dir)
         self.assertIsNone(self.llm.calls[0]["last_frame"])
+
+
+class SimplePromptTests(Harness):
+    def test_env_sends_old_xai_prompt_and_first_frame_only(self):
+        os.environ["VIDEO_PROMPT_SIMPLE"] = "1"
+        self.animator().run_all(self.metadata_path, self.panels_dir, self.out_dir)
+        call = self.llm.calls[0]
+        self.assertTrue(call["prompt"].startswith("CRITICALLY FORBIDDEN"))
+        self.assertIn("Filming Action Movie", call["prompt"])
+        self.assertIn("START: [SCALE] MS 35mm", call["prompt"])
+        self.assertIn("ANIMATION: He straightens his collar.", call["prompt"])
+        self.assertIn("DIALOGUE: Groom: You came.", call["prompt"])
+        self.assertNotIn("SCENE CONTEXT", call["prompt"])
+        self.assertEqual(call["duration"], 4)
+        self.assertEqual(call["reference_images"], [])
+
+    def test_voiceover_without_dialogue_is_off_screen(self):
+        from lib.animation.prompt_builder import simple_video_prompt
+        prompt = simple_video_prompt({"voiceover": "Too late."})
+        self.assertIn('OFF-SCREEN VOICE OVER (lips do not move): "Too late."', prompt)
+        self.assertIn("ANIMATION: Animate this.", prompt)
+
+    def test_off_by_default(self):
+        self.animator().run_all(self.metadata_path, self.panels_dir, self.out_dir)
+        self.assertEqual(len(self.llm.calls[0]["reference_images"]), 2)
 
 
 class FailingLLM(StubLLM):

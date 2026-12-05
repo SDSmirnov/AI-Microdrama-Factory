@@ -37,8 +37,12 @@ _ON_FLIGHT = re.compile(rf'\b(?:climb|ascend|descend)\w*|\btop landing\b|\b(?:on
                         rf'|\bup\s+{_WORDS}{_FLIGHT}', re.I)
 _CLIMBING = re.compile(rf'\b(?:climb|ascend)\w*|\bup\s+{_WORDS}{_FLIGHT}', re.I)
 # '…, back to Groom', 'with her back turned to him', 'away from her'; not 'walks back to Groom'
-_TURNED_AWAY = re.compile(r'(?:(?:^|[,;(])\s*|\bwith\s+(?:his|her|their)\s+)backs?\s+(?:turned\s+)?to\s+([\w-]+)'
+_TURNED_AWAY = re.compile(r'(?:(?:^|[,;(])\s*|\bwith\s+(?:(?:his|her|their)\s+)?)backs?\s+(?:turned\s+)?to\s+([\w-]+)'
                           r'|\b(?:away|turn(?:s|ed|ing)?)\s+from\s+([\w-]+)', re.I)
+# out of frame and out of the place: 'outside Modern-Living-Room', 'beyond [exit-doorway]', 'in the outer hallway'
+# 'on the hallway side of [exit-door]' (WWIMF S2P4-6) is out of the room, though it names the door
+_OFFSTAGE = re.compile(r'\b(?:outside|beyond)\b|\b(?:in|into|along|down|on)\s+the\s+(?:outer\s+)?(?:hallway|corridor|street|stairwell)\b',
+                       re.I)
 # "his reflection in [full-length-mirror]", "her eyes in the mirror": looking into the mirror, not at the person
 _REFLECTION = re.compile(r'\breflect\w*|\bin (?:the |a )?\[?[\w-]*mirror', re.I)
 _STOP = {'the', 'a', 'an', 'of', 'on', 'at', 'in', 'to', 'by', 'near', 'and', 'with', 'his', 'her', 'its', 'their'}
@@ -50,7 +54,11 @@ _RELATION_TEXT = (
 # 'in a stationary taxi … at the [street-curb]': inside a vehicle, not standing at the anchor
 IN_VEHICLE = re.compile(r'\b(?:in|inside|into)\s+(?:an?\s+|the\s+|his\s+|her\s+|their\s+)?(?:\w+\s+){0,2}'
                          r'(?:taxi|cab|car|suv|van|truck|limo(?:usine)?|bus|sedan|vehicle)\b', re.I)
-_POSTURE_TEXT = (('lying', r'\b(?:lying|lies|lie down|in bed|sprawled)\b'), ('seated', r'\b(?:seated|sitting|sits|sat)\b'),
+# 'sprawled' alone is lounging ('sprawled indolently on [leather-sofa] with one leg crossed': seated, S2P2 laid the
+# Groom inside the sofa); sprawled flat or on the floor is lying
+_POSTURE_TEXT = (('lying', r'\b(?:lying|lies|lie down|in bed|sprawled\s+(?:flat|face|on\s+(?:the|his|her|their)\s+'
+                           r'(?:floor|ground|back|stomach|bed)))\b'),
+                 ('seated', r'\b(?:seated|sitting|sits|sat)\b'),
                  ('kneeling', r'\bkneel'), ('crouching', r'\b(?:crouch|squat)'),
                  ('standing', r'\b(?:standing|stands|stood)\b'))
 
@@ -273,7 +281,9 @@ def _place(p: dict, anchors: dict, room_m, placed: dict[str, _Spot]) -> _Spot | 
         shift = {'left-of': -fw / 4, 'right-of': fw / 4}.get(relation, 0.0)
         seat = _facing_vec(item, to_centre)
         return _Spot(base[0] + shift, base[1], item['id'], seat, True, seat=seat)
-    point = _offset(relation, base, (fw / 2, fd / 2), _facing_vec(item, to_centre), centre, distance)
+    # a zone has no front: in front of it is toward the entrance
+    front = _facing_vec(item, (0.0, -1.0) if zone else to_centre)
+    point = _offset(relation, base, (fw / 2, fd / 2), front, centre, distance)
     return _Spot(*point, item['id'], _unit(base[0] - point[0], base[1] - point[1]), False)
 
 
@@ -350,13 +360,18 @@ def names_person(name: str, text: str) -> bool:
     return any(re.search(rf'\b{re.escape(t)}\b', text) for t in re.split(r'[- ]+', name.lower()) if len(t) > 2 and t != 'the')
 
 
-def prop_holder(state: dict, prop: str) -> str | None:
-    """The actor whose hands hold this prop by its state position ('in the Bride's left fist', 'held by Max')."""
+def prop_holder(state: dict, prop: str, field: str = 'position') -> str | None:
+    """The actor who holds or wears this prop by its state position ('in the Bride's left fist', 'gripped by Max',
+    "worn on Evelin's frame", "on Max's left wrist"): a look at a dress someone wears is a look at them (WWIMF S1P8 faced away from her)."""
     item = next((p for p in state.get('props') or [] if p.get('name') == prop), None)
-    text = (item or {}).get('position', '').lower()
+    text = str((item or {}).get(field) or '').lower()
     return next((a['name'] for a in state.get('actors') or [] if a.get('name') and re.search(
         rf"(?:{_name_words(a['name'])})'s\s+(?:\w+\s+)?(?:hands?|fists?|grip|fingers|arms|palms?)\b"
-        rf"|\bheld\s+by\s+(?:the\s+)?(?:{_name_words(a['name'])})\b", text)), None)
+        # worn: "on The-Man's left wrist", "set in Evelin's pinned updo" (not "beside Evelin's shoulder": a blade there)
+        rf"|\b(?:on|in|around)\s+(?:the[- ])?(?:{_name_words(a['name'])})'s\s+(?:\w+\s+)?(?:wrists?|neck|finger|hair|updo|bun|braid"
+        rf"|head|ears?|earlobes?|lapels?)\b"
+        rf"|\b(?:held|gripped|clutched|grasped|worn)\s+(?:\w+\s+)?(?:by|on)\s+(?:the\s+)?(?:{_name_words(a['name'])})\b",
+        text)), None)
 
 
 def _device_words(text: str) -> set[str]:
@@ -403,12 +418,12 @@ def _check_seat(spot: '_Spot') -> None:
         _warn_seat(spot.anchor)
 
 
-def _gazed_anchor(gaze: str, anchors: dict, room_m) -> tuple[float, float] | None:
-    """The point of the anchor a gaze_target names ('[ridge-crest-zone]', 'the ridge-crest-zone')."""
+def _gazed_anchor(gaze: str, anchors: dict, room_m) -> tuple[tuple[float, float], dict] | tuple[None, None]:
+    """The point and item of the anchor a gaze_target names ('[ridge-crest-zone]', 'the ridge-crest-zone')."""
     for token in re.findall(r'[a-z0-9]+(?:-[a-z0-9]+)+', gaze.lower()):
         if (item := match_anchor(token, anchors, strict=True)) is not None:
-            return float(item.get('x', 0.5)) * room_m[0], float(item.get('y', 0.5)) * room_m[1]
-    return None
+            return (float(item.get('x', 0.5)) * room_m[0], float(item.get('y', 0.5)) * room_m[1]), item
+    return None, None
 
 
 def resolve(panel: dict, anchors: dict) -> dict[str, Pose]:
@@ -422,6 +437,8 @@ def resolve(panel: dict, anchors: dict) -> dict[str, Pose]:
     for a in actors:
         if a.get('vehicle_position') in SEATS or (not a.get('placement') and IN_VEHICLE.search(a.get('position') or '')):
             continue  # inside a vehicle: car blocking owns them, the room has no place for them
+        if a.get('in_frame') is False and _OFFSTAGE.search(a.get('position') or ''):
+            continue  # left the place ('in the outer hallway beyond [exit-doorway]'): no spot inside it
         p = a.get('placement') or legacy_placement(a, anchors, [n for n in names if n != a.get('name')])
         if p:
             words = _own_words(a, names)
@@ -447,22 +464,34 @@ def resolve(panel: dict, anchors: dict) -> dict[str, Pose]:
                 continue
             here = placed[name]
             position = a.get('position') or ''
-            said = (a.get('gaze_target') or _TURNED_AWAY.sub('', position)).lower()
-            # a person looked at, else a landmark the gaze names: facing the anchor one stands at would face the floor
-            mirrored = bool(_REFLECTION.search(a.get('gaze_target') or ''))
+            gaze_text = a.get('gaze_target') or ''
+            said = (gaze_text or _TURNED_AWAY.sub('', position)).lower()
+            mirror = next((o['id'] for o in anchors.get('objects', []) if 'mirror' in o.get('id', '')), '')
+            # a person looked at, else a landmark the gaze names: facing the anchor one stands at would face the floor;
+            # a gaze at oneself ('Evelin' for Evelin) is at one's reflection when the place has a mirror
+            mirrored = bool(_REFLECTION.search(gaze_text) or mirror and names_person(name, gaze_text.lower()))
             others = [n for n in placed if n != name]
             person = None if mirrored else next((n for n in others if names_person(n, said)), None) or (
-                a.get('gaze_target') and holder_of(panel.get('state', {}), said, others))
-            away = '' if a.get('gaze_target') else ' '.join(m[1] or m[2] for m in _TURNED_AWAY.finditer(position))
-            shunned = next((n for n in placed if n != name and names_person(n, away.lower())), None)
-            mirror = next((o['id'] for o in anchors.get('objects', []) if 'mirror' in o.get('id', '')), '')
-            gazed = f"{a.get('gaze_target') or ''} {mirror if mirrored else ''}"
-            point = None if person else _gazed_anchor(gazed, anchors, room_m)
-            if point and math.dist(point, (here.x, here.y)) <= 0.5:
+                gaze_text and holder_of(panel.get('state', {}), said, others))
+            # 'back turned to Evelin' in the position or pose: their back is to that person, whatever the gaze says
+            away = ' '.join(m[1] or m[2] for m in _TURNED_AWAY.finditer(f"{position}; {a.get('pose') or ''}"))
+            shunned = next((n for n in others if names_person(n, away.lower())), None)
+            if shunned and shunned == person:
+                person, gaze_text = None, ''
+            elif gaze_text:
+                shunned = None
+            gazed = f"{gaze_text} {mirror if mirrored else ''}"
+            point, item = (None, None) if person else _gazed_anchor(gazed, anchors, room_m)
+            # a stated gaze at nothing placed ('the ceiling', a prop on no one): the body faces whom chest_direction
+            # names (WWIMF S1P8 faced away from the woman he cut); the eyeline still names nobody
+            chest = None if person or shunned or point or not gaze_text else next(
+                (n for n in others if names_person(n, (a.get('chest_direction') or '').lower())), None)
+            if point and math.dist(point, (here.x, here.y)) <= 0.5 and (
+                    item.get('id') == here.anchor or walkable_floor_m(item) is not None):
                 # the thing they stand on ('the [grand-staircase] top landing' from its steps): they look along it
                 point, gaze = (here.x + here.face[0] * _ALONG_M, here.y + here.face[1] * _ALONG_M), None
             else:
-                gaze = (placed[person].x, placed[person].y) if person else point
+                gaze = (placed[toward].x, placed[toward].y) if (toward := person or chest) else point
             if point:
                 landmarks[name] = point[0] / room_m[0], point[1] / room_m[1]
             if gaze:

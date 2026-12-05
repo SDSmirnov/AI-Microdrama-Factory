@@ -31,6 +31,7 @@ from lib.studio.screenwriter.passes import (
     _pass2_visual,
     _pass3_motion_audio,
     _resolve_effective_char_info,
+    pass2_frames,
 )
 
 logger = logging.getLogger(__name__)
@@ -64,13 +65,14 @@ def generate_scene_4pass(
     if location_anchors:
         logger.debug(f"      📐 Anchors loaded: {list(location_anchors.keys())}")
     else:
-        logger.warning("      ⚠️  No room anchor_points found — spatial positions may be inaccurate. Run room-anchors first.")
+        logger.warning("      ⚠️  No room anchor_points found — spatial positions may be inaccurate. Run room-views first.")
 
-    p1 = _pass1_architecture(
-        scene_spec, episode_context, prompts, config, llm,
-        continuity_block, episode_type_block,
-        prev_episode_exit=prev_episode_exit, character_info=scene_cast,
-    )
+    def run_1(correction=''):
+        return _pass1_architecture(scene_spec, episode_context, prompts, config, llm, continuity_block,
+                                   episode_type_block, prev_episode_exit=prev_episode_exit, character_info=scene_cast,
+                                   correction=correction)
+
+    p1 = _enforce_lint(run_1(), run_1, lambda r: panel_lint.architecture_issues(r, scene_id), 'Pass 1')
     if not p1:
         return None
     canonical_focus(p1, character_info)
@@ -110,7 +112,8 @@ def generate_scene_4pass(
     p2 = run_2()
     if not p2:
         return None
-    p2 = _enforce_lint(p2, run_2, lambda r: panel_lint.visual_issues(r, p1a, scene_id), 'Pass 2')
+    frames = pass2_frames(scene_spec, p1, p1a, p1b, character_info, config)
+    p2 = _enforce_lint(p2, run_2, lambda r: panel_lint.visual_issues(r, p1a, scene_id, frames), 'Pass 2')
     logger.info(f"      ✅ Pass 2 done ({len(p2.get('panels', []))} visuals)")
 
     def run_3(correction=''):
@@ -121,7 +124,7 @@ def generate_scene_4pass(
     if not p3:
         return None
     source = ' '.join((episode_context or {}).get(k) or '' for k in ('raw_narrative', 'rewritten_condensed_narrative'))
-    p3 = _enforce_lint(p3, run_3, lambda r: panel_lint.motion_issues(r, scene_id, source, p1a), 'Pass 3')
+    p3 = _enforce_lint(p3, run_3, lambda r: panel_lint.motion_issues(r, scene_id, source, p1a, p1), 'Pass 3')
     logger.info(f"      ✅ Pass 3 done ({len(p3.get('panels', []))} motion/audio entries)")
 
     merged = _merge_scene_passes(scene_spec, p1, p1a, p2, p3, p1b_result=p1b)

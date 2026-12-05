@@ -23,7 +23,6 @@ from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from lib.core import puppet
 from lib.core.project import Project
 from lib.core.prompts import resolve_style_file
 from lib.studio import artist
@@ -229,14 +228,26 @@ class StableRefOrder(unittest.TestCase):
         self.assertEqual([l.split('"')[1] for l in labels], ['Zed', 'Anna', 'Mike', 'Room-View-From-Entrance'])
 
 
-class PuppetDepthNamesAnchorsById(unittest.TestCase):
-    def test_depth_chain_uses_ids(self):
-        frame = puppet.PuppetFrame(panel_index=1, camera=puppet.CameraRig(0.5, 0.0, 0.5, 0.5, 1.0, 0.5),
-                                   characters={'Anna': puppet.CharacterPose('Anna', 0.5, 0.7)},
-                                   view_type='From-Entrance')
-        text = puppet.compile_visual_disposition(frame, {**ANCHORS, 'zones': []})
-        self.assertIn('entrance-door → sofa → Anna → window', text)
-        self.assertNotIn('Grey corner sofa', text)
+class DutchRefTests(unittest.TestCase):
+    def test_a_dutch_panel_tilts_location_refs_only(self):
+        tmp = _tmpdir(self)
+        project = Project(output_dir=tmp, ref_dir=tmp, panels_dir=tmp)
+        for n, kind in (('Anna', 'Character'), ('Room-View-From-Entrance', 'Room')):
+            img = Image.new('RGB', (90, 160), 'white')
+            img.paste((0, 0, 0), (0, 0, 45, 160))  # a vertical edge down the middle
+            img.save(tmp / f'{n}.png')
+            (tmp / f'{n}.json').write_text(json.dumps({'type': kind}))
+            project.character_images[n] = str(tmp / f'{n}.png')
+        panel = {'references': ['Anna'], 'location_references': ['Room-View-From-Entrance'],
+                 'drama_requirements': {'camera_angle': 'Dutch-angle'}}
+        contents, opened = artist._build_ref_contents(panel, project)
+        self.addCleanup(lambda: [img.close() for img in opened])
+        anna, room = [c for c in contents if isinstance(c, Image.Image)]
+        self.assertEqual(room.size, (90, 160))
+        top, bottom = (next(x for x in range(90) if room.getpixel((x, y))[0] > 128) for y in (5, 154))
+        self.assertGreater(top, bottom + 10)  # the edge leans: clockwise roll
+        self.assertTrue(all(room.getpixel(p)[0] > 128 for p in ((89, 0), (89, 159))))  # no black corners
+        self.assertEqual(anna.getpixel((44, 5)), (0, 0, 0))
 
 
 class SceneRefScope(unittest.TestCase):

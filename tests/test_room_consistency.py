@@ -5,6 +5,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from PIL import Image
 
@@ -379,6 +380,31 @@ class OrchestrationTests(_ProjectMixin, unittest.TestCase):
         for suffix in room_qa.DERIVED_SUFFIXES:
             png = self.ref_dir / f'{self.base.lower()}-{suffix.lower()}.png'
             self.assertFalse(png.exists(), f'{suffix} rendered before VTE passed')
+
+    def test_allowed_unverified_vte_derives_only_from_a_rendered_vte(self):
+        """--allow-unverified-vte waived a VTE that failed to render along with one that failed QA."""
+        self.vte_png.unlink()
+        with mock.patch.object(room_qa, '_render_truth_view', return_value=False):
+            summary = room_qa.run_room_views(
+                self.project, self.ImageLLM([_qa(10)] * 12), {}, rooms=[self.base], use_sketches=False,
+                pass_threshold=9, max_attempts=1, allow_unverified_vte=True,
+            )
+        self.assertEqual(summary['rooms'][self.base]['error'], 'VTE render failed')
+        self.assertEqual(list(summary['rooms'][self.base]['views']), ['View-From-Entrance'])
+        for suffix in room_qa.DERIVED_SUFFIXES:
+            png = self.ref_dir / f'{self.base.lower()}-{suffix.lower()}.png'
+            self.assertFalse(png.exists(), f'{suffix} rendered without a VTE')
+
+    def test_allowed_unverified_vte_still_derives_from_a_failed_qa(self):
+        llm = self.ImageLLM([_qa(10), _qa(4)] + [_qa(10)] * 12)
+        summary = room_qa.run_room_views(
+            self.project, llm, {}, rooms=[self.base], use_sketches=False,
+            pass_threshold=9, max_attempts=1, allow_unverified_vte=True,
+        )
+        self.assertIn(self.base, summary['failed_vte'])
+        for suffix in room_qa.DERIVED_SUFFIXES:
+            png = self.ref_dir / f'{self.base.lower()}-{suffix.lower()}.png'
+            self.assertTrue(png.exists(), f'{suffix} was not rendered')
 
     def test_vfe_is_checked_against_description_and_named_positions(self):
         data = json.loads((self.ref_dir / 'test-room-view-from-entrance.json').read_text())

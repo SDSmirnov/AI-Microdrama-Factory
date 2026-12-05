@@ -339,7 +339,7 @@ def _view_meta(spec: dict) -> dict:
 def _render_views(spec_path: Path, meta_path: Path, blender_cmd: str) -> None:
     spec = json.loads(spec_path.read_text(encoding='utf-8'))
     get_engine(blender_cmd=blender_cmd).render(list(zip(room_scenes(spec), map(Path, spec['outputs']))))
-    meta_path.write_text(json.dumps(_view_meta(spec)), encoding='utf-8')
+    meta_path.write_text(json.dumps(_view_meta(spec), ensure_ascii=False), encoding='utf-8')
 
 
 def render_sketches(project, config: dict, blender_cmd: str = 'blender',
@@ -398,7 +398,7 @@ def render_sketches(project, config: dict, blender_cmd: str = 'blender',
             meta_path = tmp_dir / f'{safe_name(base)}.meta.json'
             outputs = [str(tmp_dir / f'{safe_name(name)}.sketch.png') for name in view_names]
             spec['outputs'] = outputs
-            spec_path.write_text(json.dumps(spec, indent=2), encoding='utf-8')
+            spec_path.write_text(json.dumps(spec, indent=2, ensure_ascii=False), encoding='utf-8')
             try:
                 _render_views(spec_path, meta_path, blender_cmd)
             except RuntimeError as exc:
@@ -461,7 +461,7 @@ def render_sketches(project, config: dict, blender_cmd: str = 'blender',
         if data.get('needs_regenerate'):
             continue
         data['needs_regenerate'] = True
-        atomic_write(json_path, json.dumps(data, indent=2))
+        atomic_write(json_path, json.dumps(data, indent=2, ensure_ascii=False))
         project.character_info[name] = data
     logger.info(f'  Rendered {len(rendered)} sketch(es); marked {len(changed)} view(s) stale')
     return rendered

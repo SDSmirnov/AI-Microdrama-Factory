@@ -1,6 +1,7 @@
 """Panel-by-panel rendering."""
 import json
 import logging
+import math
 import os
 from pathlib import Path
 from typing import Optional
@@ -8,8 +9,8 @@ from typing import Optional
 from PIL import Image
 
 from lib.core.project import Project
-from lib.core.prompts import NO_LABEL_TEXT, actor_line, scene_setting
-from lib.core.utils import is_portrait, orientation
+from lib.core.prompts import NO_LABEL_TEXT, actor_line, scene_setting, spell_orientation, visual_facings
+from lib.core.utils import atomic_write, is_portrait, orientation
 from lib.llm.base import BaseLLM
 from lib.studio.artist.anchor_prompt import (
     _anchor_id, _anchor_visibility_block, _extract_camera_anchor_labels,
@@ -49,7 +50,7 @@ def _panel_blocking_context(scene: dict, panel: dict, project: 'Project', aspect
     from lib.studio.room_blocking import RoomBlocking, place_block
 
     mode = blocking_mode()
-    blocking = panel_blocking(panel, scene, project.character_info.get, aspect_ratio) if mode != 'off' else None
+    blocking = panel_blocking(panel, scene, project.character_info.get, aspect_ratio, project.character_images) if mode != 'off' else None
     anchors = '' if blocking and not isinstance(blocking, RoomBlocking) else _panel_anchor_context(panel, project)
     if blocking is None:
         return '\n'.join(filter(None, [place_block(panel, scene, project.character_info.get), anchors])), None
@@ -143,6 +144,7 @@ def _build_panel_prompt(scene: dict, panel: dict, frame_type: str, prompts: dict
         visual = panel.get('visual_end', '')
     else:  # static
         visual = panel.get('visual_start', panel.get('visual_end', ''))
+    visual = spell_orientation(visual, visual_facings(panel))
 
     tags = []
     if panel.get('hook_type') and panel['hook_type'] != 'none':
@@ -194,6 +196,8 @@ def _build_ref_contents(panel: dict, project: Project) -> tuple[list, list]:
     Image comes before its text annotation so the model sees the visual first.
     Returns (contents, opened_imgs) — caller must close opened_imgs after use.
     """
+    from lib.studio.room_blocking import DUTCH_DEG
+    roll = DUTCH_DEG if (panel.get('drama_requirements') or {}).get('camera_angle') == 'Dutch-angle' else 0.0
     # dict.fromkeys: dedupe in a stable order — the image model weights earlier references more.
     ref_chars = known_refs(panel.get('references', []) + panel.get('location_references', []),
                            project.character_images)
@@ -220,9 +224,21 @@ def _build_ref_contents(panel: dict, project: Project) -> tuple[list, list]:
             logger.warning(f"⚠️  Unreadable metadata for {png_path}: {e}")
         img = Image.open(png_path)
         opened_imgs.append(img)
+        if roll and ref_type in ('Location', 'Room', 'Outdoor'):  # level walls would straighten the tilt
+            img = _dutch(img, roll)
+            opened_imgs.append(img)
         contents.append(img)
         contents.append(_ref_label(name, ref_type, info))
     return contents, opened_imgs
+
+
+def _dutch(img: Image.Image, deg: float) -> Image.Image:
+    """Rolled `deg` clockwise and cropped to the largest frame of its own aspect inside the turned picture."""
+    w, h = img.size
+    c, s = math.cos(math.radians(deg)), abs(math.sin(math.radians(deg)))
+    k = min(w / (w * c + h * s), h / (w * s + h * c))
+    box = ((w - w * k) / 2, (h - h * k) / 2, (w + w * k) / 2, (h + h * k) / 2)
+    return img.rotate(-deg, resample=Image.BICUBIC).crop(box).resize((w, h), Image.BICUBIC)
 
 
 def _panel_image_size(config: dict) -> str:
@@ -301,7 +317,7 @@ def _render_single_panel(
         img_bytes = llm.make_image(prompt_text, refs=refs, aspect_ratio=aspect_ratio,
                                     image_size=_panel_image_size(config))
         if img_bytes:
-            out_path.write_bytes(img_bytes)
+            atomic_write(out_path, img_bytes)
             logger.info(f"    ✅ Saved {out_path}")
         else:
             logger.error(f"    ❌ Empty response for {out_path.name}")
@@ -383,7 +399,7 @@ def render_extra_panel(
         img_bytes = llm.make_image(prompt_text, refs=refs, aspect_ratio=aspect_ratio,
                                     image_size=_panel_image_size(config))
         if img_bytes:
-            out_path.write_bytes(img_bytes)
+            atomic_write(out_path, img_bytes)
             logger.info(f"    ✅ Saved {out_path}")
         else:
             logger.error(f"    ❌ Empty image response for {out_path.name}")

@@ -410,7 +410,7 @@ def run_room_plans(project, llm, config: dict, rooms=None, force: bool = False, 
     from lib.studio.artist.room_anchors import _generate_room_anchors
     from lib.studio.room_sketch import build_sketch_spec
 
-    remake_room_refs(config, llm, project, create_only=True)
+    remake_room_refs(llm, project)
     load_character_refs(project)
     wanted = {r.lower() for r in rooms} if rooms else None
     summary = {'planned': [], 'with_issues': {}, 'failed': [], 'skipped': []}

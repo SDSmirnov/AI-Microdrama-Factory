@@ -134,6 +134,13 @@ class StateActorTests(RefHarness):
         self.assertEqual([b.name for b in chars], ["Groom"])
         self.assertEqual(chars[0].tag, "<IMAGE_1>")  # after first frame; no location ref in this panel
 
+    def test_off_frame_actor_the_motion_brings_in_gets_a_ref_after_the_framed(self):
+        # WWIMF S2P5: the motion walks him into frame; without his ref the video drew a stranger
+        self.panel["state"]["actors"].insert(0, {"name": "Reporter", "visual_ref": "Reporter", "in_frame": False})
+        self.panel["motion_prompt"] = "0s→1.6s: Reporter strides 2.5 m across [carpet] to Groom. OFF-FRAME: Extra is off-frame."
+        bites = assemble_refs(self.panel, self.scene, self.panels_dir, self.project, max_refs=5)
+        self.assertEqual([b.name for b in bites if b.role == "character"], ["Groom", "Reporter"])
+
     def test_actor_descriptor_carries_ref_desc_and_state(self):
         bites = assemble_refs(self.panel, self.scene, self.panels_dir,
                               self.project, max_refs=5)

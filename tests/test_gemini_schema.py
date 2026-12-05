@@ -44,7 +44,8 @@ class SanitizeSchemaTests(unittest.TestCase):
                                  "enum": ["x"], "description": "d",
                                  "items": {"type": "integer"}}},
         }
-        self.assertEqual(sanitize_schema_for_gemini(schema), schema)
+        # plus the declared property order: Gemini writes properties alphabetically unless told
+        self.assertEqual(sanitize_schema_for_gemini(schema), {**schema, "property_ordering": ["a"]})
 
     def test_none_passes_through(self):
         self.assertIsNone(sanitize_schema_for_gemini(None))

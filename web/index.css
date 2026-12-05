@@ -707,6 +707,9 @@ select {
 }
 
 .qa-panel-id { font-weight: 700; margin-bottom: 8px; font-size: 13px; }
+.qa-scores { font-size: 12px; color: var(--text-muted); margin-bottom: 6px; }
+.qa-artifacts { font-size: 12px; margin: 0 0 6px; padding-left: 16px; }
+.qa-card details { font-size: 12px; color: var(--text-muted); }
 
 .needs-refinement-badge {
   display: inline-block;

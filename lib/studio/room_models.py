@@ -17,7 +17,7 @@ PROP_MAX_HEIGHT_M, PROP_MAX_SPAN_M = 0.3, 0.5  # below both: a prop, not furnitu
 # Surfaces and wall fittings are thin by nature: a stated low height is not a prop.
 THIN = frozenset({'patch', 'batten', 'pipe', 'tray', 'panel', 'artwork', 'curb', 'sidewalk'})
 
-# Ordered; the first matching rule wins. Matched against the id first and the
+# Shelving and props match anywhere; otherwise the keyword ending last (the head noun) wins, on a tie the earlier rule. Matched against the id first and the
 # label only when the id matches nothing: labels are prose ("Light wood work
 # counter", "Floor-standing speaker") and their modifiers hit wrong rules.
 # Free-text `notes` are never used: they mention neighbouring objects. Text
@@ -338,13 +338,21 @@ def is_spot(obj: dict) -> bool:
     return bool(words) and words[-1] in SPOT_WORDS
 
 
+_NAMED_ANYWHERE = 2  # shelving, then props: anywhere in the name ('pepper-strings-curtain' is strings, not a curtain)
+
+
 def classify_object(obj: dict) -> str:
     if is_spot(obj):
         return SKIP_CATEGORY
     for text in _texts(obj):
-        for category, keywords in CATEGORY_RULES:
-            if any(_match(text, k) for k in keywords):
-                return category
+        # the head noun, the last keyword, names it ('light-leather-sofa' was a floor lamp, WWIMF); on a tie, the
+        # earlier rule and its longer phrase ('light post' over 'post', 'ceiling light' over 'light')
+        hits = [(text.rindex(f' {k} ') + len(k), -i, category) for i, (category, keywords) in enumerate(CATEGORY_RULES)
+                for k in keywords if _match(text, k)]
+        if first := [h for h in hits if -h[1] < _NAMED_ANYWHERE]:
+            return max(first, key=lambda h: h[1])[2]
+        if hits := [h for h in hits if -h[1] < len(CATEGORY_RULES) - 1] or hits:  # bare 'entrance': nothing else
+            return max(hits)[2]
     return 'door' if obj.get('opens') else DEFAULT_CATEGORY  # a "passage" with a stated mechanism
 
 

@@ -161,7 +161,7 @@ class CameraTests(unittest.TestCase):
         self.assertEqual(sides[0], sides[1])
         self.assertEqual(screen[0], screen[1])  # Ann left of Max in both shots, or right in both
 
-    def test_close_shot_turns_to_the_passed_view_nearest_its_camera(self):
+    def test_close_shot_turns_to_the_view_nearest_its_camera_qa_png_or_stale_or_not(self):
         poses = {'Max': Pose(0.5, 0.95, 0, 'standing', None, 'placement')}  # by the far wall, facing the entrance
         p = panel(actor('Max', ''), scale='CU', drama_requirements={'focus_priority': {'primary_target': 'Max'}})
         views = {f'Cafe-{s}': {'qa': {'status': 'passed'}} for s in (
@@ -169,10 +169,11 @@ class CameraTests(unittest.TestCase):
         turn = lambda refs: facing_view(p, 'View-To-Entrance', poses, 'Cafe', refs.get, ANCHORS)
         self.assertEqual(turn(views), 'View-By-Far-Wall')
         views['Cafe-View-By-Far-Wall']['qa']['status'] = 'failed'
-        self.assertEqual(turn(views), 'View-Center-To-Far')
-        views['Cafe-View-Center-To-Far']['needs_regenerate'] = True
-        self.assertEqual(turn(views), 'View-From-Entrance')
-        self.assertEqual(turn({k: {'name': k} for k in views}), 'View-By-Far-Wall')  # no truth chain run: any existing view
+        self.assertEqual(turn(views), 'View-By-Far-Wall')  # the camera is geometry; the PNG is re-rendered
+        views['Cafe-View-By-Far-Wall']['needs_regenerate'] = True
+        self.assertEqual(turn(views), 'View-By-Far-Wall')  # rooms re-detailed while the screenplay runs
+        self.assertEqual(turn({k: v for k, v in views.items() if 'By-Far' not in k}), 'View-Center-To-Far')
+        self.assertEqual(turn({k: {'name': k} for k in views}), 'View-By-Far-Wall')
 
     def test_dialogue_close_shot_turns_from_a_profile_to_the_face(self):
         poses = {'Ann': Pose(0.45, 0.5, 90, 'standing', None, 'placement'),  # face to face across the entrance view
@@ -189,8 +190,8 @@ class CameraTests(unittest.TestCase):
 
     def test_over_the_shoulder_reaches_farther_for_the_person_looked_at(self):
         for max_facing, ots in ((0, 'Ann'), (90, None)):  # Max looks at Ann 1.8 m away, or past her
-            poses = {'Ann': Pose(0.5, 0.05, 180, 'standing', None, 'placement'),
-                     'Max': Pose(0.5, 0.5, max_facing, 'standing', None, 'placement')}
+            poses = {'Ann': Pose(0.5, 0.2, 180, 'standing', None, 'placement'),
+                     'Max': Pose(0.5, 0.65, max_facing, 'standing', None, 'placement')}
             p = panel(actor('Ann', ''), actor('Max', ''), scale='MCU',
                       drama_requirements={'focus_priority': {'primary_target': 'Max'}})
             self.assertEqual(panel_camera(p, 'View-From-Entrance', poses, (10, 4), 3.0, (9, 16), ANCHORS)[3], ots)
@@ -369,6 +370,27 @@ class CameraTests(unittest.TestCase):
         self.assertTrue(_inside_body((x, y, 0.35), pose, ANCHORS['room_m']))  # at head height: the old bug
         self.assertFalse(_inside_body((x, y, z), pose, ANCHORS['room_m']))
 
+    def test_refs_follow_the_framing(self):
+        """WWIMF S2P9: an ECU on Evelin kept refs ['Man'] for the Man it framed out, and the Man was drawn."""
+        refs = {**REFS, 'Ann': {'name': 'Ann'}, 'Max': {'name': 'Max'}}
+        p = panel(actor('Ann', 'at [window-zone]'), actor('Max', 'at [long-sofa]'), scale='ECU', references=['Max'],
+                  drama_requirements={'focus_priority': {'primary_target': 'Ann'}})
+        annotate([{'scene_id': 1, 'panels': [p]}], refs.get)
+        self.assertEqual([a['in_frame'] for a in p['state']['actors']], [True, False])
+        self.assertEqual(p['references'], ['Ann'])
+        annotate([{'scene_id': 1, 'panels': [p]}], refs.get)  # restores Max, then frames him out again
+        self.assertEqual(p['references'], ['Ann'])
+
+    def test_the_pass_1b_check_leaves_pass_1a_framing_alone(self):
+        """Its annotate framed Max out on Pass 1A's own actors: Pass 2 and the refs saw that, the final annotate not."""
+        from lib.studio.screenwriter.enforce import _position_issues
+        refs = {**REFS, 'Ann': {'name': 'Ann'}, 'Max': {'name': 'Max'}}
+        p1a = {'panels': [panel(actor('Ann', 'at [window-zone]'), actor('Max', 'at [long-sofa]'), scale='ECU',
+                                drama_requirements={'focus_priority': {'primary_target': 'Ann'}})]}
+        before = copy.deepcopy(p1a)
+        _position_issues(p1a, {'panels': []}, {'scene_local_id': 1}, refs, '9:16')
+        self.assertEqual(p1a, before)
+
     def test_annotate_is_idempotent(self):
         scenes = [{'scene_id': 1, 'panels': [panel(actor('Max', 'at the [long-sofa]'), camera_x=0.95, camera_y=0.95)]}]
         first = annotate(scenes, REFS.get)
@@ -482,8 +504,121 @@ class OutdoorSketchTests(unittest.TestCase):
         cam = SimpleNamespace(position=(4.0, 1.0, 1.6), target=(4.0, 6.0, 1.6), hfov=60)
         for suffix in [*_OUTDOOR_VIEW_SUFFIXES, 'View-From-Entrance']:
             b = SimpleNamespace(anchors={'room_m': [8, 8]}, camera=cam, aspect=(9, 16), poses={}, room_m=[8, 8],
-                                location='Street', suffix=suffix, cut_back=False, roll=0.0)
+                                location='Street', suffix=suffix, cut_back=False, roll=0.0, cast=(), view_aspect=0.0)
             self.assertEqual(sketch_spec(b)['outdoor'], suffix in _OUTDOOR_VIEW_SUFFIXES, suffix)
+
+
+class OverShoulderHeightTests(unittest.TestCase):
+    """WWIMF S2P3: a deep-focus MS on a seated man over a standing woman's shoulder."""
+    ROOM_M = (8.0, 9.5)
+    PANEL = {'scale': 'MS', 'drama_requirements': {'shot_scale': 'MS', 'focus_priority': {
+        'primary_target': 'Man', 'focus_depth': 'Deep'}},
+             'state': {'actors': [{'name': n, 'in_frame': n != 'Bride'} for n in ('Man', 'Bride', 'Evelin')]}}
+
+    def poses(self):
+        return {'Man': Pose(0.5, 0.755, 339.2, 'seated', 'sofa', 'placement', looks_at='Bride'),
+                'Bride': Pose(0.288, 0.284, 32.2, 'standing', 'side-zone', 'placement', looks_at=''),
+                'Evelin': Pose(0.5, 0.389, 180.0, 'standing', 'center-zone', 'placement', looks_at='Man')}
+
+    def shot(self):
+        from lib.studio.room_blocking import _edge_of_frame
+        poses = self.poses()
+        camera, _, _, ots = panel_camera(self.PANEL, 'View-From-Entrance', poses, self.ROOM_M, 4.0, (9, 16),
+                                         {'room_m': list(self.ROOM_M)})
+        return camera, ots, _edge_of_frame(camera, poses['Evelin'], self.ROOM_M)
+
+    def test_standing_partner_keeps_her_shoulder_in_frame(self):
+        camera, ots, edge = self.shot()
+        self.assertEqual(ots, 'Evelin')
+        self.assertIsNotNone(edge)
+        self.assertGreater(camera.position[2], 1.3)  # her shoulder, not the seated man's eye level
+
+    def test_a_partner_against_the_wall_is_no_over_the_shoulder(self):
+        poses = {'Ann': Pose(0.5, 0.05, 180, 'standing', None, 'placement'),
+                 'Max': Pose(0.5, 0.5, 0, 'standing', None, 'placement')}
+        p = panel(actor('Ann', ''), actor('Max', ''), scale='MCU',
+                  drama_requirements={'focus_priority': {'primary_target': 'Max'}})
+        self.assertIsNone(panel_camera(p, 'View-From-Entrance', poses, (10, 4), 3.0, (9, 16), ANCHORS)[3])
+
+
+class ScreenDirectionTests(unittest.TestCase):
+    """Entries, exits and off-frame looks in screen terms, from the actor's spot in the next panel."""
+
+    def scene(self, scale='CU'):
+        first = panel(actor('Max', 'standing at the [long-sofa]', gaze_target='Ann'),
+                      actor('Ann', 'standing at the [window-zone]', in_frame=False), scale=scale)
+        second = panel(actor('Max', 'standing at the [window-zone]'), actor('Ann', 'standing at the [long-sofa]'))
+        scene = {'scene_id': 1, 'panels': [{**first, 'panel_index': 1}, {**second, 'panel_index': 2}]}
+        annotate([scene], REFS.get)
+        return scene['panels']
+
+    def test_exit_entry_and_off_frame_look(self):
+        from lib.animation.prompt_builder import _location_map
+        first, second = self.scene()
+        self.assertEqual(first['screen_directions'], [
+            'Max walks out of frame off-screen right; the camera holds and does not follow.',
+            'Max looks off-screen to the right.',
+            'Ann enters from off-screen right and moves toward the center of the frame.'])
+        self.assertNotIn('screen_directions', second)  # the last panel has no next spot
+        self.assertIn('On screen: Max walks out of frame', _location_map(first, ''))
+
+    def test_a_reversed_panel_gets_none(self):
+        panels = self.scene()
+        panels[0]['is_reversed'] = True
+        annotate([{'scene_id': 1, 'panels': panels}], REFS.get)
+        self.assertNotIn('screen_directions', panels[0])
+
+
+class WideSketchTests(unittest.TestCase):
+    """A panel sketch widens to its location view's proportions; the frame stays its central band."""
+
+    def blocking(self, view_size, scale='CU'):
+        import tempfile
+        from PIL import Image
+        from lib.studio.blocking_sketch import panel_blocking as sketch_blocking
+        with tempfile.TemporaryDirectory() as tmp:
+            Image.new('RGB', view_size).save(png := Path(tmp) / 'cafe.png')
+            return sketch_blocking(panel(actor('Max', 'standing at the [long-sofa]'), scale=scale), None, REFS.get,
+                                   '9:16', {ROOM: str(png)})
+
+    def test_close_up_keeps_frame_height_and_lens_and_widens_to_the_view(self):
+        from lib.studio.room_blocking import sketch_spec
+        b = self.blocking((1600, 900))
+        view = sketch_spec(b)['views'][0]
+        self.assertAlmostEqual(b.view_aspect, 16 / 9)
+        self.assertEqual((view['height_px'], view['frame_width_px']), (1024, 576))
+        self.assertAlmostEqual(view['width_px'] / view['height_px'], 16 / 9, places=2)
+        vfov = lambda h, w_over_h: math.tan(math.radians(h) / 2) / w_over_h  # tan(vfov/2): the frame's height
+        self.assertAlmostEqual(vfov(view['hfov_degrees'], 16 / 9), vfov(b.camera.hfov, 9 / 16), places=6)
+        self.assertIn('undimmed central band', blocking_block(b, with_sketch=True))
+        self.assertNotIn('central band', blocking_block(b))
+
+    def test_without_the_view_png_or_a_frame_shaped_view_the_sketch_is_the_frame(self):
+        from lib.studio.room_blocking import sketch_spec
+        for b in (panel_blocking(panel(actor('Max', 'standing at the [long-sofa]'), scale='CU'), None, REFS.get),
+                  self.blocking((900, 1600))):
+            view = sketch_spec(b)['views'][0]
+            self.assertNotIn('frame_width_px', view)
+            self.assertEqual((view['width_px'], view['height_px'], view['hfov_degrees']), (576, 1024, b.camera.hfov))
+            self.assertNotIn('central band', blocking_block(b, with_sketch=True))
+
+    def test_wide_lens_widens_no_further_than_the_cap(self):
+        from lib.studio.room_blocking import _SKETCH_HFOV_MAX, sketch_spec
+        view = sketch_spec(self.blocking((3000, 900), scale='WS'))['views'][0]
+        self.assertLessEqual(view['hfov_degrees'], _SKETCH_HFOV_MAX + 1e-6)
+
+    def test_mark_frame_dims_only_outside_the_band(self):
+        import tempfile
+        from PIL import Image
+        from lib.studio.blocking_sketch import _mark_frame
+        with tempfile.TemporaryDirectory() as tmp:
+            png = Path(tmp) / 's.png'
+            Image.new('RGB', (160, 90), (0, 0, 200)).save(png)
+            _mark_frame(png, 50)
+            img = Image.open(png)
+            self.assertEqual(img.getpixel((80, 45)), (0, 0, 200))
+            self.assertGreater(img.getpixel((10, 45))[0], 100)
+            self.assertEqual(img.getpixel((55, 45)), (0, 0, 0))
 
 
 if __name__ == '__main__':

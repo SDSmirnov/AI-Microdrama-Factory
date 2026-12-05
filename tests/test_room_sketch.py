@@ -207,6 +207,9 @@ class SpecTests(unittest.TestCase):
             ('spacesuit-1', 'Spacesuit 1'): 'column',
             ('flower-wall', 'Flower Wall Backdrop'): 'panel',
             ('dining-booth', 'dining booth'): 'sofa',
+            # The head noun names it: 'light' is the sofa's colour, not a lamp (WWIMF sketched a floor lamp).
+            ('light-leather-sofa', 'Light Leather Sofa'): 'sofa',
+            ('light-post', 'Light post'): 'lamppost',
         }
         for (obj_id, label), category in cases.items():
             self.assertEqual(classify_object({'id': obj_id, 'label': label}), category, obj_id)
@@ -272,7 +275,7 @@ class SpecTests(unittest.TestCase):
         }), 'shelf')
         self.assertEqual(classify_object({
             'id': 'monitor-rack-bolted', 'label': 'Bolted monitor rack frame',
-        }), 'monitor')
+        }), 'shelf')  # the head noun: shelving whatever it holds
         self.assertEqual(classify_object({
             'id': 'bar-section', 'label': 'Bar Section',
         }), 'counter')
@@ -528,7 +531,7 @@ class CreateOnlyTests(unittest.TestCase):
             }))
             project = Project()
             project.ref_dir = ref_dir
-            artist.remake_room_refs({}, object(), project, create_only=True)
+            artist.remake_room_refs(object(), project)
             created = sorted(ref_dir.glob('test-room-view-*.json'))
             self.assertGreaterEqual(len(created), 6)
             self.assertEqual(list(ref_dir.glob('*.png')), [])
@@ -869,13 +872,12 @@ class WiringTests(unittest.TestCase):
         parser = argparse.ArgumentParser()
         sub = parser.add_subparsers()
         setup.register(sub)
-        refs = parser.parse_args(['refs', '--entrance-views-only'])
-        self.assertTrue(refs.entrance_views_only)
+        refs = parser.parse_args(['refs', '--no-rooms'])
+        self.assertTrue(refs.no_rooms)
         self.assertEqual(refs.func, setup.cmd_refs)
-        remake = parser.parse_args(['remake-room-refs', '--json-only'])
-        self.assertTrue(remake.create_only)
-        sketches = parser.parse_args(['room-sketches'])
-        self.assertEqual(sketches.func, setup.cmd_room_sketches)
+        for gone in ('remake-room-refs', 'room-anchors', 'room-sketches', 'extra-room-refs-qa'):
+            with self.assertRaises(SystemExit), mock.patch('sys.stderr'):
+                parser.parse_args([gone])
         views = parser.parse_args(['room-views', '--rooms', 'A,B', '--no-sketches'])
         self.assertEqual(views.func, setup.cmd_room_views)
         self.assertEqual(views.rooms, 'A,B')
@@ -886,9 +888,9 @@ class WiringTests(unittest.TestCase):
         self.assertIn('draft-with-sketches:', makefile)
         self.assertIn('$(MAKE) room-views\n', makefile)
         self.assertIn('room-views:', makefile)
-        # The legacy low-level targets stay available for manual recovery.
-        self.assertIn('remake-room-refs:', makefile)
-        self.assertIn('refs --entrance-views-only', makefile)
+        for gone in ('remake-room-refs:', 'refs-entrance:', 'room-anchors:', 'room-sketches:',
+                     'extra-room-refs-qa:', '\ndraft:'):
+            self.assertNotIn(gone, makefile)
 
 
 if __name__ == '__main__':

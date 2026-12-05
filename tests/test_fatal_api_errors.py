@@ -89,6 +89,26 @@ class StatusCodeTests(unittest.TestCase):
             call()
         self.assertEqual(len(calls), 1)
 
+    def test_in_flight_budget_402_waits_then_succeeds(self):
+        exc = _http_error(402, '{"error":{"metadata":{"reason":"in_flight_budget_exhausted"}}}')
+        calls = []
+
+        @retry_on_errors(max_retries=3, backoff_factor=2)
+        def call():
+            calls.append(1)
+            if len(calls) < 3:
+                raise exc
+            return 'ok'
+        with mock.patch.object(base_mod.time, 'sleep') as sleep:
+            self.assertEqual(call(), 'ok')
+        self.assertEqual(sleep.call_count, 2)
+
+    def test_in_flight_budget_402_stops_after_its_waits(self):
+        call, calls = self._calls(_http_error(402, '{"reason":"in_flight_budget_exhausted"}'))
+        with mock.patch.object(base_mod.time, 'sleep'), self.assertRaises(SystemExit):
+            call()
+        self.assertEqual(len(calls), base_mod.IN_FLIGHT_WAITS + 1)
+
 
 class ErrorBodyTests(unittest.TestCase):
     def test_openrouter_errors_carry_the_response_message(self):

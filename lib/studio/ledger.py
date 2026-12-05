@@ -194,10 +194,18 @@ def declared_issues(panels: list[dict], scene_spec: dict) -> list[Issue]:
 
 def screenplay_issues(screenplay: dict) -> list[Issue]:
     """Declared exit_state of each scene → entry_state of the next continuous scene; a detour is skipped, the
-    present resumes from the scene before it."""
+    present resumes from the scene before it. A pov episode names its pov_character; visual_continuity_rules are not
+    cut off before their CHARACTER STATE LEDGER."""
     scenes = [(ep.get('episode_id'), s) for ep in screenplay.get('episodes', []) for s in ep.get('scenes', [])
               if not detour(s)]
     issues = []
+    for ep in screenplay.get('episodes', []):
+        if ep.get('episode_type') == 'pov' and not (ep.get('pov_character') or '').strip():
+            issues.append(Issue(ep.get('episode_id'), 'episode', '', 'episode_type pov names no pov_character'))
+        rules = ep.get('visual_continuity_rules') or ''
+        if 'ACTIVE LIGHTING:' in rules and 'CHARACTER STATE LEDGER:' not in rules:
+            issues.append(Issue(ep.get('episode_id'), 'episode', '', 'visual_continuity_rules is cut off before its '
+                                                                     'CHARACTER STATE LEDGER: write every section'))
     for (_, prev), (ep_id, cur) in zip(scenes, scenes[1:]):
         sid = f"{ep_id}.{cur.get('scene_local_id')}"
         if cur.get('transition_in') == 'new_location' and _same_place(prev, cur):

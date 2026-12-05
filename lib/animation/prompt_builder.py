@@ -20,10 +20,25 @@ import re
 from dataclasses import dataclass
 
 from lib.animation.refs import RefBite  # noqa: F401 (re-export)
-from lib.core.prompts import scene_setting
-from lib.core.puppet import detect_pov_character
+from lib.core.prompts import on_screen, scene_setting
 
 logger = logging.getLogger(__name__)
+
+_POV_NAMED = re.compile(
+    r"(?:(?P<poss>[\w][\w\s'-]*?)\s*'s\s+POV"
+    r"|POV\s+from\s+(?P<frm>[\w][\w\s'-]*)"
+    r"|over[- ]the[- ]shoulder\s+of\s+(?P<ots>[\w][\w\s'-]*)"
+    r"|OTS\s+(?P<ots2>[\w][\w\s'-]*)"
+    r"|camera\s+behind\s+(?P<behind>[\w][\w\s'-]*))",
+    re.IGNORECASE,
+)
+
+
+def detect_pov_character(lights_and_camera: str, visual_start: str) -> str | None:
+    """The character behind the lens of a POV/OTS shot, or None (no such shot, or unnamed)."""
+    m = _POV_NAMED.search(f"{lights_and_camera} {visual_start}")
+    name = m and next(filter(None, m.groups()), None)
+    return name.strip() if name else None
 
 # Lens -> diagonal FOV degrees (full-frame ladder, cinematography standard).
 _FOV_LADDER = ((8, 180), (12, 135), (16, 107), (24, 84), (35, 63),
@@ -71,9 +86,10 @@ POSITIVE_PHOTO_LOCKS_MULTISHOT = (
     "shots are clean and motivated."
 )
 
+# Pass 2 copies its template's placeholder brackets: '[MS] [53]mm [low-angle] cam@near exit-door' (WWIMF S2).
 _HEADER_RE = re.compile(
-    r"^(?:\[SCALE\]\s*)?\[?(?P<scale>[^\]\s]+)\]?\s+(?P<lens>\d{1,3})\s*mm\s+"
-    r"(?P<angle>\S+)\s+cam@\[?(?P<anchor>[^\]\s]+)\]?",
+    r"^(?:\[SCALE\]\s*)?\[?(?P<scale>[^\]\s]+)\]?\s+\[?(?P<lens>\d{1,3})\]?\s*mm\s+"
+    r"\[?(?P<angle>[^\]\s]+)\]?\s+cam@\s*(?:near\s+)?\[?(?P<anchor>[^\]\s]+)\]?",
     re.IGNORECASE,
 )
 _LIGHTING_LINE_RE = re.compile(r"^(LIGHT|BGD):\s", re.MULTILINE)
@@ -451,10 +467,7 @@ def _spatial_blocking(prompt_data) -> str:
     spatial_map = prompt_data.get("spatial_map") or ""
     if spatial_map:
         lines.append(spatial_map)
-    if prompt_data["header"]:
-        lines.append(prompt_data["vs_clean"])
-    else:
-        lines.append(prompt_data["visual_start"])
+    lines.append(prompt_data["vs_clean"])  # LIGHT/BGD lines go to LIGHTING, parsed header or not
     disposition = _drop_covered(
         prompt_data["panel"].get("visual_disposition"), spatial_map)
     if disposition:
@@ -490,14 +503,15 @@ def _audio_block(panel: dict, voices: list) -> tuple:
     # Voice casting first (Item 5b OpenRouter route: prose descriptors, no
     # native <AUDIO_N> slots) — speaker lines below stay untouched.
     for v in voices:
-        if v.kind == "dialogue" and v.descriptor:
-            lines.append(f"Voice: {v.speaker}: {v.descriptor}")
+        if v.descriptor:
+            lines.append(f"Voice: {v.speaker or 'narrator'}: {v.descriptor}")
     speakers = []
     for head, text in _split_dialogue(panel.get("dialogue", "")):
         tag = _voice_tag_for(head, voices)
         prefix = f"{tag} " if tag else ""
         lines.append(f"{prefix}{head}: {text}" if head else text)
-        speakers.append(_speaker_of(head))
+        if head:  # else a continuation line, not another speaker
+            speakers.append(_speaker_of(head))
     vo = (panel.get("voiceover") or "").strip()
     vo_tags = [v for v in voices if v.kind == "voiceover"]
     if vo:
@@ -615,10 +629,10 @@ def emotion_range(beat) -> str:
 
 def off_screen(panel: dict) -> list:
     """Actors out of frame for the whole clip: not the POV/OTS source behind the lens (their hands or shoulder
-    may show), not anyone the motion or end frame names (they may enter)."""
+    may show), not anyone the motion or end frame names (they may enter), not counting its out-of-frame notes."""
     # the detector's capture runs on past the name ("POV from Oli's eyes" -> "Oli's eyes"): match its start
     pov = (detect_pov_character(panel.get("lights_and_camera") or "", panel.get("visual_start") or "") or "").lower()
-    moving = f"{clean_motion(panel.get('motion_prompt'))} {panel.get('visual_end') or ''}".lower()
+    moving = f"{clean_motion(panel.get('motion_prompt'))} {on_screen(panel.get('visual_end'))}".lower()
     return [n for a in ((panel.get("state") or {}).get("actors") or [])
             if a.get("in_frame") is False and (n := (a.get("name") or "").strip())
             and not re.match(rf"{re.escape(n.lower())}\b", pov) and n.lower() not in moving]
@@ -675,7 +689,14 @@ def _format_mode(panel: dict, duration: int) -> str:
             "clip."
         )
     bits.append("one continuous take, no cuts, no dissolves, no time jumps")
-    return f"{', '.join(bits)}. The action plays fully inside this single clip."
+    return (f"{', '.join(bits)}. The action plays fully inside this single clip. {HOLD_LIGHT}"
+            + (f" {ECU_HOLD}" if scale == "ECU" else ""))
+
+
+HOLD_LIGHT = ("The light keeps the first frame's exposure and colour temperature to the last frame: no darkening, "
+              "no shift toward dusk, unless the action itself changes the light.")
+ECU_HOLD = ("The frame holds the face from brow to chin for the whole clip: no pull-back, no zoom out; anything "
+            "below the chin stays out of frame and shows only as the head and face moving.")
 
 
 def _shot_list(panel: dict, duration: int) -> str:
@@ -795,7 +816,8 @@ def _location_map(panel: dict, spatial_map: str) -> str:
     path = _drop_covered((panel.get("motion_action") or "").strip(), spatial_map)
     motion = panel.get("motion_prompt") or ""
     path = " ".join(s for s in _split_sentences(path) if s not in motion)
-    return f"Movement path: {path}" if path else ""
+    screen = " ".join(panel.get("screen_directions") or [])
+    return "\n".join(filter(None, [f"Movement path: {path}" if path else "", f"On screen: {screen}" if screen else ""]))
 
 
 def _style_prefix(prompts: dict) -> str:
@@ -835,6 +857,37 @@ def _style_prefix(prompts: dict) -> str:
     return out
 
 
+# 1 = clips carry no off-screen voiceover (it is dubbed separately: `tts` / `dub`); dialogue stays.
+NO_VOICEOVER_ENV = 'NO_VOICEOVER'
+
+
+def _without_voiceover(panel: dict, voices: list = ()) -> tuple:
+    """(panel, voices) minus the voiceover and its voice when NO_VOICEOVER=1."""
+    if os.getenv(NO_VOICEOVER_ENV) != '1':
+        return panel, list(voices)
+    return {**panel, 'voiceover': ''}, [v for v in voices if v.kind != 'voiceover']
+
+
+def simple_video_prompt(panel: dict) -> str:
+    """The pre-3cb39d1 x.ai prompt (VIDEO_PROMPT_SIMPLE=1): prohibitions, fixed genre and lens, raw panel fields."""
+    from lib.animation.base import ANIMATION_PROHIBITIONS
+    panel, _ = _without_voiceover(panel)
+    dialogue = panel.get('dialogue', '')
+    voiceover = panel.get('voiceover', '')
+    vo_speech = f'OFF-SCREEN VOICE OVER (lips do not move): "{voiceover}"' if voiceover and not dialogue else ''
+    return (
+        f"{ANIMATION_PROHIBITIONS}"
+        f"BACKGROUND SOUNDS: SFX ONLY, NO MUSIC\n\n"
+        f"VIDEO INSTRUCTIONS: Filming Action Movie. Smooth transition, high temporal consistency.\n"
+        f"STYLE: Hyper-realistic cinematic photography, shot on Arri Alexa Mini LF with 50mm lens.\n\n"
+        f"START: {panel.get('visual_start', '')}\n\n"
+        f"CAMERA: {panel.get('lights_and_camera', '')}\n\n"
+        f"ANIMATION: {panel.get('motion_prompt', 'Animate this.')}\n\n"
+        f"{'DIALOGUE:' if dialogue else ''} {dialogue}\n\n"
+        f"{vo_speech}\n\n"
+    )
+
+
 def build_video_prompt(panel: dict, refs: list, voices: list,
                        duration: int, anchor_refs=None,
                        acting: list = None, spatial_map: str = None,
@@ -848,24 +901,25 @@ def build_video_prompt(panel: dict, refs: list, voices: list,
     character bites exist. spatial_map: Item 8a per-scene geography block;
     pasted verbatim as SPATIAL BLOCKING's first line when non-empty.
 
-    anchor_refs: optional override; when None the panel's own anchor_refs is
-    used (kept for the Item 8a spatial-map wiring).
+    anchor_refs: optional override; when None the panel's own anchor_refs, else
+    its state's (Pass 1A writes them there).
     prompts: optional prompt bundle; used for the STYLE PREFIX block.
     scene: optional; a detour or a scene with its own setting gets a SETTING block instead of the AI_ERA_LOCK guard.
+    NO_VOICEOVER=1 drops the panel's voiceover and its voice; dialogue stays.
     """
-    panel = panel or {}
+    panel, voices = _without_voiceover(panel or {}, voices or [])
     vs = (panel.get("visual_start") or "").strip()
     header = _parse_header(vs)
     vs_clean = "\n".join(
         l for l in vs.splitlines() if not _LIGHTING_LINE_RE.match(l))
     if anchor_refs is None:
-        anchor_refs = panel.get("anchor_refs")
+        anchor_refs = panel.get("anchor_refs") or (panel.get("state") or {}).get("anchor_refs")
     pd = {"panel": panel, "visual_start": vs, "header": header, "vs_clean": vs_clean,
           "anchor_refs": anchor_refs, "spatial_map": spatial_map}
-    audio_text, speakers = _audio_block(panel, voices or [])
+    audio_text, speakers = _audio_block(panel, voices)
 
     dialogue_present = bool((panel.get("dialogue") or "").strip())
-    lock_text = _positive_locks(panel, refs, voices or [],
+    lock_text = _positive_locks(panel, refs, voices,
                                 speakers if dialogue_present else [])
     lighting_lines = re.findall(r"^(?:LIGHT|BGD):[^\n]*", vs, re.MULTILINE)
     lighting_text = "\n".join(lighting_lines) if lighting_lines \

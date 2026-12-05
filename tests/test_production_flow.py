@@ -80,9 +80,27 @@ class ContinuityRoomGuardTests(_RefDir):
                 path = self.write(name, kind)
                 before = path.read_text()
                 llm = mock.Mock()
-                director.enrich_and_regenerate_reference(name, ['panel usage'], llm, self.ref_dir, dry_run=False)
+                director.enrich_reference(name, ['panel usage'], llm, self.ref_dir)
                 self.assertFalse(llm.method_calls)
                 self.assertEqual(path.read_text(), before)
+
+
+class ConsistencyRenderTests(unittest.TestCase):
+    """director rendered with its own close-up portrait prompt at 9:16; refs renders every stale ref."""
+
+    def test_no_dry_run_renders_stale_refs_through_refs(self):
+        from lib.commands import screenplay
+        project = Project()
+        with mock.patch.object(screenplay, 'load_project', return_value=(project, {'screenplay': ''}, {})), \
+                mock.patch.object(screenplay, '_make_vision_llm'), mock.patch.object(screenplay, '_make_llm'), \
+                mock.patch.object(screenplay, 'run_continuity_pass'), \
+                mock.patch.object(screenplay, 'load_character_refs'), \
+                mock.patch.object(screenplay, 'render_character_refs') as render:
+            screenplay.cmd_consistency(SimpleNamespace(style='s', llm='debug', dry_run=True))
+            render.assert_not_called()
+            screenplay.cmd_consistency(SimpleNamespace(style='s', llm='debug', dry_run=False))
+        self.assertIs(render.call_args.args[3], project)
+        self.assertTrue(render.call_args.kwargs['no_rooms'])
 
 
 class RoomViewsExitTests(unittest.TestCase):
@@ -139,11 +157,6 @@ class MakefileProductionTests(unittest.TestCase):
         self.assertIn('[ -f custom_prompts/style.md ] || $(MAKE) styles', body)
         # bible reads the whole book: skipped when there are no chapter files.
         self.assertIn('[ -z "$(CHAPTERS)" ] || $(MAKE) bible', body)
-
-    def test_room_qa_threshold_is_not_the_panel_threshold(self):
-        makefile = (ROOT / 'Makefile').read_text()
-        self.assertIn('extra-room-refs-qa --threshold $(ROOM_THRESHOLD)', makefile)
-        self.assertIn('ROOM_THRESHOLD ?= 9', makefile)
 
 
 if __name__ == '__main__':

@@ -6,7 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 from lib.core.project import Project
 from lib.core.prompts import DOOR_HANDEDNESS
 from lib.core.schemas import CHARACTER_SCHEMA, ENRICHMENT_SCHEMA
-from lib.core.utils import atomic_write, safe_name
+from lib.core.utils import atomic_write, ref_jsons, safe_name
 from lib.llm.base import BaseLLM
 from lib.studio.artist.view_catalog import _OUTDOOR_VIEWS, _ROOM_VIEWS, _VEHICLE_VIEWS
 
@@ -20,7 +20,7 @@ _ROOM_VIEW_NAMES = ", ".join(f'"{{Room-Name}}-{suffix}"' for suffix, _ in _ROOM_
 def load_character_refs(project: Project):
     """Populate project.character_images and project.character_info from ref_dir."""
     ref_dir = project.ref_dir
-    for json_path in ref_dir.glob("*.json"):
+    for json_path in ref_jsons(ref_dir):
         try:
             char = json.loads(json_path.read_text(encoding='utf-8'))
             name = char.get('name', '')
@@ -213,7 +213,7 @@ Text:
         bad_names = [c['name'] for c in bad]
         logger.warning(
             "  ⚠️  LLM returned monolithic Room/Vehicle/Outdoor entries (not split into views): %s. "
-            "Run 'make remake-room-refs' to split them, or delete and re-cast.",
+            "'make room-views' (or detail-rooms) splits them; or delete and re-cast.",
             bad_names,
         )
 

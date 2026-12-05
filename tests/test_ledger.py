@@ -138,6 +138,14 @@ class DeclaredTests(unittest.TestCase):
         play = {'episodes': [{'episode_id': 1, 'scenes': [sc(1, [jack], [jack]), sc(2, [moved], [moved])]}]}
         self.assertIn('sofa-left → kitchen-door', str(ledger.screenplay_issues(play)[0]))
 
+    def test_pov_character_and_cut_off_continuity_rules(self):
+        """WWIMF episode 1: pov with no pov_character; its rules ended at "Believes Evelin's offer ("."""
+        ep = {'episode_id': 1, 'episode_type': 'pov', 'pov_character': '', 'scenes': [],
+              'visual_continuity_rules': "ACTIVE LIGHTING: daylight\nINFORMATION STATE:\n  Man: Believes Evelin's offer ("}
+        self.assertEqual(len(ledger.screenplay_issues({'episodes': [ep]})), 2)
+        ep.update(pov_character='Evelin', visual_continuity_rules=ep['visual_continuity_rules'] + ')\nCHARACTER STATE LEDGER:\n')
+        self.assertEqual(ledger.screenplay_issues({'episodes': [ep]}), [])
+
 
 class ScreenwriterWiringTests(unittest.TestCase):
     SPEC = {'scene_local_id': 2, 'location': CAR}

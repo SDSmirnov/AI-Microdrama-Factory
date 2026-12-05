@@ -315,7 +315,7 @@ def run_room_anchors(project: Project, llm: BaseLLM, room_filter: set[str] | Non
         try:
             current = json.loads(json_path.read_text(encoding='utf-8'))
             current['anchor_points'] = anchors
-            json_path.write_text(json.dumps(current, indent=2), encoding='utf-8')
+            json_path.write_text(json.dumps(current, indent=2, ensure_ascii=False), encoding='utf-8')
             project.character_info[name]['anchor_points'] = anchors
             n_zones = len(anchors.get('zones', []))
             n_obj = len(anchors.get('objects', []))
@@ -323,4 +323,4 @@ def run_room_anchors(project: Project, llm: BaseLLM, room_filter: set[str] | Non
         except Exception as e:
             logger.warning(f"  ⚠️  Failed to save anchors for {name}: {e}")
 
-    logger.info("  ✅ room-anchors done.")
+    logger.info("  ✅ Room anchors done.")

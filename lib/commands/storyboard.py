@@ -25,6 +25,7 @@ from lib.studio.artist import (
     render_scene_grids,
 )
 from lib.studio.critic import analyze_panel, load_ref_catalog
+from lib.studio.qa_gate import DRAMA_FLOOR, drama_floor
 from lib.studio.artist.panels import SKETCH_LABEL, _build_panel_prompt, _panel_anchor_context
 from lib.studio.artist.render_utils import _load_scenes, _ref_label, known_refs
 from lib.studio.artist.sheets import build_sheets
@@ -32,8 +33,8 @@ from lib.studio.blocking_sketch import (
     block_text, label, render_blockings, scene_blockings, sketch_dir, write_index,
 )
 from lib.studio.room_blocking import RoomBlocking
-from lib.studio.promotion import BestPanelKeeper
-from lib.studio.editor import refine_panel
+from lib.studio.promotion import BestPanelKeeper, panel_score
+from lib.studio.editor import edit_ops, refine_panel
 from lib.studio.retoucher import edit_image as retoucher_edit_image
 
 logger = logging.getLogger(__name__)
@@ -299,7 +300,8 @@ def cmd_full_frame(args):
 
 
 def _judge_refined(original_result, refined_path, panel, scene, ref_catalog,
-                   vision_llm, scene_id, panel_id, threshold, prompts) -> tuple[list, dict | None]:
+                   vision_llm, scene_id, panel_id, threshold, prompts,
+                   floor: int = DRAMA_FLOOR, history: list | None = None) -> tuple[list, dict | None]:
     """QA a refined panel against the ORIGINAL; return (NEW critical defects, refined verdict).
 
     A judge failure is not a rejection: ([], None).
@@ -316,6 +318,8 @@ def _judge_refined(original_result, refined_path, panel, scene, ref_catalog,
                 panel_id=panel_id,
                 threshold=threshold,
                 prompts=prompts,
+                drama_floor=floor,
+                history=history,
             )
     except Exception as e:
         logger.warning(f"  ⚠️  Could not QA the refined panel ({e}) — promoting anyway.")
@@ -333,6 +337,10 @@ def _judge_refined(original_result, refined_path, panel, scene, ref_catalog,
                 f"(fidelity {original_result.get('fidelity')} -> "
                 f"{refined_result.get('fidelity')})"], refined_result
     return [], refined_result
+
+
+_QA_RECORD_KEYS = ('fidelity', 'character_consistency', 'composition_match', 'dramatic_intensity', 'artifacts',
+                   'critical_artifacts', 'fix_action', 'edit_instructions', 'refinement_prompt', 'reasoning', 'api_error')
 
 
 def _panel_qa_path(panel_path: Path) -> Path:
@@ -390,6 +398,7 @@ def _panel_by_panel_scene(scene, metadata, panel_filter, args, project, prompts,
     scene_id = scene['scene_id']
     max_attempts = args.max_attempts
     threshold = args.threshold
+    floor = drama_floor(config)
 
     panels = scene.get('panels', [])
     if panel_filter is not None:
@@ -427,6 +436,9 @@ def _panel_by_panel_scene(scene, metadata, panel_filter, args, project, prompts,
         keeper = BestPanelKeeper(panel_path)
         panel_passed = False
         panel_result = None  # verdict for the image now at panel_path
+        attempt = 0
+        actions = []  # one per refinement: what was tried and whether it was kept
+        escalate = False  # the last edit left the panel failing: the same edit would again
 
         for attempt in range(1, max_attempts + 1):
             logger.info(f"\n  🔍 QA (attempt {attempt}/{max_attempts})...")
@@ -441,6 +453,8 @@ def _panel_by_panel_scene(scene, metadata, panel_filter, args, project, prompts,
                     panel_id=pid,
                     threshold=threshold,
                     prompts=prompts,
+                    drama_floor=floor,
+                    history=actions,
                 )
             keeper.consider(panel_path, panel_result)
             if panel_result.get('api_error'):
@@ -465,6 +479,9 @@ def _panel_by_panel_scene(scene, metadata, panel_filter, args, project, prompts,
                     'refinement_prompt': panel_result.get('refinement_prompt', ''),
                     'fidelity': panel_result.get('fidelity', 10),
                     'composition_match': panel_result.get('composition_match', 10),
+                    'artifacts': panel_result.get('artifacts') or [],
+                    'edit_instructions': panel_result.get('edit_instructions') or [],
+                    'fix_action': panel_result.get('fix_action', ''),
                 }
             }
             logger.info(f"  🔧 Results: {scene_id} {pid} {panel_result}")
@@ -473,9 +490,15 @@ def _panel_by_panel_scene(scene, metadata, panel_filter, args, project, prompts,
             if refined_path.exists():
                 refined_path.unlink()
 
-            if not refine_panel(scene_id, pid, 'static', metadata, config, img_llm, quality_prompts, project=project, prompts=prompts):
+            action = refine_panel(scene_id, pid, 'static', metadata, config, img_llm, quality_prompts,
+                                  project=project, prompts=prompts, escalate=escalate)
+            if not action:
                 logger.error(f"  ❌ Refinement failed for panel {pid}, stopping retries")
                 break
+            before = panel_score(panel_result)
+            fix = ('; '.join(f"{o['op']} {o['target']} -> {o.get('to') or 'gone'}" for o in edit_ops(panel_result))
+                   if action == 'targeted' else panel_result.get('refinement_prompt', ''))
+            actions.append({'attempt': attempt, 'action': action, 'fix': fix, 'kept': None})  # None: being judged
 
             if refined_path.exists():
                 # QA the REFINED image before promoting it: an edit that
@@ -483,7 +506,11 @@ def _panel_by_panel_scene(scene, metadata, panel_filter, args, project, prompts,
                 new_defects, refined_result = _judge_refined(panel_result, refined_path, panel,
                                              scene, ref_catalog, vision_llm,
                                              scene_id, pid, threshold,
-                                             prompts)
+                                             prompts, floor, history=actions)
+                # an edit that was rejected or did not raise the score is not tried again: re-render instead
+                escalate = (action != 'regen' and refined_result is not None
+                            and (bool(new_defects) or panel_score(refined_result) <= before))
+                actions[-1]['kept'] = not new_defects
                 if new_defects:
                     keeper.rejected += 1
                     logger.warning(
@@ -509,10 +536,15 @@ def _panel_by_panel_scene(scene, metadata, panel_filter, args, project, prompts,
         if keeper.rejected:
             logger.info(
                 f"  🛡️  {keeper.rejected} refinement(s) rejected: new defects or a lower score.")
+        verdict = keeper.best_result or panel_result or {}
         atomic_write(_panel_qa_path(panel_path), json.dumps({
             'status': 'passed' if panel_passed else 'failed',
             'png_sha256': _sha256(panel_path),
-        }))
+            'attempts': attempt,
+            **({'refinements': actions} if actions else {}),
+            # the judge's verdict on the image kept: why a panel failed outlives the console
+            **{k: verdict[k] for k in _QA_RECORD_KEYS if k in verdict},
+        }, ensure_ascii=False, indent=2))
 
     total = len(panels)
     logger.info(f"\n✅ Scene {scene_id}: {passed}/{total} panel(s) passed QA.")
@@ -520,7 +552,7 @@ def _panel_by_panel_scene(scene, metadata, panel_filter, args, project, prompts,
 
 
 # ---------------------------------------------------------------------------
-# 3D preview — axonometric puppet layout renderer
+# Blocking sketches — mannequin renders and A/B export packs
 # ---------------------------------------------------------------------------
 
 def _export_panel(out_dir: Path, scene: dict, panel: dict, blocking, sketch: Path | None,
@@ -559,7 +591,7 @@ def cmd_blocking_sketches(args):
     aspect = config['image_generation'].get('aspect_ratio', '9:16')
     scene_filter = None if args.scene == 'all' else int(args.scene)
     scenes = _load_scenes(project)
-    found = scene_blockings(scenes, project.character_info.get, aspect, scene_filter)
+    found = scene_blockings(scenes, project.character_info.get, aspect, scene_filter, project.character_images)
     if not found:
         logger.info("  No car-interior or anchored room/outdoor panels with placed people.")
         return

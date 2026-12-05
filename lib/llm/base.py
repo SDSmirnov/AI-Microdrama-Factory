@@ -147,6 +147,11 @@ class RateLimiter:
             time.sleep(wait_time)
 
 
+# OpenRouter reserves each in-flight request's max cost from the balance; a 402 `in_flight_budget_exhausted`
+# clears as concurrent requests finish (text calls run up to 300 s), so it waits apart from the retry budget.
+IN_FLIGHT_WAIT_S, IN_FLIGHT_WAITS = 30, 10
+
+
 def retry_on_errors(max_retries=3, backoff_factor=2):
     """Retry decorator on 429/500/502/503 / rate limit / server errors.
     Waits backoff ** retry s; AI_MIN_BACKOFF (2) floors backoff for slow-recovering
@@ -154,13 +159,20 @@ def retry_on_errors(max_retries=3, backoff_factor=2):
     def decorator(func):
         @functools.wraps(func)
         def wrapper(*args, **kwargs):
-            retries = 0
+            retries = in_flight = 0
             backoff = max(backoff_factor, float(os.getenv('AI_MIN_BACKOFF', '2')))
             while retries < max_retries:
                 try:
                     return func(*args, **kwargs)
                 except Exception as e:
                     error_str = str(e)
+                    if 'in_flight_budget' in error_str and in_flight < IN_FLIGHT_WAITS:
+                        in_flight += 1
+                        wait_time = IN_FLIGHT_WAIT_S + random.uniform(0, IN_FLIGHT_WAIT_S)  # desync the workers
+                        logger.warning(f"    ⏳ Credits reserved by in-flight requests; waiting {wait_time:.0f}s "
+                                       f"({in_flight}/{IN_FLIGHT_WAITS})")
+                        time.sleep(wait_time)
+                        continue
                     status = getattr(getattr(e, 'response', None), 'status_code', None)
                     # A known status wins: the error body may quote any number.
                     retryable = status in (429, 500, 502, 503) if status is not None else (
@@ -202,8 +214,29 @@ def accepted(fn, **kwargs) -> dict:
     return {k: v for k, v in kwargs.items() if k in params}
 
 
+# Thinking for image renders and edits: low | medium | high, '' = off (AI_IMAGE_REASONING_EFFORT).
+IMAGE_REASONING_EFFORT = os.getenv('AI_IMAGE_REASONING_EFFORT', 'medium').strip().lower()
+_REASONING_REJECTED = re.compile(r'reasoning|thinking', re.I)
+
+
 class BaseLLM(ABC):
     """Abstract base class for all LLM backends."""
+
+    image_reasoning_effort: str = IMAGE_REASONING_EFFORT
+
+    def _with_image_reasoning(self, call):
+        """call(effort) with the image reasoning effort; a model that rejects the parameter is called again without
+        it, and this backend stops sending it."""
+        if not (effort := self.image_reasoning_effort):
+            return call('')
+        try:
+            return call(effort)
+        except Exception as e:
+            if not _REASONING_REJECTED.search(str(e)):
+                raise
+            logger.warning(f"⚠️  Image model rejects reasoning effort {effort!r} ({str(e)[:160]}): sending none")
+            self.image_reasoning_effort = ''
+            return call('')
 
     @abstractmethod
     def make_json(self, prompt: str, schema: dict = None, max_tokens: int = 32000) -> dict:

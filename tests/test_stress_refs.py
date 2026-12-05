@@ -168,5 +168,41 @@ class StressRefsTests(unittest.TestCase):
                             for o in logs.output))
 
 
+class StressRefsParserTests(unittest.TestCase):
+    def test_global_llm_reaches_the_vision_pass(self):
+        import argparse
+        from lib.commands.animation import register
+        parser = argparse.ArgumentParser()
+        parser.add_argument('--llm', default='openrouter')
+        register(parser.add_subparsers())
+        self.assertEqual(parser.parse_args(['--llm', 'gemini', 'stress-refs', 'Private-Hu']).llm, 'gemini')
+
+
+class StyleWiringTests(unittest.TestCase):
+    """master-shot and stress-refs built the animator without the style's prompts or aspect ratio."""
+
+    def _animator_kwargs(self, command, **args):
+        from types import SimpleNamespace
+        from unittest import mock
+        from lib.commands import animation
+        with tempfile.TemporaryDirectory() as d:
+            project = mock.Mock(openrouter_api_key='k', output_dir=Path(d), panels_dir=Path(d))
+            (Path(d) / 'animation_metadata.json').write_text(json.dumps({'scenes': [{'scene_id': 1}]}))
+            style = (project, {'animation_prohibitions': 'NO'}, {'image_generation': {'aspect_ratio': '16:9'}})
+            with mock.patch.object(animation, 'load_project', return_value=style) as load, \
+                    mock.patch('lib.studio.artist.load_character_refs'), \
+                    mock.patch.dict(os.environ, {'AI_VIDEO_ASPECT': ''}), \
+                    mock.patch.object(animation, 'GrokOpenRouterAnimator') as animator:
+                getattr(animation, command)(SimpleNamespace(style='action_movie_16_9_wide', llm='debug', **args))
+        load.assert_called_once_with(style='action_movie_16_9_wide')
+        return animator.call_args.kwargs
+
+    def test_both_commands_get_the_style(self):
+        for kwargs in (self._animator_kwargs('cmd_master_shot', scene=1),
+                       self._animator_kwargs('cmd_stress_refs', name='Private-Hu', gens=1, no_judge=True)):
+            self.assertEqual(kwargs['prompts'], {'animation_prohibitions': 'NO'})
+            self.assertEqual(kwargs['aspect_ratio'], '16:9')
+
+
 if __name__ == "__main__":
     unittest.main()

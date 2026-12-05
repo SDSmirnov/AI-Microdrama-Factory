@@ -31,7 +31,7 @@ from typing import Any, Iterable
 from PIL import Image
 
 from lib.core.prompts import NO_LABEL_TEXT
-from lib.core.utils import atomic_write, safe_name
+from lib.core.utils import ROOM_QA_SUMMARY, atomic_write, safe_name
 from lib.llm.base import BaseLLM
 from lib.studio import critic
 
@@ -45,7 +45,7 @@ DERIVED_SUFFIXES: tuple[str, ...] = tuple(
 OUTDOOR_TRUTH = critic.OUTDOOR_TRUTH
 OUTDOOR_DERIVED = tuple(critic._OUTDOOR_TRUTH_SOURCES)
 QA_DIRNAME = '.room_qa'
-QA_SUMMARY_NAME = 'room_view_qa.json'
+QA_SUMMARY_NAME = ROOM_QA_SUMMARY
 
 
 # ---------------------------------------------------------------------------
@@ -828,7 +828,7 @@ def run_room_views(
     from lib.studio.room_sketch import render_sketches
 
     # 1. Make sure every room has its per-view JSONs.
-    remake_room_refs(config, llm, project, create_only=True)
+    remake_room_refs(llm, project)
     load_character_refs(project)
 
     targets = _room_targets(project, rooms)
@@ -939,13 +939,14 @@ def run_room_views(
             failed_bases.append(base)
             summary['failed_vte'].append(base)
 
-    # 4. Anchors and sketches only for rooms with verified VTE truth.
+    # 4. Anchors and sketches only for rooms with verified VTE truth, or a rendered VTE that failed QA when allowed;
+    # a room whose VFE or VTE failed to render has no truth to derive from.
     anchor_bases = list(passed_bases)
-    if failed_bases and allow_unverified_vte:
-        anchor_bases.extend(failed_bases)
+    if summary['failed_vte'] and allow_unverified_vte:
+        anchor_bases.extend(summary['failed_vte'])
         logger.warning(
             "  ⚠️  Rendering derived views for unverified VTE rooms: "
-            + ', '.join(failed_bases)
+            + ', '.join(summary['failed_vte'])
         )
 
     if anchor_bases:
@@ -966,8 +967,6 @@ def run_room_views(
 
     # 5. Derived views from sketch + VFE + VTE, then QA/edit loop.
     for base in anchor_bases:
-        if base in failed_bases and not allow_unverified_vte:
-            continue
         summary['rooms'][base]['views'].update(_derived_views(
             project, llm, config, base, DERIVED_SUFFIXES, force=force, threshold=pass_threshold,
             max_attempts=max_attempts, edit_attempts=edit_attempts, model=model))
