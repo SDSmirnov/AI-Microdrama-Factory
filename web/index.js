@@ -436,7 +436,7 @@ async function initCasting() {
     // Python SimpleHTTPServer generates href="filename.json"; skip parent links and .scene.json sidecars.
     const names = [...listing.matchAll(/href="([^"]+\.json)"/g)]
       .map(m => decodeURIComponent(m[1]))
-      .filter(name => !name.includes('/') && !name.endsWith('.scene.json'));
+      .filter(name => !name.includes('/') && !name.endsWith('.scene.json') && name !== 'room_view_qa.json');
 
     const loaded = await Promise.all(names.map(async name => {
       const url = `${PATHS.refDir}/${name}`;
@@ -631,7 +631,9 @@ function renderScenes(container, data, sourceUrl) {
         ${t.tactic ? `<div class="trajectory-detail"><b>Tactic:</b> ${esc(t.tactic)}</div>` : ''}
         ${t.arc ? `<div class="trajectory-detail"><b>Arc:</b> ${esc(t.arc)}</div>` : ''}
       </div>`).join('');
+    const arc = [scene.scene_logline, scene.turn_panel ? `Turns at P${scene.turn_panel}.` : ''].filter(Boolean).join(' ');
     const masterFields = [
+      arc ? `<div class="scene-master-field"><b>Scene arc:</b> ${esc(arc)}</div>` : '',
       scene.pre_action_description ? `<div class="scene-master-field"><b>Setup:</b> ${esc(scene.pre_action_description)}</div>` : '',
       scene.camera_master  ? `<div class="scene-master-field"><b>Camera master:</b> ${esc(scene.camera_master)}</div>` : '',
       scene.lighting_master ? `<div class="scene-master-field"><b>Lighting master:</b> ${esc(scene.lighting_master)}</div>` : '',
@@ -783,7 +785,7 @@ function renderPanelCard(scene, panel) {
         if (data) return open3DScene(title, data);
         const roomRef = await findRoomRef(allPanelRefs);
         if (!roomRef) {
-          alert('No room ref with anchor_points found.\nRun `make room-anchors` first.');
+          alert('No room ref with anchor_points found.\nRun `make room-plan` first.');
           return;
         }
         open3DRoom(title, roomRef.anchor_points, panel.state?.actors || []);
@@ -808,8 +810,22 @@ const QA_BADGE = {
   pending: { cls: 'pending',          html: '<span class="qa-pending-badge">• not QA\'d</span>' },
 };
 
-// Verdicts come from panels/NNN_PP_static.qa.json ({status, png_sha256}); a missing
-// sidecar means the panel has not been QA'd. Detailed scores are no longer persisted.
+const QA_SCORES = ['fidelity', 'character_consistency', 'composition_match', 'dramatic_intensity'];
+
+function qaDetails(qa) {
+  const scores = QA_SCORES.filter(k => qa[k] != null).map(k => `${k.replace(/_/g, ' ')} ${qa[k]}`);
+  if (qa.attempts) scores.push(`attempts ${qa.attempts}`);
+  const artifacts = (qa.artifacts || []).map(a => `<li>${esc(a)}</li>`).join('');
+  const fixes = (qa.refinements || []).map(r => `<li>${esc(`#${r.attempt} ${r.action}: ${r.kept ? 'kept' : 'rejected'}`)}</li>`).join('');
+  return [
+    scores.length && `<div class="qa-scores">${esc(scores.join(' · '))}</div>`,
+    artifacts && `<ul class="qa-artifacts">${artifacts}</ul>`,
+    (fixes || qa.reasoning) && `<details><summary>details</summary>${fixes && `<ul>${fixes}</ul>`}${esc(qa.reasoning || '')}</details>`,
+  ].filter(Boolean).join('');
+}
+
+// Verdicts, scores and artifacts come from panels/NNN_PP_static.qa.json; a missing
+// sidecar means the panel has not been QA'd.
 async function initQA() {
   const summaryEl = document.getElementById('qa-summary');
   const contentEl = document.getElementById('qa-content');
@@ -834,9 +850,9 @@ async function initQA() {
 
   const records = await Promise.all(panels.map(async ({ sceneId, idx }) => {
     const url = `${PATHS.panels}/${String(sceneId).padStart(3, '0')}_${String(idx).padStart(2, '0')}_static.qa.json`;
-    let status = 'pending';
-    try { status = (await fetchJSON(url)).status || 'pending'; } catch { /* no sidecar yet */ }
-    return { sceneId, idx, status };
+    let qa = {};
+    try { qa = await fetchJSON(url); } catch { /* no sidecar yet */ }
+    return { sceneId, idx, status: qa.status || 'pending', qa };
   }));
 
   const count = s => records.filter(r => r.status === s).length;
@@ -857,7 +873,7 @@ async function initQA() {
     const grid = el('div', 'qa-grid');
     recs.forEach(r => {
       const { cls, html } = QA_BADGE[r.status] || QA_BADGE.pending;
-      grid.appendChild(el('div', `qa-card ${cls}`, `<div class="qa-panel-id">Panel ${r.idx} ${html}</div>`));
+      grid.appendChild(el('div', `qa-card ${cls}`, `<div class="qa-panel-id">Panel ${r.idx} ${html}</div>${qaDetails(r.qa)}`));
     });
     block.appendChild(grid);
     contentEl.appendChild(block);

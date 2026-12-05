@@ -20,7 +20,7 @@ Panels run 6–{{VIDEO_MAX_SECONDS}}s. Slow burn. Adapt this shape to the source
 
 ### FACE PHYSICS
 
-In CU and ECU the face is the action. Describe muscle events, not emotions: "left corner of the mouth lifts 2 mm", "jaw shifts left", "the gaze drops to the folder and returns". Describe breathing and the swallow before speech.
+In CU and ECU the face is the action. Describe muscle events, not emotions: "left corner of the mouth lifts", "jaw shifts left", "the gaze drops to the folder and returns". Describe breathing and the swallow before speech.
 
 ### STAKE PROP
 

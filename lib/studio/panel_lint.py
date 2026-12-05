@@ -1,23 +1,71 @@
 """Deterministic checks of Pass 2 / Pass 3 output against rules the prompts mark as HARD FAILURE."""
 import re
+from collections.abc import Callable
 
+from lib.core.prompts import CAR_SEATED, video_max_seconds
+from lib.core.utils import speaker_lines
 from lib.studio.ledger import Issue
 
 VOICE_CHARS_PER_SEC = 24  # screenplay.md VOICE BUDGET
+DIALOGUE_WORDS = 8  # screenplay.md DIALOGUE IS PERFORMANCE: ≤8 words per line
+# the styles' hard caps (pass1_architecture.md) and the schema's duration description: a 7 s cold open, a 13 s
+# verbal hook and an 8 s pivot (Doppelganger S1) held a monologue the clip could not
+HOOK_MAX_SECONDS = {'cold_open': 4, 'verbal_hook': 4, 'pivot': 4}
 
 # a single tear is allowed (motion_dynamics.md)
 _FLUIDS = re.compile(
-    r"\b(?:tears\s+(?:well|stream|roll|run|fill|glint|brim|spill)\w*|tear[- ](?:tracks?|streaked)|teary"
+    r"\b(?:tears\s+(?:well|stream|roll|run|fill|glint|brim|spill|pool|stand)\w*|tear[- ](?:tracks?|streaked|film)|teary"
     r"|eyes\s+(?:brim|glisten|well|moisten)\w*|(?:wet|glistening|glassy)\s+(?:film|sheen)"
-    r"|glisten\w*\s+(?:eyes|cheeks?|skin|lashes)|sweat(?:s|ing|y|ed|-soaked|-slick)?|saliva|drool\w*|spittle"
+    r"|glisten\w*\s+(?:eyes|cheeks?|skin|lashes|with\s+moisture)|(?:eye)?lash(?:es)?\s+glisten\w*"
+    r"|moisture\s+(?:pool|glint|stand)\w*|wet\s+(?:lower\s+|upper\s+)?(?:eye)?lash\w*"
+    r"|sweat(?:s|ing|y|ed|-soaked|-slick)?|saliva|drool\w*|spittle"
     r"|visible\s+(?:breath|exhale)|breath\s+(?:cloud|vapou?r|dissipates)|(?:wisp|fog)\s+of\s+breath"
     r"|(?:vapou?r|steam|condensation)\s+from\s+(?:his|her|their|the)?\s*(?:nose|mouth|lips))\b", re.I)
 _TO_CAMERA = re.compile(r"\b(?:toward|towards|away\s+from)\s+(?:the\s+)?(?:camera|lens|viewer)\b", re.I)
-_SPEAKER = re.compile(r"^[^:\n]{1,40}:\s*", re.M)
 _DESTINATION = re.compile(r'\b(?:to|toward|towards|into|onto)\s+(?:the\s+)?\[([a-z0-9-]+)\]')
+_POSTURE = re.compile(r'\b(?:sits?|sitting|sat|kneel\w*|knelt|crouch\w*|(?:lies?|lay)\s+down|stands?\s+up'
+                      r'|(?:rises?|gets?\s+up)\s+(?:from|off|to)\b)', re.I)
+_POSTURE_DONE = re.compile(rf'{_POSTURE.pattern}|\b(?:seated|kneeling|crouching|lowers?\s+(?:him|her|them)sel\w+'
+                           r'|sinks?\s+(?:down|onto|into))\b', re.I)
+# below an ECU's frame: the video model pulls back to show them
+_BELOW_CHIN = re.compile(r'\b(?:shoulders?|arms?|hands?|fingers?|knuckles?|wrists?|elbows?|chest|ribcage|ribs|torso'
+                         r'|waist|hips?|legs?|knees?|feet|foot|weight\s+(?:shifts?|transfers?))\b', re.I)
+# 'lips part 3 mm' (Lincor S1, every panel): the video model renders no millimetre; a lens, film or calibre is no move
+_MILLIMETRES = re.compile(r'\b\d+(?:[.,]\d+)?\s?mm\b(?!\s*(?:lens|prime|focal|equivalent|film|pistol|handgun|gun|rifle'
+                          r'|round|bullet|shell|cartridge|calib(?:er|re)))', re.I)
+# a parallel_action stays in place: moves belong to motion_action and the ledger
+_MOVE = re.compile(rf'{_POSTURE.pattern}|\b(?:walk|step|stride|cross|run|approach|enter|exit|leave|go)(?:s|es|ing)?\b'
+                   r'|\b(?:stands|stood|rises|rose|gets\s+up|lies)\b', re.I)
+# what a close shot cannot show: the video model pulls back or cuts to show it (Doppelganger S1: P6 cut to a palm on
+# the tablet 'below lower frame-edge', P9 pulled back to rubbing palms) — entering from below is fine
+_BELOW_FRAME = re.compile(r'(?<!from )\b(?:below|beneath|under)\s+(?:the\s+)?(?:lower\s+|bottom\s+)?(?:frame(?:[- ]edge)?|crop'
+                          r'|collarbone\s+crop)\b|(?<!upper-)(?<!upper )\b(?:chest|waist|lap|table|tabletop|desk)[- ](?:level'
+                          r'|height)\b', re.I)
+# an ECU leaning the face or body: the frame must follow it (S1P7 'face leans 15 cm toward Manager' pulled back)
+_ECU_LEAN = re.compile(r'\b(?:torso|body|face|chest|shoulders?)\s+lean\w*|\blean\w*\s+(?:forward|toward|towards|over|across'
+                       r'|into|closer)\b|\b\d+\s?cm\s+lean\b', re.I)
+# a close shot's camera travelling or turning: an I2V model invents the space it reveals (S1P3 Truck crossed the
+# line, S1P5 Pan orbited the table); a dolly keeps the subject, a handheld stays in place
+_CLOSE_MOVES = frozenset({'Truck', 'Pan', 'Tilt', 'Pedestal'})
+# a seated car occupant's body twisting toward the rear (CAR_SEATED): 'torso turned toward backseat', 'torso rotates
+# 30 degrees further', 'right elbow hooked on seatback', 'arm draped over passenger seatback'
+_TWIST = re.compile(r'\b(?:torso|body|chest|hips?|trunk|upper\s+body)\s+(?:\S+\s+){0,3}?(?:turn|rotat|twist|swivel|pivot'
+                    r'|angl)\w*|\b(?:turn|twist|swivel)\w*\s+(?:round|around)\b'
+                    r'|\b(?:sits?|sitting|seated)\s+(?:sideways|rotated|turned|twisted|angled|swiveled)\b'
+                    r'|\b(?:arms?|elbows?|forearms?)\s+(?:\S+\s+){0,2}?(?:draped|hooked|slung|thrown|propped|resting|rests|'
+                    r'braced)\s+(?:over|across|on|along)\s+(?:\S+\s+){0,2}?(?:seat\s?-?backs?|backrests?|headrests?)\b', re.I)
+_NOT_SEATS = frozenset({'none', 'outside', 'cargo', 'trunk', ''})
 _OUT_OF_FRAME = re.compile(r'\b(?:below|beyond|outside|out of|off)[ -](?:the\s+)?(?:\w+\s+)?frame\b', re.I)
 # 6-letter stems absorb inflection; 5 matched 'отвратителен' to 'отвращением'
 _SOURCE_SHARE, _STEM = 0.75, 6
+
+
+# camera geometry Pass 2 leaves to the BLOCKING block on blocked panels. Millimetres are a lens only beside a lens word
+# or after a shot size ('MCU 50mm'): 'lips part 2 mm' (a micro-motion, Doppelganger S3P4) failed Pass 2 as a lens
+_LENS_MM = r'\d+(?:[.,]\d+)?\s?mm\b'
+_GEOMETRY = re.compile(r'\bframe[- ](?:left|right|cent(?:er|re))\b|\b\d+(?:[.,]\d+)?\s?m from (?:the )?(?:lens|camera)\b'
+                       rf'|\bcam@|\b{_LENS_MM}(?=[\s-]*(?:lens|prime|focal|fisheye|telephoto|wide[- ]angle|anamorphic))'
+                       rf'|\b(?:ECU|CU|MCU|MS|MLS|MWS|WS|LS|EWS|close-up|medium shot|wide shot)\]?\s+\[?{_LENS_MM}', re.I)
 
 
 def _stems(text: str) -> list[str]:
@@ -27,7 +75,7 @@ def _stems(text: str) -> list[str]:
 def invented_lines(dialogue: str, source: str) -> list[str]:
     """Dialogue lines (speaker tags dropped) whose word stems are mostly missing from the source."""
     known = set(_stems(source))
-    return [line for raw in (dialogue or '').splitlines() if (stems := _stems(line := _SPEAKER.sub('', raw).strip()))
+    return [line for _, line in speaker_lines(dialogue) if (stems := _stems(line))
             and sum(s in known for s in stems) / len(stems) < _SOURCE_SHARE]
 
 
@@ -39,22 +87,152 @@ def _by_index(p1a: dict | None) -> dict:
     return {p.get('panel_index'): p for p in (p1a or {}).get('panels', [])}
 
 
-def visual_issues(p2: dict | None, p1a: dict | None, scene_id) -> list[Issue]:
-    """Pass 2: forbidden fluids in visual_start/visual_end; an ACTOR line for someone Pass 1A put out of frame;
-    a prop the panel's action uses hidden out of frame at its start (the video model would have to invent it)."""
-    states = _by_index(p1a)
+def _actor_line(name: str, text: str) -> bool:
+    return bool(re.search(rf'^{re.escape(name)}(?:-[\w-]+)?\s*:', text, re.M))  # 'Evelin-Exposed-Corset:' too
+
+
+def _setup(panel: dict) -> tuple:
+    dr = panel.get('drama_requirements') or {}
+    return dr.get('shot_scale'), dr.get('camera_angle'), (dr.get('focus_priority') or {}).get('primary_target')
+
+
+def seated(p1a: dict | None) -> dict[int, set[str]]:
+    """{panel: names (and visual_refs) Pass 1A seats in a vehicle}."""
+    return {i: {n for a in (p.get('state') or {}).get('actors', [])
+                if str(a.get('vehicle_position') or '').strip().lower() not in _NOT_SEATS
+                for n in (a.get('name'), a.get('visual_ref')) if n}
+            for i, p in _by_index(p1a).items()}
+
+
+def twist_issues(text: str, names: set[str], scene_id, idx, where: str) -> list[Issue]:
+    """A seated car occupant's body turned toward the rear in their clauses of `text` (CAR_SEATED): a clause is the
+    first named person's ('Ruslan: …, gaze:Alisa' and '… torso rotates. CONCURRENT: Alisa …' are Ruslan's)."""
+    owned = {}
+    for clause in re.split(r'\n|(?<=\.)\s+|CONCURRENT:|\bwhile\b', text):
+        if hits := [(clause.find(n), n) for n in names if n in clause]:
+            owned.setdefault(min(hits)[1], []).append(clause)
+    issues = []
+    for name in sorted(owned):
+        if words := sorted({w for line in owned[name] for w in _found(_TWIST, line)}):
+            issues.append(Issue(scene_id, idx, name, f"{where} twists {name}'s body {words} in a car seat: "
+                                                     f"{CAR_SEATED}"))
+    return issues
+
+
+def state_issues(p1a: dict | None, scene_id) -> list[Issue]:
+    """Pass 1A: a parallel_action that moves or changes posture where neither its own nor the panel's motion_action
+    (naming it) moves that entity; a seated car occupant's pose or motion twisting their body (CAR_SEATED)."""
+    issues = []
+    for p in (p1a or {}).get('panels', []):
+        state, action = p.get('state') or {}, p.get('motion_action') or ''
+        for a in state.get('actors') or []:
+            if str(a.get('vehicle_position') or '').strip().lower() not in _NOT_SEATS and (name := a.get('name')):
+                pose = f"{name}: {a.get('pose') or ''}. {name}: {a.get('motion_action') or ''}"
+                issues += twist_issues(pose, {name}, scene_id, p.get('panel_index'), 'pose')
+        for e in (state.get('actors') or []) + (state.get('props') or []):
+            name = e.get('name') or ''
+            if (verbs := _found(_MOVE, e.get('parallel_action') or '')) and not (
+                    _MOVE.search(e.get('motion_action') or '') or name and name in action and _MOVE.search(action)):
+                issues.append(Issue(scene_id, p.get('panel_index'), name, f"parallel_action moves {verbs}: it stays "
+                                    "in place; put the move in motion_action or drop it"))
+    return issues
+
+
+def _hook(panel: dict) -> str:
+    return (panel.get('hook_type') or '').split('/')[0].strip().lower()  # 'cold_open/revelation'
+
+
+def duration_issues(panel: dict, scene_id) -> list[Issue]:
+    """A panel longer than its hook type's cap, or than the video model takes: the animator cut 13-15 s panels to
+    10 s and their speech with them (Doppelganger S1P2/P5/P6 on wan-3.0)."""
+    idx, seconds, hook = panel.get('panel_index'), panel.get('duration'), _hook(panel)
+    if not isinstance(seconds, (int, float)) or seconds <= 0:
+        return []
+    issues = []
+    if (cap := HOOK_MAX_SECONDS.get(hook)) and seconds > cap:
+        issues.append(Issue(scene_id, idx, '', f"a {hook} panel runs {seconds:g}s, over its {cap}s cap: shorten it"))
+    if seconds > (top := video_max_seconds()):
+        issues.append(Issue(scene_id, idx, '', f"duration {seconds:g}s is over the {top}s clip the video model takes: "
+                                               "split the beat across panels"))
+    return issues
+
+
+def _move(panel: dict) -> str:
+    return ((panel.get('drama_requirements') or {}).get('movement_intent') or {}).get('type') or ''
+
+
+def architecture_issues(p1: dict | None, scene_id) -> list[Issue]:
+    """Pass 1: adjacent panels with one shot scale, angle and primary focus are a jump cut; a panel over its hook
+    type's or the video model's length; a close shot whose camera travels or turns."""
+    panels = (p1 or {}).get('panels', [])
+    return [Issue(scene_id, b.get('panel_index'), '', f"repeats panel {a.get('panel_index')}'s shot scale, angle and "
+                                                      "focus: change the scale, angle or subject")
+            for a, b in zip(panels, panels[1:]) if all(setup := _setup(a)) and setup == _setup(b)] + \
+        [i for p in panels for i in duration_issues(p, scene_id)] + \
+        [Issue(scene_id, p.get('panel_index'), '', f"a {_setup(p)[0]} with a {_move(p)} camera: a close shot is Static "
+                                                   "or a slow Dolly-in / Dolly-out")
+         for p in panels if _setup(p)[0] in ('CU', 'ECU') and _move(p) in _CLOSE_MOVES]
+
+
+def speech_issues(panel: dict, scene_id, out_of_frame: set[str],
+                  speaker: Callable[[str], str | None] | None = None) -> list[Issue]:
+    """Pass 3 dialogue the video model voices wrong: two speakers on one line (one voice read both), a line over
+    DIALOGUE_WORDS, any dialogue on a pivot panel (voiceover only), a speaker Pass 1A puts out of frame (the face in
+    frame mouthed their line: Doppelganger S1P7). `speaker` maps a dialogue nick to its character ref."""
+    idx, dialogue = panel.get('panel_index'), panel.get('dialogue') or ''
+    lines = speaker_lines(dialogue)
+    issues = []
+    if dialogue.strip() and _hook(panel) == 'pivot':
+        issues.append(Issue(scene_id, idx, '', "a pivot panel has no dialogue: make it voiceover (inner monologue)"))
+    if len(lines) > sum(bool(raw.strip()) for raw in dialogue.splitlines()):
+        issues.append(Issue(scene_id, idx, '', "two speakers on one dialogue line: put each speaker's line on its own line"))
+    for head, text in lines:
+        name = re.sub(r"\s*\([^)]*\)\s*$", '', head)
+        if (words := len(text.split())) > DIALOGUE_WORDS:
+            issues.append(Issue(scene_id, idx, name, f"dialogue line has {words} words, over {DIALOGUE_WORDS}: cut it "
+                                                     "or split it across panels"))
+        if name and speaker and (who := speaker(name)) in out_of_frame:
+            issues.append(Issue(scene_id, idx, who, f"{name} speaks, but Pass 1A puts {who} out of frame: move the "
+                                                    "line to a panel that shows them, or make it voiceover"))
+    return issues
+
+
+def visual_issues(p2: dict | None, p1a: dict | None, scene_id,
+                  frames: dict[int, tuple[str | None, set[str]]] | None = None,
+                  cars: dict[int, set[str]] | None = None) -> list[Issue]:
+    """Pass 2: forbidden fluids in visual_start/visual_end; on a blocked panel, frame sides, millimetres, distances
+    from the lens or a cam@ header (the block owns the frame's geometry); an ACTOR line for someone Pass 1A put out of frame or
+    the computed BLOCKING says not to draw, or none for the person the blocking frames the shot on (`frames`:
+    {panel: (subject, not drawn)}; WWIMF S1P3 described the Bride's face in a close-up computed on the Man, and the
+    render followed the text; `cars`: {panel: occupants the VEHICLE BLOCKING does not draw}, whose over-the-shoulder
+    partner and seat-camera framing Pass 2 copies whatever Pass 1A flagged); a prop the panel's action uses hidden out of frame at its start (the video model
+    would have to invent it)."""
+    states, frames, cars, riders = _by_index(p1a), frames or {}, cars or {}, seated(p1a)
+    # a blocked panel's framing is the camera's (frames, cars), not Pass 1A's flag
     out_of_frame = {i: {a['name'] for a in (p.get('state') or {}).get('actors', [])
-                        if a.get('name') and a.get('in_frame') is False} for i, p in states.items()}
+                        if a.get('name') and a.get('in_frame') is False}
+                    for i, p in states.items() if i not in frames and i not in cars}
     issues = []
     for p in (p2 or {}).get('panels', []):
         idx = p.get('panel_index')
-        for field in ('visual_start', 'visual_end'):
+        subject, undrawn = frames.get(idx, (None, cars.get(idx, set())))
+        for field in ('visual_start', 'visual_end', 'lights_and_camera'):
             text = p.get(field) or ''
             if words := _found(_FLUIDS, text):
                 issues.append(Issue(scene_id, idx, '', f"{field} shows unrenderable fluids {words}: use body mechanics"))
-            for name in sorted(out_of_frame.get(idx, ())):
-                if re.search(rf'^{re.escape(name)}\s*:', text, re.M):
-                    issues.append(Issue(scene_id, idx, name, f"{field} has an ACTOR line but Pass 1A puts them out of frame"))
+            if field != 'lights_and_camera':
+                issues += twist_issues(text, riders.get(idx, set()), scene_id, idx, field)
+            if idx in frames and field != 'lights_and_camera' and (words := _found(_GEOMETRY, text)):
+                issues.append(Issue(scene_id, idx, '', f"{field} writes camera geometry {words} the BLOCKING owns: "
+                                                       "GEOMETRY-FREE FORMAT, look, expression and action only"))
+            for name in sorted(out_of_frame.get(idx, set()) | undrawn):
+                if _actor_line(name, text):
+                    why = 'Pass 1A puts them out of frame' if name in out_of_frame.get(idx, ()) else \
+                        'the BLOCKING camera does not frame them (do not draw this person)'
+                    issues.append(Issue(scene_id, idx, name, f"{field} has an ACTOR line but {why}"))
+        if subject and (text := p.get('visual_start') or '') and not _actor_line(subject, text):
+            issues.append(Issue(scene_id, idx, subject, f"visual_start has no ACTOR line for {subject}, whom the "
+                                                        "BLOCKING frames this shot on: describe them, not someone else"))
         state = states.get(idx) or {}
         action = (state.get('motion_action') or '').lower()
         props = [n for x in (state.get('state') or {}).get('props', []) if (n := x.get('name'))]
@@ -66,14 +244,28 @@ def visual_issues(p2: dict | None, p1a: dict | None, scene_id) -> list[Issue]:
     return issues
 
 
-def motion_issues(p3: dict | None, scene_id, source: str = '', p1a: dict | None = None) -> list[Issue]:
+def motion_issues(p3: dict | None, scene_id, source: str = '', p1a: dict | None = None,
+                  p1: dict | None = None, speaker: Callable[[str], str | None] | None = None) -> list[Issue]:
     """Pass 3: forbidden fluids and camera-relative directions in motion_prompt; a place the panel's action moves
-    to that motion_prompt never reaches; voice over the TTS budget; dialogue not in the source."""
-    states = _by_index(p1a)
+    to or a posture it takes that motion_prompt never reaches; millimetres; an ECU (Pass 1 scale) moving the body below the chin;
+    voice over the TTS budget of the clip the video model makes; dialogue not in the source; `speech_issues`;
+    `duration_issues`."""
+    states, scales, riders = _by_index(p1a), {i: _setup(p)[0] for i, p in _by_index(p1).items()}, seated(p1a)
     issues = []
     for p in (p3 or {}).get('panels', []):
         idx, motion = p.get('panel_index'), p.get('motion_prompt') or ''
+        issues += twist_issues(motion, riders.get(idx, set()), scene_id, idx, 'motion_prompt')
+        if scales.get(idx) == 'ECU' and (words := sorted({*_found(_BELOW_CHIN, motion), *_found(_ECU_LEAN, motion),
+                                                          *_found(_BELOW_FRAME, motion)})):
+            issues.append(Issue(scene_id, idx, '', f"ECU motion_prompt moves {words}, below the brow-to-chin frame: "
+                                                   "move only the face and the head"))
+        if scales.get(idx) == 'CU' and (words := _found(_BELOW_FRAME, motion)):
+            issues.append(Issue(scene_id, idx, '', f"{scales[idx]} motion_prompt acts {words}, below the frame: the "
+                                                   "video model pulls back to show it; keep the action inside the frame"))
         action = (states.get(idx) or {}).get('motion_action') or ''
+        if (verbs := _found(_POSTURE, action)) and not _POSTURE_DONE.search(motion):
+            issues.append(Issue(scene_id, idx, '', f"motion_action changes posture {verbs}, but motion_prompt never "
+                                                   "performs it: perform the whole action within the clip"))
         for anchor in dict.fromkeys(a for a in _DESTINATION.findall(action) if a not in motion):
             issues.append(Issue(scene_id, idx, '', f"motion_prompt never reaches [{anchor}], where motion_action "
                                                    "moves: perform the whole action within the clip"))
@@ -82,14 +274,21 @@ def motion_issues(p3: dict | None, scene_id, source: str = '', p1a: dict | None 
                                                    "speech; make it voiceover (inner monologue) or drop it"))
         if words := _found(_FLUIDS, motion):
             issues.append(Issue(scene_id, idx, '', f"motion_prompt animates unrenderable fluids {words}"))
+        if words := _found(_MILLIMETRES, motion):
+            issues.append(Issue(scene_id, idx, '', f"motion_prompt measures in millimetres {words}: give face, breath "
+                                                   "and finger actions a verb and no number"))
         if words := _found(_TO_CAMERA, motion):
             issues.append(Issue(scene_id, idx, '', f"motion_prompt uses camera-relative direction {words}: name a world target"))
+        away = {a['name'] for a in ((states.get(idx) or {}).get('state') or {}).get('actors', [])
+                if a.get('name') and a.get('in_frame') is False}
+        issues += speech_issues(p, scene_id, away, speaker) + duration_issues(p, scene_id)
         duration = p.get('duration')
         if isinstance(duration, (int, float)) and duration > 0:
-            chars = len(_SPEAKER.sub('', p.get('dialogue') or '').strip()) + len((p.get('voiceover') or '').strip())
-            if chars > VOICE_CHARS_PER_SEC * duration:
+            seconds = min(duration, video_max_seconds())  # the clip is cut to the model's length, speech with it
+            chars = sum(len(text) for _, text in speaker_lines(p.get('dialogue'))) + len((p.get('voiceover') or '').strip())
+            if chars > VOICE_CHARS_PER_SEC * seconds:
                 issues.append(Issue(scene_id, idx, '', f"dialogue + voiceover is {chars} chars, over the "
-                                                       f"{VOICE_CHARS_PER_SEC * duration:g}-char budget of a {duration:g}s panel"))
+                                                       f"{VOICE_CHARS_PER_SEC * seconds:g}-char budget of a {seconds:g}s clip"))
     return issues
 
 

@@ -116,6 +116,14 @@ class NewBlockTests(unittest.TestCase):
         self.assertIn("6s clip", p)
         self.assertIn("no cuts", p)
 
+    def test_format_mode_holds_the_light_and_an_ecu_frame(self):
+        from lib.animation.prompt_builder import ECU_HOLD, HOLD_LIGHT, _format_mode
+        ecu, cu = ({"visual_start": f"{s} 70mm eye-level cam@mirror"} for s in ("ECU", "CU"))
+        self.assertIn(HOLD_LIGHT, _format_mode(cu, 5))
+        self.assertNotIn(ECU_HOLD, _format_mode(cu, 5))
+        self.assertIn(ECU_HOLD, _format_mode(ecu, 5))
+        self.assertNotIn(HOLD_LIGHT, _format_mode({**ecu, "shots": [{}, {}]}, 5))  # a multi-shot cuts between setups
+
     def test_physics_rules_name_the_in_frame_actors(self):
         p = self._prompt()
         self.assertIn("PHYSICS RULES", p)

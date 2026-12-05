@@ -98,6 +98,17 @@ class PanelResumeTests(unittest.TestCase):
         self.assertTrue(any('1 refinement(s) rejected' in line for line in logs.output))
         self.assertEqual(self.png.read_bytes(), _png((1, 0, 0)))
 
+    def test_the_record_keeps_the_verdict_on_the_kept_image(self):
+        """WWIMF S01E01: five panels failed and the record said only 'failed'; the reasons lived in the console."""
+        import json
+        self._run([{'needs_refinement': True, 'fidelity': 6, 'artifacts': ['BLOCKING: Groom right of Evelin'],
+                    'refinement_prompt': 'swap them'},
+                   {'needs_refinement': True, 'fidelity': 4, 'critical_artifacts': ['[CRITICAL] extra arm']}],
+                  refine=True)
+        record = json.loads(storyboard._panel_qa_path(self.png).read_text(encoding='utf-8'))
+        self.assertEqual((record['status'], record['attempts'], record['fidelity']), ('failed', 2, 6))
+        self.assertEqual(record['artifacts'], ['BLOCKING: Groom right of Evelin'])
+
 
 if __name__ == '__main__':
     unittest.main()

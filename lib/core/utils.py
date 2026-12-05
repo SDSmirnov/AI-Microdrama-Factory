@@ -4,6 +4,7 @@ Shared pipeline utilities.
 import json
 import logging
 import os
+import re
 import tempfile
 from pathlib import Path
 
@@ -68,6 +69,14 @@ CYR_TO_LAT = str.maketrans({
 def safe_name(name: str) -> str:
     """Canonical filesystem-safe name: lowercase, underscored, no quotes or slashes."""
     return name.replace("/", "-").replace("'", " ").replace('"', '').replace(" ", "_").lower()
+
+
+ROOM_QA_SUMMARY = 'room_view_qa.json'  # room-views' report, written into the ref dir
+
+
+def ref_jsons(ref_dir: Path) -> list[Path]:
+    """The ref JSONs in ref_dir: not the room-view QA summary nor the 3D sketches' .scene.json viewer sidecars."""
+    return sorted(p for p in ref_dir.glob('*.json') if p.name != ROOM_QA_SUMMARY and not p.name.endswith('.scene.json'))
 
 
 def load_metadata(path: Path) -> dict:
@@ -137,6 +146,21 @@ _GRID_TABLE: dict[int, tuple[int, int, str]] = {
 }
 PANEL_COUNT_OPTIONS: list[int] = sorted(_GRID_TABLE)
 DETOUR_PANEL_COUNTS: list[int] = [2, 3, 4]  # a detour scene is a short insert; 2-3 have no grid: panel by panel
+# a second speaker inside one line, after the first one's sentence: '… товаров. Менеджер (м): А сейчас …'
+# (Doppelganger S1P6 voiced both lines in one voice); the gender tag tells a head from a colon in speech
+_INLINE_SPEAKER = re.compile(r"(?<=[.!?…»\"])\s+(?=[^\W\d][\w'-]*(?: [\w'-]+){0,2} \([^()\n]{1,12}\)\s*:)")
+
+
+def speaker_lines(dialogue: str) -> list[tuple[str, str]]:
+    """[(head, text)] one per spoken line, a line holding two speakers split in two; ('', text) continues one."""
+    out = []
+    for raw in _INLINE_SPEAKER.sub("\n", dialogue or "").splitlines():
+        if raw := raw.strip():
+            head, text = raw.split(':', 1) if ':' in raw else ('', raw)
+            out.append((head.strip(), text.strip().strip('"')))
+    return out
+
+
 DETOURS = ('flashback', 'foresight', 'vision')  # scenes outside the story's present: past, future, unreal
 
 

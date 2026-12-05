@@ -2,7 +2,7 @@
 import json
 import logging
 
-from lib.core.prompts import TARGET_LANGUAGE, scene_setting
+from lib.core.prompts import CAR_SEATED, TARGET_LANGUAGE, scene_arc, scene_setting
 from lib.core.schemas import (
     PASS1_SCHEMA,
     PASS1A_SCHEMA,
@@ -12,8 +12,7 @@ from lib.core.schemas import (
 )
 from lib.llm.base import BaseLLM
 from lib.studio.blocking_sketch import block_text, panel_blocking
-from lib.studio.room_blocking import RoomBlocking, world_disposition
-from lib.studio.room_geometry import camera_z_scale_m
+from lib.studio.room_blocking import RoomBlocking, repoint_camera, subject, world_disposition
 from lib.studio.screenwriter import cast, reversal
 from lib.studio.screenwriter.episodes import _episode_narrative_block
 
@@ -30,8 +29,9 @@ def _pass1_architecture(
     episode_type_block: str,
     prev_episode_exit: dict = None,
     character_info: dict = None,
+    correction: str = '',
 ) -> dict | None:
-    """Pass 1: scene_trajectories + panel skeletons (hook_type, duration, scale, motion_intent, dialogue_seed)."""
+    """Pass 1: scene arc (logline, turn panel) + panel skeletons (hook_type, duration, scale, motion_intent, dialogue_seed)."""
     setting = prompts.get('setting', '')
     rules = prompts.get('pass1_architecture', '')
     scene_id = scene_spec.get('scene_local_id', 1)
@@ -56,13 +56,14 @@ def _pass1_architecture(
 {prev_exit_block}
 TARGET SCENE: {scene_id} — {scene_spec.get('location', '')}
 PANEL COUNT: Generate EXACTLY {panel_count} panel stubs.
-OUTPUT: "scenes" holds exactly ONE scene — this target scene. Stop after its scene_trajectories; never write a second scene.
+OUTPUT: "scenes" holds exactly ONE scene — this target scene. Stop after its panels; never write a second scene.
 
 SCENE INSTRUCTIONS:
 {scene_spec.get('scene_instructions', '')}
 
 EPISODE CONTEXT:
 {json.dumps(episode_context, ensure_ascii=False, indent=2)}
+{correction}
 """
     result = llm.make_json(prompt, PASS1_SCHEMA)
     if not result or not result.get('scenes'):
@@ -98,7 +99,6 @@ def _pass1a_state(
             + json.dumps(location_anchors, ensure_ascii=False, indent=2)
         )
 
-    trajectories_json = json.dumps(p1_scene.get('scene_trajectories', []), ensure_ascii=False, indent=2)
     skeletons_json = json.dumps(p1_scene.get('panels', []), ensure_ascii=False, indent=2)
     initial_disposition = scene_spec.get('initial_disposition', '')
 
@@ -124,6 +124,8 @@ def _pass1a_state(
 
 {scene_setting(scene_spec)}
 
+{CAR_SEATED}
+
 {char_block}
 
 {anchors_block}
@@ -139,9 +141,6 @@ PANEL COUNT: {panel_count} panels — produce EXACTLY {panel_count} panel state 
 
 INITIAL DISPOSITION (scene open — map every positional term to a named ROOM ANCHOR POINT above; anchor-relative relations only, no coordinates):
 {initial_disposition if initial_disposition else "(not specified — infer from scene instructions)"}
-
-SCENE TRAJECTORIES (from Pass 1):
-{trajectories_json}
 
 PANEL SKELETONS (motion_intent per panel, from Pass 1):
 {skeletons_json}
@@ -189,9 +188,8 @@ def _pass1b_disposition(
     llm: BaseLLM,
     location_anchors: dict,
     correction: str = '',
-    available_refs=frozenset(),
 ) -> dict | None:
-    """Pass 1B: camera placement + spatial disposition per panel.
+    """Pass 1B: requested view (camera_position) + placements per panel.
 
     Requires location_anchors (room anchor_points) and the pass1b_disposition prompt.
     Returns None silently when either is absent — Pass 2 falls back to self-computed camera.
@@ -203,17 +201,9 @@ def _pass1b_disposition(
     scene_id = scene_spec.get('scene_local_id', 1)
     panel_count = scene_spec.get('panel_count', 9)
 
-    reversed_slugs = _counterpart_slugs(location_anchors, available_refs)
-    also_valid = (
-        "\nAlso valid as location_references (opposite-direction counterparts): "
-        + ", ".join(f'"{s}"' for s in reversed_slugs)
-        if reversed_slugs else ""
-    )
-
     anchors_block = (
         "ROOM ANCHOR POINTS (use only named anchors listed below):\n"
         + json.dumps(location_anchors, ensure_ascii=False, indent=2)
-        + also_valid
     )
 
     skeletons_json = json.dumps(p1_scene.get('panels', []), ensure_ascii=False, indent=2)
@@ -320,9 +310,10 @@ def _resolve_effective_char_info(character_info: dict, p1a_result: dict | None) 
 
 def _turn_views(scene_spec: dict, p1_scene: dict, p1a_result: dict | None, p1b_result: dict | None,
                 character_info: dict, config: dict) -> None:
-    """Pass 1B panels take the computed disposition, and those whose view the blocking replaces (a close shot seeing
-    the subject's back or profile, a shot framing nobody) its view and camera, in place, so Pass 2's CAMERA PLACEMENT
-    and BLOCKING agree."""
+    """Pass 1B panels take the computed disposition and view (the one camera_position requests, or the one the
+    blocking turns to: a close shot seeing the subject's back or profile, a shot framing nobody; in a vehicle, the
+    interior view its seat camera looks along), in place, so Pass 2's CAMERA PLACEMENT and BLOCKING agree. Pass 1B
+    writes neither."""
     aspect = (config.get('image_generation') or {}).get('aspect_ratio', '9:16')
     by_index = [{p.get('panel_index'): p for p in (r or {}).get('panels', [])} for r in (p1a_result, p1b_result)]
     for skeleton in p1_scene.get('panels', []):
@@ -331,36 +322,59 @@ def _turn_views(scene_spec: dict, p1_scene: dict, p1a_result: dict | None, p1b_r
         panel = {**skeleton, **by_index[0].get(idx, {}), **p1b}
         b = panel_blocking(panel, scene_spec, character_info.get, aspect)
         if not isinstance(b, RoomBlocking):
+            if b:  # a vehicle seat camera
+                p1b['location_references'] = [b.view]
             continue
         p1b['visual_disposition'] = world_disposition(b, panel.get('state', {}).get('actors', []))
-        if not b.turned:
-            continue
-        logger.info(f"    🎥 P{idx}: {(p1b.get('location_references') or ['?'])[0]} {b.turned} → {b.suffix}")
-        p1b['location_references'] = [f'{b.location}-{b.suffix}', *(p1b.get('location_references') or [])[1:]]
-        (x, y, z), (w, d) = b.camera.position, b.room_m
-        p1b.update(camera_x=round(x / w, 3), camera_y=round(y / d, 3),
-                   camera_z=round(min(1.0, z / camera_z_scale_m(b.room_h)), 3))
+        p1b['location_references'] = [f'{b.location}-{b.suffix}']
+        if b.turned:
+            logger.info(f"    🎥 P{idx}: {b.turned} → {b.suffix}")
+        repoint_camera(p1b, b)
+
+
+def pass2_frames(scene_spec: dict, p1_scene: dict, p1a_result: dict | None, p1b_result: dict | None,
+                 character_info: dict, config: dict) -> tuple[dict[int, tuple[str | None, set[str]]], dict[int, set[str]]]:
+    """({panel index: (subject, actors its BLOCKING says not to draw)} for the room panels Pass 2 got blocking for,
+    {panel index: occupants not to draw} for the car panels): their framing is the block's, not Pass 1A's flag."""
+    aspect = (config.get('image_generation') or {}).get('aspect_ratio', '9:16')
+    by_index = [{p.get('panel_index'): p for p in (r or {}).get('panels', [])} for r in (p1a_result, p1b_result)]
+    frames, cars = {}, {}
+    for skeleton in p1_scene.get('panels', []):
+        panel = {**skeleton, **by_index[0].get(idx := skeleton.get('panel_index'), {}), **by_index[1].get(idx, {})}
+        if isinstance(b := panel_blocking(panel, scene_spec, character_info.get, aspect), RoomBlocking):
+            frames[idx] = subject(panel, b), set(b.hidden)
+        elif b:
+            cars[idx] = set(b.hidden)
+    return frames, cars
 
 
 def _pass2_blocking_block(scene_spec: dict, p1_scene: dict, p1a_result: dict | None, p1b_result: dict | None,
                          character_info: dict, config: dict) -> str:
-    """Per-panel blocking (car seats or resolved room positions), so Pass 2 writes the frame sides the render will use."""
+    """Per-panel blocking (car seats or resolved room positions). Car panels: Pass 2 copies their frame sides. Room
+    and outdoor panels: the block is the frame's geometry, so Pass 2 writes none of it (GEOMETRY-FREE FORMAT)."""
     aspect = (config.get('image_generation') or {}).get('aspect_ratio', '9:16')
     by_index = [{p.get('panel_index'): p for p in (r or {}).get('panels', [])} for r in (p1a_result, p1b_result)]
-    blocks = []
+    blocks, rooms, cars = [], False, False
     for skeleton in p1_scene.get('panels', []):
         idx = skeleton.get('panel_index')
         b = panel_blocking({**skeleton, **by_index[0].get(idx, {}), **by_index[1].get(idx, {})}, scene_spec,
                            character_info.get, aspect)
         if b:
             body = block_text(b).splitlines()[1:]
-            shot = f' vehicle_shot={b.shot}' if hasattr(b, 'shot') else ''
+            room = isinstance(b, RoomBlocking)
+            rooms, cars = rooms or room, cars or not room
+            shot = f' vehicle_shot={b.shot}' if hasattr(b, 'shot') else ' GEOMETRY-FREE' if room else ''
             blocks.append(f'P{idx}:{shot}\n' + '\n'.join(line for line in body if not line.startswith('Physical rules')))
     if not blocks:
         return ''
-    return ('BLOCKING — computed from seats / resolved positions; AUTHORITATIVE. Copy each vehicle_shot and write '
-            'frame-left/right, distance, facing and background in visual_start/visual_end exactly as listed.\n\n'
-            + '\n\n'.join(blocks))
+    return ('BLOCKING — computed from seats / resolved positions; AUTHORITATIVE.'
+            + (' Vehicle panels: copy each vehicle_shot and write frame-left/right, distance, facing and background in '
+               'visual_start/visual_end exactly as listed.' if cars else '')
+            + (' GEOMETRY-FREE panels: code writes their camera header, and the render reads frame sides, depth, '
+               'distance, size and facing from this block, so write visual_start/visual_end in GEOMETRY-FREE FORMAT: '
+               'no header line, no frame-left/center/right, no FG/MG/BG, no PROFILE token, no metres or millimetres. '
+               'One ACTOR line for each person the block draws (never one it marks "do not draw").' if rooms else '')
+            + '\n\n' + '\n\n'.join(blocks))
 
 
 _VIEW_TO_AXIS = {
@@ -368,12 +382,10 @@ _VIEW_TO_AXIS = {
     'View-Center-To-Far':      'Entrance  (x drives lateral: x<0.35→frame-left, x>0.65→frame-right; depth: low-Y=FG)',
     'View-By-Far-Wall':        'Entrance  (x drives lateral: x<0.35→frame-left, x>0.65→frame-right; depth: low-Y=FG)',
     'View-Primary':            'Entrance  (x drives lateral: x<0.35→frame-left, x>0.65→frame-right; depth: low-Y=FG)',
-    'Interior-From-Entrance':  'Entrance  (x drives lateral: x<0.35→frame-left, x>0.65→frame-right; depth: low-Y=FG)',
     'View-To-Entrance':        'Far-wall  (1-x drives lateral: x>0.65→frame-left, x<0.35→frame-right; depth: high-Y=FG)',
     'View-Center-To-Entrance': 'Far-wall  (1-x drives lateral: x>0.65→frame-left, x<0.35→frame-right; depth: high-Y=FG)',
     'View-By-Entrance':        'Far-wall  (1-x drives lateral: x>0.65→frame-left, x<0.35→frame-right; depth: high-Y=FG)',
     'View-Opposite':           'Far-wall  (1-x drives lateral: x>0.65→frame-left, x<0.35→frame-right; depth: high-Y=FG)',
-    'Interior-To-Entrance':    'Far-wall  (1-x drives lateral: x>0.65→frame-left, x<0.35→frame-right; depth: high-Y=FG)',
     'View-From-Left-Wall':     'Left-wall (1-y drives lateral: y>0.65→frame-left, y<0.35→frame-right; depth: low-X=FG)',
     'View-From-Right-Wall':    'Right-wall (y drives lateral: y<0.35→frame-left, y>0.65→frame-right; depth: high-X=FG)',
     'View-Ortho-Primary':      'Cross-axis (1-y drives lateral: y>0.65→frame-left, y<0.35→frame-right; depth: X just past the station=FG, X below it is behind camera)',
@@ -386,12 +398,12 @@ _VIEW_TO_DIRECTION = {
     'View-Center-To-Far':      'toward far wall (away from entrance)',
     'View-By-Far-Wall':        'toward far wall (away from entrance)',
     'View-Primary':            'toward primary landmark (away from camera)',
-    'Interior-From-Entrance':  'toward interior / far end (away from entrance)',
+    'Interior-From-Entrance':  'toward the rear seats (camera at the rear-view mirror)',
     'View-To-Entrance':        'toward entrance (away from far wall)',
     'View-Center-To-Entrance': 'toward entrance (away from far wall)',
     'View-By-Entrance':        'toward entrance (away from far wall)',
     'View-Opposite':           'toward opposite landmark (away from primary)',
-    'Interior-To-Entrance':    'toward entrance / exit (away from interior)',
+    'Interior-To-Entrance':    'toward the windshield (camera behind the rear seat)',
     'View-From-Left-Wall':     'toward right wall (away from left wall)',
     'View-From-Right-Wall':    'toward left wall (away from right wall)',
     'View-Ortho-Primary':      'from the station toward the x=1 side (90° right of primary)',
@@ -455,31 +467,15 @@ def _pass2_visual(
         )
         anchors_block = (
             "ROOM ANCHOR POINTS — authoritative spatial reference.\n"
-            "camera_position MUST name a physical landmark from the objects/zones listed below "
-            "(e.g. 'near entrance-door', 'at panoramic-windows end'). "
-            "FORBIDDEN in camera_position: compass directions, invented room names.\n"
-            "location_references MUST be the exact ref slug matching the camera's position and facing direction.\n"
-            "8-POINT ROOM VIEW SELECTION (priority order — first rule that matches wins):\n"
-            "  camera_y ≤ 0.20 → View-From-Entrance (near entrance, looking in)\n"
-            "  camera_y ≥ 0.80 → View-To-Entrance (at far wall, looking toward entrance)\n"
-            "  camera_x ≤ 0.20 → View-From-Left-Wall (image-left wall, looking toward image-right)\n"
-            "  camera_x ≥ 0.80 → View-From-Right-Wall (image-right wall, looking toward image-left)\n"
-            "  center-room (0.20–0.80 on both axes):\n"
-            "    far wall (y=1) is background → View-Center-To-Far\n"
-            "    entrance wall (y=0) is background → View-Center-To-Entrance\n"
-            "  SPECIAL — use only when shot specifically requires wall-proximity framing:\n"
-            "    View-By-Far-Wall: camera 1m from far wall, far wall fills frame — silhouette/window shots\n"
-            "    View-By-Entrance: camera 1m from entrance, door fills frame — threshold/doorway shots\n"
-            "Use the canonical slug (top-level key below). Opposite-direction counterparts listed above."
+            "camera_position and location_references: copy them from CAMERA PLACEMENT (code computed the view from "
+            "Pass 1B's requested view). A panel it lists without location_references: the canonical slug (top-level key "
+            "below) or a listed counterpart."
             + _also_valid + "\n"
-            "AVAILABILITY: side-wall, center, and by-wall views may not exist for every room — "
-            "if the slug does not appear in the anchor data, fall back to View-From-Entrance or View-To-Entrance.\n"
             "HARD FAILURE: a slug in location_references that does not appear in ROOM ANCHOR POINTS or its listed counterparts.\n"
             + json.dumps(location_anchors, ensure_ascii=False, indent=2)
         )
 
     skeletons_json = json.dumps(p1_scene.get('panels', []), ensure_ascii=False, indent=2)
-    trajectories_json = json.dumps(p1_scene.get('scene_trajectories', []), ensure_ascii=False, indent=2)
     state_json = json.dumps(p1a_result.get('panels', []), ensure_ascii=False, indent=2) if p1a_result else "(not available)"
     initial_disposition = scene_spec.get('initial_disposition', '')
     narrative_block = _episode_narrative_block(episode_context)
@@ -502,28 +498,27 @@ def _pass2_visual(
 
     p1b_block = ""
     if p1b_result and p1b_result.get('panels'):
+        # a view only where code computed one (_turn_views): an empty list read as "copy []" left panels without a
+        # location image
         p1b_data = [
             {
                 'panel_index': p.get('panel_index'),
                 'camera_position': p.get('camera_position'),
-                'camera_x': p.get('camera_x'),
-                'camera_y': p.get('camera_y'),
-                'camera_z': p.get('camera_z'),
-                'location_references': p.get('location_references', []),
-                'projection_axis': _axis_for_panel(p.get('location_references', [])),
-                'camera_direction': _direction_for_panel(p.get('location_references', [])),
+                **({'location_references': refs, 'projection_axis': _axis_for_panel(refs),
+                    'camera_direction': _direction_for_panel(refs)} if (refs := p.get('location_references')) else {}),
                 'visual_disposition': p.get('visual_disposition', ''),
             }
             for p in p1b_result['panels']
         ]
         p1b_block = (
-            "CAMERA PLACEMENT from Pass 1B — AUTHORITATIVE.\n"
-            "Copy camera_position, camera_x, camera_y, camera_z, location_references verbatim into your output.\n"
-            "DO NOT recompute camera position or view selection — those decisions are final.\n"
-            "PROJECTION AXIS — use the `projection_axis` field below to determine frame-left/frame-right for each panel.\n"
-            "HARD RULE: derive frame positions from projection_axis, NOT from camera_x/y priority rules.\n"
-            "camera_x/y encode where the camera sits in the room; projection_axis encodes which spatial\n"
-            "dimension drives the left/right split in the frame. These can differ on lateral-wall shots.\n"
+            "CAMERA PLACEMENT — computed by code from Pass 1B's requested view and placements; AUTHORITATIVE.\n"
+            "Copy camera_position, and location_references where listed, verbatim into your output; write no "
+            "camera_x/y/z.\n"
+            "A panel listed without location_references has no computed view (no placed person in frame, an aerial "
+            "shot): choose its view yourself as LOCATION REFERENCE NAMING says.\n"
+            "DO NOT recompute camera position or view selection where listed — those decisions are final.\n"
+            "PROJECTION AXIS — use the `projection_axis` field below to determine frame-left/frame-right for a panel the\n"
+            "BLOCKING block does not list.\n"
             "CAMERA DIRECTION — use `camera_direction` field (per panel below) for STEP 1B PROFILE derivation.\n"
             "Use visual_disposition as the anchor-grounded starting point for visual_start projection.\n"
             + json.dumps(p1b_data, ensure_ascii=False, indent=2)
@@ -532,6 +527,8 @@ def _pass2_visual(
     prompt = f"""{setting}
 
 {scene_setting(scene_spec)}
+
+{car_seated(p1a_result)}
 
 {imagery}
 
@@ -555,8 +552,7 @@ PANEL COUNT: {panel_count} panels — produce EXACTLY {panel_count} visual entri
 INITIAL DISPOSITION (all actors present at scene start — P1 non-ECU visual_start MUST include ALL of them):
 {initial_disposition}
 
-SCENE TRAJECTORIES:
-{trajectories_json}
+SCENE ARC: {scene_arc(p1_scene) or '(not declared)'}
 
 PANEL SKELETONS from Pass 1 (scale, motion_intent, drama_requirements per panel):
 {skeletons_json}
@@ -573,6 +569,33 @@ PANEL STATES from Pass 1A (use as projection source for visual_start):
     return result
 
 
+MANNER_RULE = (
+    "CHARACTER MANNER — each person's habits, from their ref. motion_prompt is the only acting the video model gets: "
+    "write a character's manner into their own beats, as HOW a gesture, look or pause is made (deliberate, clipped, "
+    "economical, a held stare). Never add a posture or move the visual_start → visual_end change does not have. A "
+    "habit tied to a trigger ('Under pressure:', 'Tell:', 'when …') only on a panel whose beat is that trigger; "
+    "nothing a habit names is drawn unless the panel has it (no sofa in a car, no glass without a drink).")
+
+
+def car_seated(p1a_result: dict | None) -> str:
+    """CAR_SEATED when Pass 1A seats someone in a vehicle: Passes 2 and 3 wrote the torso twist Pass 1A had."""
+    from lib.studio.panel_lint import seated
+    return CAR_SEATED if any(seated(p1a_result).values()) else ''
+
+
+def manner_block(p1a_result: dict | None, character_info: dict) -> str:
+    """CHARACTER MANNER for Pass 3: the habits of the people the scene's states place, a variation's from its own ref
+    (passes._resolve_effective_char_info fills them from the base). Pass 1A saw them for motion_action; Pass 3 writes
+    motion_prompt without them, and the video prompt's ACTING then pasted them beside a finished motion (Billionaire
+    S1P2: 'arm draped over the back of a sofa' for a man turned over a car armrest)."""
+    names = dict.fromkeys(a.get('visual_ref') or a.get('name') for p in (p1a_result or {}).get('panels', [])
+                          for a in (p.get('state') or {}).get('actors', []))
+    lines = [f"- {n}: {' | '.join(h)}" for n in names if n and (h := [x for x in (
+        (character_info.get(n) or {}).get('behavioral_signature'), (character_info.get(n) or {}).get('physical_vocabulary'))
+        if x])]
+    return f"{MANNER_RULE}\n" + "\n".join(lines) if lines else ""
+
+
 def _pass3_motion_audio(
     scene_spec: dict,
     p1_scene: dict,
@@ -583,6 +606,7 @@ def _pass3_motion_audio(
     llm: BaseLLM,
     episode_context: dict = None,
     correction: str = '',
+    character_info: dict | None = None,
 ) -> dict | None:
     """Pass 3: motion_prompt, dialogue, voiceover, sound_design, duration per panel."""
     rules, schema = prompts.get('pass3_motion_audio', ''), PASS3_SCHEMA
@@ -618,6 +642,8 @@ def _pass3_motion_audio(
 
 {scene_setting(scene_spec)}
 
+{car_seated(p1a_result)}
+
 {motion_dyn}
 
 {cn_block}
@@ -636,6 +662,8 @@ PANEL STATES from Pass 1A (motion_action per actor):
 
 PANEL VISUALS from Pass 2 (visual_start + visual_end — your motion must connect these two states):
 {visuals_json}
+
+{manner_block(p1a_result, character_info or {})}
 
 {correction}
 """
@@ -682,12 +710,11 @@ def _merge_scene_passes(
         panel.update(p1a_panels.get(idx, {}))
         panel.update(p2_panels.get(idx, {}))
         panel.update(p3_panels.get(idx, {}))
-        # Pass 1B is authoritative for camera placement and spatial disposition —
-        # override whatever Pass 2 computed for these fields.
+        # the requested view (Pass 1B) and the view and disposition code computed from it (_turn_views) win over
+        # whatever Pass 2 wrote
         if idx in p1b_panels:
             p1b = p1b_panels[idx]
-            for key in ('camera_position', 'camera_x', 'camera_y', 'camera_z',
-                        'location_references', 'visual_disposition'):
+            for key in ('camera_position', 'location_references', 'visual_disposition'):
                 if p1b.get(key) is not None:
                     panel[key] = p1b[key]
         # Ensure required SCENE_SCHEMA defaults
@@ -708,9 +735,10 @@ def _merge_scene_passes(
         'pre_action_description': _setup(scene_spec.get('scene_instructions', '')),
         'camera_master': p2_result.get('camera_master', ''),
         'lighting_master': p2_result.get('lighting_master', ''),
-        'scene_trajectories': p1_scene.get('scene_trajectories', []),
+        'scene_logline': p1_scene.get('scene_logline', ''),
+        'turn_panel': p1_scene.get('turn_panel'),
         'panels': merged_panels,
-        # the scene contract: continuity-check and the disposition fallback read it from the metadata
+        # the scene contract: continuity-check reads it from the metadata
         **{k: scene_spec[k] for k in SCENE_CONTRACT if scene_spec.get(k)},
     }
     bg = scene_spec.get('background_activity')

@@ -5,7 +5,7 @@ This is a spatial/physical planning pass — no camera, no visual description, n
 
 ## What to produce
 For each panel:
-- `state` — complete physical snapshot: `actors[]`, `props[]`, `complete_disposition`, `environment`
+- `state` — complete physical snapshot: `actors[]`, `props[]`, `must_show`, `must_hide`, `complete_disposition`, `environment`
 - `motion_action` — scene-level plain-English summary of what all actors do in this panel
 
 ## FORBIDDEN in this pass
@@ -52,6 +52,10 @@ motion_action   — what THIS actor does during this panel (e.g. "walks to the t
   If the character is not the primary actor, use a reactive physical proxy: shifts weight, tightens grip, adjusts position, turns slightly, handles prop.
   WRONG: `"stays still, watching Robert"` → HARD FAILURE.
   RIGHT: `"shifts weight onto right foot, arms tighten around the blanket as Robert speaks"` → reactive physicality.
+parallel_action — for every present actor who is NOT the panel's focus: what they keep doing in place while the shot
+                  is about someone else, as a frame shows it ("keeps her left hand on the flight lever, eyes on the radar").
+                  Code draws it only when the camera frames them, so write it for everyone present. Never a move or a
+                  posture change (walks, stands up, sits down): those go in motion_action. "" for the focus.
 vehicle_position — REQUIRED for every actor when the scene is inside or immediately adjacent to a vehicle; "none" otherwise.
                   One seat id (left/right = the vehicle's own sides, facing the hood; the driver sits left in LHD cars):
                   "driver" | "front-passenger" | "rear-left" | "rear-center" | "rear-right" |
@@ -59,15 +63,25 @@ vehicle_position — REQUIRED for every actor when the scene is inside or immedi
                   "cargo" | "trunk" | "outside" (standing at/next to the vehicle) | "none".
                   One person per seat. A seat holds for the whole scene unless the action moves the person
                   (state the move in motion_action). Render prompts derive frame-left/right from this seat.
-in_frame        — boolean: is this actor physically within the camera frame at this panel's declared scale.
-                  PRIMARY RULE: if `drama_requirements.focus_priority.primary_target` in the Pass 1 skeleton names THIS actor → in_frame=true regardless of distance. The camera will be positioned to capture them.
-                  Scale-distance rules (apply to ALL other actors):
-                  ECU — only the immediate subject or an object within ~30cm of the lens focal point. in_frame=false for everyone else.
-                  CU  — primary subject and any actor physically within ~1m of them. in_frame=false for actors beyond 1m.
-                  MS  — actors within ~3–4m of the primary subject. in_frame=false for actors beyond 4m.
-                  WS  — any actor in the location may be in_frame=true.
-                  If unsure: default to in_frame=false. A missed actor causes no harm; a falsely present actor causes I2V hallucination.
+in_frame        — boolean: is this actor in the frame at this panel's declared scale. Code derives it from the camera
+                  wherever the place has anchors; your value stands only in cars, aerial shots and places without anchors.
+                  PRIMARY RULE: the actor `drama_requirements.focus_priority.primary_target` names → in_frame=true.
+                  Others: ECU — nobody else; CU — within ~1m of the subject; MS — within ~3–4m; WS — anyone in the place.
 ```
+
+## VISIBILITY INTENT (per panel, in `state`)
+
+Say who the shot is about; code computes who else the camera sees.
+
+```
+must_show — actor names the shot must include besides its focus (the focus is always framed):
+            the listener whose reaction the beat needs, the pair a two-shot holds. [] when the focus alone carries it.
+must_hide — actor names that must stay unseen in this panel: a reveal not made yet ("the killer is not seen yet").
+            Code turns the camera away from them or reports a conflict. [] for almost every panel.
+```
+
+Never list someone in must_hide only because the shot is tight: a close shot frames its subject by itself, and
+someone it catches at the edge is drawn where they are, not erased.
 
 ---
 
@@ -78,6 +92,9 @@ name        — prop reference slug
 position    — relative to room anchors or actor anatomy
 prop_change — physical/state change during this panel (e.g. "slid to floor edge", "picked up by Jane")
               Use "unchanged — [last known state]" when a prop is present but not actively changing.
+parallel_action — screens, devices and vehicles that are not the focus: what a screen shows, what a vehicle does
+              meanwhile ("the battleship silhouette, range 200 km", "idling, wipers on"). Drawn only when in frame.
+              Omit for other props and for doors (a door's state is its position and prop_change).
 ```
 
 ## PROP TRACKING LAW
@@ -100,10 +117,8 @@ All positions must be expressed as:
 
 FORBIDDEN: absolute coordinates, compass directions (N/S/E/W), pixel positions, "left side of room" without anchor reference.
 
-**complete_disposition** — a single prose sentence integrating all actors and key props. MUST use named anchors from ROOM ANCHOR POINTS verbatim — enclose each anchor name in brackets. FORBIDDEN: compass directions (N/S/E/W), "center of room", "left side of room", any invented location name.
+**complete_disposition** — a single prose sentence integrating all actors and key props. MUST use named anchors from ROOM ANCHOR POINTS verbatim — enclose each anchor name in brackets. FORBIDDEN: compass directions (N/S/E/W), "center of room", "left side of room", frame-left/right or any camera word (no camera exists yet), any invented location name.
 Example: "Jack stands at [entrance-door], body squared toward Jane who is backed against [panoramic-window-south], the [grey-textured-rug] between them; the knife is on the [glass-coffee-table] 40cm from Jack's right hand."
-
-**anchor_refs** — array of every anchor name (copy-pasted verbatim from ROOM ANCHOR POINTS) that appears in `complete_disposition`. Required when anchor data is present; empty array only when no anchor data was provided.
 
 ---
 

@@ -7,6 +7,7 @@ one or more reference images.
 
 from pathlib import Path
 
+from lib.core.utils import atomic_write
 from lib.llm.base import BaseLLM
 
 
@@ -37,14 +38,11 @@ def edit_image(
     target = Path(source_images[0])
     refs = [Path(p) for p in source_images[1:]]
 
-    # aspect_ratio/image_size are kept for CLI compatibility; backend may ignore them.
-    _ = aspect_ratio, image_size
-
-    img_bytes = llm.edit_image(target, instruction, refs=refs)
+    img_bytes = llm.edit_image(target, instruction, refs=refs, aspect_ratio=aspect_ratio, image_size=image_size)
     if not img_bytes:
         raise RuntimeError("Image edit returned empty response")
 
     out = Path(output_path)
     out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_bytes(img_bytes)
+    atomic_write(out, img_bytes)
     print(f"Saved: {out}")

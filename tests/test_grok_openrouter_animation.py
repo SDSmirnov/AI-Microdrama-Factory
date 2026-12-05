@@ -23,8 +23,8 @@ from support import StubLLM, make_ref_project
 class Harness(unittest.TestCase):
     def setUp(self):
         self._orig_env = {k: os.environ.get(k) for k in
-                          ("DRY", "AI_OPENROUTER_LAST_FRAME", "AI_VIDEO_MAX_REFS")}
-        for k in ("DRY", "AI_OPENROUTER_LAST_FRAME", "AI_VIDEO_MAX_REFS"):
+                          ("DRY", "AI_OPENROUTER_LAST_FRAME", "AI_VIDEO_MAX_REFS", "VIDEO_PROMPT_SIMPLE")}
+        for k in self._orig_env:
             os.environ.pop(k, None)
 
         self.tmp = tempfile.TemporaryDirectory()
@@ -83,10 +83,8 @@ class DryRunTests(Harness):
     def test_dry_writes_one_dump_and_calls_nothing(self):
         manual_mod._OUTPUT_DIR = self.root / "manual_llm"
 
-        # Item 7b: acting data flows from ref JSONs
         self.project.character_info["Groom"].update({
-            "behavioral_signature": "Under pressure: goes quiet. However, when "
-                                    "mocked — the jaw tightens and he steps closer.",
+            "behavioral_signature": "Speaks in short, clipped bursts. Under pressure: goes quiet.",
             "physical_vocabulary": "Named gait: slow deliberate stride. "
                                    "Softening target: shuffled slippers at home.",
         })
@@ -102,12 +100,11 @@ class DryRunTests(Harness):
         # descriptor bound to the speaker's character <IMAGE_N>.
         self.assertIn("Voice: Groom:", text)
         self.assertIn("<IMAGE_2> (Groom)", text)  # fixture: hall=1, Groom=2
-        # Item 7b: ACTING block with the ref-side acting data + EYE LIFE
-        self.assertIn("Groom (<IMAGE_2>)", text)
-        self.assertIn("Named gait: slow deliberate stride", text)
-        self.assertIn("EYE LIFE", text)
-        # Item 8a: no anchor_points in the fixture refs -> no GEOMETRY line.
-        self.assertNotIn("GEOMETRY", text)
+        # habits reach the video model only through motion_prompt (Pass 3's CHARACTER MANNER)
+        self.assertNotIn("ACTING:", text)
+        self.assertNotIn("clipped bursts", text)
+        # Item 8a: no anchor_points in the fixture refs -> no landmark line.
+        self.assertNotIn("Landmarks", text)
         self.assertEqual(self.llm.calls, [])
 
     def test_dry_includes_spatial_map_from_anchor_json(self):
@@ -130,14 +127,10 @@ class DryRunTests(Harness):
         dumps = list((self.root / "manual_llm").glob("*.md"))
         text = dumps[0].read_text()
         block = text.split("SPATIAL BLOCKING:")[1].split("OPTICS:")[0]
-        self.assertIn("GEOMETRY — camera side (view Hall-View-From-Entrance)",
-                      block)
-        self.assertIn("[doors]", block)      # landmark list + disposition
-        # One disposition line per SENTENCE, keyed by every anchor it
-        # introduces (not one line per anchor repeating the whole prose).
-        self.assertIn("[top-step], [doors] — Groom stands on [top-step] "
-                      "behind [doors]", block)
-        self.assertTrue(block.strip().splitlines()[0].startswith("GEOMETRY"))
+        self.assertTrue(block.strip().splitlines()[0].startswith("Landmarks"))
+        self.assertIn("[doors], [top-step]", block)
+        self.assertEqual(block.count("Groom stands on [top-step] behind [doors]"), 1)  # the panel's Disposition, once
+        self.assertNotIn("GEOMETRY", block)
 
     def test_dry_payload_has_ordered_refs_and_baseline_frames(self):
         import base64
@@ -192,6 +185,21 @@ class WireUpTests(Harness):
         self.animator().run_all(self.metadata_path, self.panels_dir, self.out_dir)
         self.assertEqual(self.llm.calls[0]["duration"], 7)
 
+    def test_duration_is_clamped_for_the_animators_own_model(self):
+        """AI_VIDEO_MODEL's 10 s reference cap clamped a clip for a 15 s model passed in explicitly."""
+        self.metadata["scenes"][0]["panels"][0]["duration"] = 15
+        self.metadata_path.write_text(json.dumps(self.metadata))
+        os.environ["AI_VIDEO_MODEL"] = "x-ai/grok-imagine-video"
+        self.addCleanup(os.environ.pop, "AI_VIDEO_MODEL", None)
+        self.animator(model="x-ai/grok-imagine-video-1.5").run_all(self.metadata_path, self.panels_dir, self.out_dir)
+        self.assertEqual(self.llm.calls[0]["duration"], 15)
+
+    def test_a_null_duration_takes_the_animators_default(self):
+        self.metadata["scenes"][0]["panels"][0]["duration"] = None
+        self.metadata_path.write_text(json.dumps(self.metadata))
+        self.animator(duration=9).run_all(self.metadata_path, self.panels_dir, self.out_dir)
+        self.assertEqual(self.llm.calls[0]["duration"], 9)
+
     def test_end_frame_env_warns_and_disables_probe2_rejected(self):
         # Probe 2 (2026-11-10): OpenRouter 400 "the provider integration for
         # model x-ai/grok-imagine-video-1.5 does not support last_frame
@@ -215,6 +223,33 @@ class WireUpTests(Harness):
         os.environ["AI_OPENROUTER_LAST_FRAME"] = "1"
         self.animator().run_all(self.metadata_path, self.panels_dir, self.out_dir)
         self.assertIsNone(self.llm.calls[0]["last_frame"])
+
+
+class SimplePromptTests(Harness):
+    def test_env_sends_old_xai_prompt_and_first_frame_only(self):
+        os.environ["VIDEO_PROMPT_SIMPLE"] = "1"
+        self.animator().run_all(self.metadata_path, self.panels_dir, self.out_dir)
+        call = self.llm.calls[0]
+        self.assertTrue(call["prompt"].startswith("CRITICALLY FORBIDDEN"))
+        self.assertIn("Filming Action Movie", call["prompt"])
+        self.assertIn("START: [SCALE] MS 35mm", call["prompt"])
+        self.assertIn("ANIMATION: He straightens his collar.", call["prompt"])
+        self.assertIn('DIALOGUE:\nGroom (on screen): "You came."\nOnly the speaking person\'s lips move.', call["prompt"])
+        self.assertNotIn("SCENE CONTEXT", call["prompt"])
+        self.assertEqual(call["duration"], 4)
+        self.assertEqual(call["reference_images"], [])
+
+    def test_voiceover_without_dialogue_is_off_screen(self):
+        from lib.animation.prompt_builder import simple_video_prompt
+        from lib.animation.voices import simple_speech
+        panel = {"voiceover": "Too late.", "voiceover_settings": {"gender": "female", "actor": "", "age": "24", "tone": "cold"}}
+        prompt = simple_video_prompt(panel, simple_speech(panel))
+        self.assertIn('OFF-SCREEN NARRATOR FEMALE VOICE OVER (cold); no one in frame moves their lips: "Too late."', prompt)
+        self.assertIn("ANIMATION: Animate this.", prompt)
+
+    def test_off_by_default(self):
+        self.animator().run_all(self.metadata_path, self.panels_dir, self.out_dir)
+        self.assertEqual(len(self.llm.calls[0]["reference_images"]), 2)
 
 
 class FailingLLM(StubLLM):

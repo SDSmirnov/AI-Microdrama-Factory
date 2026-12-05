@@ -40,6 +40,15 @@
     "enabled": true,
     "auto_cast": true
   },
+  "qa": {
+    "drama_floor": 5
+  },
+  "blocking": {
+    "scale_frame_m": {
+      "portrait": {"ECU": 0.14, "CU": 0.32, "MCU": 0.5, "MS": 0.8},
+      "landscape": {"ECU": 0.26, "CU": 0.6, "MCU": 1.0, "MS": 0.9}
+    }
+  },
   "vertical": {
     "safe_zone_top_pct": 15,
     "safe_zone_bottom_pct": 20

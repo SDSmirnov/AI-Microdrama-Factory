@@ -16,7 +16,7 @@ from lib.core.project import Project
 from lib.studio import artist, room_qa
 from lib.studio.artist.view_geometry import _view_rig
 from lib.studio.room_geometry import WALL_INSET_M
-from lib.studio.room_plan import run_room_plans, validate_plan
+from lib.studio.room_plan import _out_of_reach, run_room_plans, validate_plan
 from lib.studio.room_sketch import _view_meta, build_sketch_spec
 
 W, D = 3.0, 3.5  # the Chiomonte grocery: crates left, counter right with the shopkeeper's aisle behind it
@@ -66,6 +66,18 @@ class ValidateTests(unittest.TestCase):
         plan['objects'].append(obj('flour-sacks', 'Sack pile', 2.3, 3.0, 1.0, 1.4, h=0.8))
         self.assertEqual(issues(plan), ['no walkable path (0.4 m wide) from shop-entrance-doorway to: '
                                         'shopkeeper-behind-counter, back-room-curtained-doorway'])
+
+    def test_a_chair_too_far_from_the_console_it_faces(self):
+        # Lincor: the operator chairs stood 0.8 m back from the console the pilots press buttons on
+        def plan(chair_y0, facing=180, console_y0=2.6):
+            return {'room_m': [W, D], 'objects': [obj('pilot-console', 'Control console', 0.6, 1.6, console_y0, console_y0 + 0.4),
+                                                  obj('pilot-chair', 'Pilot chair', 0.9, 1.3, chair_y0, chair_y0 + 0.5,
+                                                      facing=facing)]}
+        [issue] = _out_of_reach(plan(1.4), W, D)  # front edge 1.9, console 2.6
+        self.assertIn('pilot-chair faces pilot-console with 0.70 m', issue)
+        self.assertEqual(_out_of_reach(plan(1.8), W, D), [])  # 0.3 m: within reach
+        self.assertEqual(_out_of_reach(plan(1.4, facing=0), W, D), [])  # turned away from it
+        self.assertEqual(_out_of_reach(plan(0.0, console_y0=3.0), W, D), [])  # 2.5 m: across the room
 
     def test_chairs_may_tuck_under_tables(self):
         plan = grocery()

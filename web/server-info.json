@@ -1,7 +1,6 @@
 {
   "novels": [
-    "s01e001.txt",
-    "s01e12.txt"
+    "s01e001.txt"
   ],
   "scene_files": [
     {
@@ -13,25 +12,15 @@
       "episode": 2,
       "has_refined": true,
       "has_raw": true
+    },
+    {
+      "episode": 3,
+      "has_refined": true,
+      "has_raw": true
     }
   ],
   "has_metadata": true,
-  "storyboards": [
-    {
-      "scene": 1,
-      "current": "cinematic_render/scene_001_grid_combined.png",
-      "backups": [
-        "cinematic_render/scene_001_grid_combined_backup-20261203.png"
-      ]
-    },
-    {
-      "scene": 2,
-      "current": "cinematic_render/scene_002_grid_combined.png",
-      "backups": [
-        "cinematic_render/scene_002_grid_combined_backup-20261203.png"
-      ]
-    }
-  ],
+  "storyboards": [],
   "prompts": {
     "style": "vertical_9_16_microdrama",
     "custom": [

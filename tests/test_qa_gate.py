@@ -26,7 +26,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from lib.studio.editor import _is_scale_defect, _wants_reframe
-from lib.studio.qa_gate import (apply_critical_artifact_gate,
+from lib.studio.qa_gate import (apply_critical_artifact_gate, apply_score_gate, apply_seat_gate,
                                  critical_artifacts, is_critical_artifact)
 
 
@@ -88,7 +88,7 @@ class ArtifactGateTests(unittest.TestCase):
              "needs_refinement": False, "refinement_prompt": ""}
         out = apply_critical_artifact_gate(r)
         self.assertTrue(out["needs_refinement"])
-        self.assertIn("wrong shot scale", out["refinement_prompt"])
+        self.assertEqual(out["refinement_prompt"], "")  # Billionaire-fresh S1P8: 'Raise fidelity=4. Fix: …' went nowhere useful
         self.assertEqual(len(out["critical_artifacts"]), 1)
 
     def test_failing_panel_is_untouched_except_tagging(self):
@@ -119,6 +119,62 @@ class ArtifactGateTests(unittest.TestCase):
         self.assertEqual(apply_critical_artifact_gate(None), None)
         self.assertEqual(apply_critical_artifact_gate([]), [])
 
+
+class SeatGateTests(unittest.TestCase):
+    """Billionaire S2P1: Ruslan beside Alisa on the rear bench passed 9/9, the car blocking had him in front.
+    Billionaire-fresh S1P2: Ruslan in the driver's seat, his window on frame-left, scored 10 for the front passenger
+    whose window the block put on frame-right."""
+    SEATS = {'Ruslan-Vikontov': ('front', 'frame-right', 'camera'), 'Alisa': ('rear', '', '')}
+
+    def gate(self, seen, seats=SEATS):
+        result = {'fidelity': 10, 'character_consistency': 9, 'dramatic_intensity': 8, 'artifacts': [],
+                  'needs_refinement': False, 'seats_seen': seen}
+        return apply_critical_artifact_gate(apply_score_gate(apply_seat_gate(result, seats), 5))
+
+    def test_a_person_in_another_row_fails_the_panel(self):
+        r = self.gate([{'name': 'ruslan-vikontov', 'row': 'rear', 'window': 'frame-right'}])
+        self.assertTrue(r['needs_refinement'])
+        self.assertEqual(r['artifacts'], ['[CRITICAL] BLOCKING: Ruslan-Vikontov sits in the rear row; the blocking '
+                                          'seats them in the front row.'])
+
+    def test_a_person_by_the_window_on_the_other_side_fails_the_panel(self):
+        r = self.gate([{'name': 'Ruslan-Vikontov', 'row': 'front', 'window': 'frame-left'}])
+        self.assertTrue(r['needs_refinement'])
+        self.assertEqual(r['artifacts'], ["[CRITICAL] BLOCKING: Ruslan-Vikontov's own side window is on frame-left; "
+                                          "the blocking seats them by the window on frame-right: they sit on the "
+                                          "wrong side of the car."])
+
+    def test_a_seat_drawn_reversed_fails_the_panel(self):
+        """Billionaire-fresh S1P4/P8: from the mirror the front seats were drawn backs to the lens, Ruslan sitting
+        reversed; QA scored 9-10."""
+        r = self.gate([{'name': 'Ruslan-Vikontov', 'row': 'front', 'window': 'frame-right', 'seat_faces': 'away'}])
+        self.assertTrue(r['needs_refinement'])
+        self.assertEqual(r['artifacts'], ["[CRITICAL] BLOCKING: Ruslan-Vikontov's seat shows its back to the camera; "
+                                          "every seat faces the hood, so here its front does: the seat is drawn "
+                                          "reversed, and they sit facing the wrong way."])
+        self.assertFalse(self.gate([{'name': 'Alisa', 'row': 'rear', 'seat_faces': 'away'}])['needs_refinement'])
+
+    def test_matching_unseen_unchecked_or_unknown_people_pass(self):
+        for seen in ([{'name': 'Ruslan-Vikontov', 'row': 'front', 'window': 'frame-right'}],
+                     [{'name': 'Ruslan-Vikontov', 'row': 'not visible', 'window': 'frame-right'}],
+                     [{'name': 'Ruslan-Vikontov', 'row': 'front', 'window': 'not visible'}],
+                     [{'name': 'Alisa', 'row': 'rear', 'window': 'frame-left'}],  # no side to check
+                     [{'name': 'Driver', 'row': 'rear', 'window': 'frame-left'}], [], None, ['front']):
+            self.assertFalse(self.gate(seen)['needs_refinement'], seen)
+        self.assertFalse(self.gate([{'name': 'Alisa', 'row': 'front'}], seats={})['needs_refinement'])  # no car
+
+
+    def test_the_head_seen_from_the_other_side_fails_the_panel(self):
+        """The judge reads what of the head shows; the blocking's angle allows a margin around each view."""
+        seats = {'Ruslan-Vikontov': ('front', 'frame-left', 'camera', ('back',), 'three-quarter from behind, turned to frame-right'),
+                 'Alisa': ('rear', 'frame-right', 'camera', ('face', 'profile'), 'three-quarter toward the camera')}
+        r = self.gate([{'name': 'Ruslan-Vikontov', 'row': 'front', 'window': 'frame-left', 'seat_faces': 'camera', 'head': 'face'},
+                       {'name': 'Alisa', 'row': 'rear', 'window': 'frame-right', 'seat_faces': 'camera', 'head': 'profile'}], seats)
+        self.assertTrue(r['needs_refinement'])
+        self.assertEqual(len(r['critical_artifacts']), 1)
+        self.assertIn("the lens sees Ruslan-Vikontov's face", r['critical_artifacts'][0])
+        self.assertEqual(r['must'], ["Ruslan-Vikontov's head: three-quarter from behind, turned to frame-right; no eye shows: "
+                                     "the back of the head, an ear and a cheek line at most."])
 
 class ReframeDetectionTests(unittest.TestCase):
     def test_reframe_request_is_detected(self):

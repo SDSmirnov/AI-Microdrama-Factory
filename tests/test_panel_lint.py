@@ -22,6 +22,14 @@ class VisualIssueTests(unittest.TestCase):
         bad = p2(('ANNA: a wet glistening film over both irises', 'MAX: glistening cheeks'))
         self.assertEqual(len(panel_lint.visual_issues(bad, None, 1)), 2)
 
+    def test_moist_lashes_fail_in_lights_and_camera_too(self):
+        """WWIMF S2P7/P9."""
+        bad = p2(('EVELIN: lower eyelashes glistening with moisture', 'EVELIN: moisture pooled along the lower lid'))
+        bad['panels'][0]['lights_and_camera'] = 'rim light catches wet lower lashes'
+        self.assertEqual(len(panel_lint.visual_issues(bad, None, 1)), 3)
+        bad['panels'][0].update(visual_start='BG: moisture on the window glass', visual_end='', lights_and_camera='')
+        self.assertEqual(panel_lint.visual_issues(bad, None, 1), [])
+
     def test_allowed_wording_passes(self):
         ok = p2(('ANNA: one tear traces cheekbone, glistening marble floor', 'MAX tears the envelope open'))
         self.assertEqual(panel_lint.visual_issues(ok, None, 1), [])
@@ -45,10 +53,54 @@ class MotionIssueTests(unittest.TestCase):
         self.assertIn('toward the camera', messages[0])
         self.assertIn('50 chars', messages[1])
 
+    def test_millimetres_but_not_lenses(self):
+        # Lincor S1P1: 'her lips part 3 mm' on a three-quarter rear shot
+        p3 = {'panels': [{'panel_index': 1, 'motion_prompt': '0s→2s: Meta lips part 3 mm, brows lift 2.5mm; '
+                                                             'Kerk steps 20 cm to [console]'},
+                         {'panel_index': 2, 'motion_prompt': '0s→2s: Kerk raises the 9mm pistol 20 cm to [console], 35mm lens holds'}]}
+        [issue] = panel_lint.motion_issues(p3, 1)
+        self.assertEqual(issue.panel_index, 1)
+        self.assertIn("['2.5mm', '3 mm']", str(issue))
+
+    def test_a_posture_change_the_motion_never_performs(self):
+        """WWIMF S2P1: 'retreats ... to sit on [sofa]', the motion only stepped 25 cm toward it."""
+        p1a = {'panels': [{'panel_index': 1, 'motion_action': 'Man retreats to sit on [sofa]'}]}
+        p3 = {'panels': [{'panel_index': 1, 'motion_prompt': '0s→2s: Man retreats 25 cm toward [sofa], settles his weight'}]}
+        self.assertIn('posture', str(panel_lint.motion_issues(p3, 1, p1a=p1a)))
+        p3['panels'][0]['motion_prompt'] += '; 2s→4s: Man sits down on [sofa]'
+        self.assertEqual(panel_lint.motion_issues(p3, 1, p1a=p1a), [])
+        p1a['panels'][0]['motion_action'] = 'Bride picks up the photo that lies on [carpet]; smoke rises'
+        p3['panels'][0]['motion_prompt'] = '0s Bride: standing. 0s→2s: Bride bends toward [carpet]'
+        self.assertEqual(panel_lint.motion_issues(p3, 1, p1a=p1a), [])
+
+    def test_ecu_motion_below_the_chin(self):
+        """WWIMF S2P9: an ECU whose motion pulled the shoulder and arm against the ribcage; the video pulled back."""
+        motion = ('0s→1.7s: Evelin right shoulder and arm pull 3 cm tighter against her ribcage below frame-bottom. '
+                  '3.5s→5s: weight transfers 2 cm onto her lead foot as lips part')
+        p3 = {'panels': [{'panel_index': 1, 'motion_prompt': motion}]}
+        p1 = {'panels': [{'panel_index': 1, 'drama_requirements': {'shot_scale': 'ECU'}}]}
+        [issue] = panel_lint.motion_issues(p3, 1, p1=p1)
+        self.assertIn("'arm', 'below frame', 'foot', 'ribcage', 'shoulder', 'weight transfers'", str(issue))
+        p1['panels'][0]['drama_requirements']['shot_scale'] = 'CU'  # the body moves, but below the frame: pulled back
+        [issue] = panel_lint.motion_issues(p3, 1, p1=p1)
+        self.assertIn("CU motion_prompt acts ['below frame']", str(issue))
+        p1['panels'][0]['drama_requirements']['shot_scale'] = 'ECU'
+        p3['panels'][0]['motion_prompt'] = '0s→2s: Evelin drops her chin 15 degrees toward [mirror], jaw clenching'
+        self.assertEqual(panel_lint.motion_issues(p3, 1, p1=p1), [])
+
     def test_voiceover_colon_is_not_a_speaker_prefix(self):
         p3 = {'panels': [{'panel_index': 1, 'motion_prompt': '', 'duration': 1, 'dialogue': '',
                           'voiceover': 'Wait: ' + 'z' * 20}]}
         self.assertEqual(len(panel_lint.motion_issues(p3, 1)), 1)
+
+
+class ArchitectureIssueTests(unittest.TestCase):
+    def test_adjacent_identical_setups_are_a_jump_cut(self):
+        def stub(i, scale, target):
+            return {'panel_index': i, 'drama_requirements': {'shot_scale': scale, 'camera_angle': 'Low-angle',
+                                                             'focus_priority': {'primary_target': target}}}
+        p1 = {'panels': [stub(1, 'MS', 'Evelin'), stub(2, 'CU', 'Man'), stub(3, 'CU', 'Man'), stub(4, 'CU', 'Evelin')]}
+        self.assertEqual([i.panel_index for i in panel_lint.architecture_issues(p1, 2)], [3])
 
 
 class InventedDialogueTests(unittest.TestCase):

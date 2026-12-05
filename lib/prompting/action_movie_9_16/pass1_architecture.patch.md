@@ -40,7 +40,7 @@ Applies when the episode type is `action` or `chase`.
 
 **Screen direction.** A pursuit keeps one direction of travel across consecutive panels. Opponents in a fight keep their sides of the frame until a `reposition` panel moves them.
 
-**Camera movement.** Use the declared types only: `Handheld-shake` for close combat, `Truck` or `Pan` to follow a runner or vehicle, `Tilt` for a reveal from weapon to face, `Dolly-in` on a decision, `Static` for the beat after an impact.
+**Camera movement.** Use the declared types only: `Handheld-shake` for close combat, `Truck` or `Pan` to follow a runner or vehicle, `Tilt` on an MS or wider for a reveal from weapon to face (a CU or ECU never trucks, pans or tilts), `Dolly-in` on a decision, `Static` for the beat after an impact.
 
 **`motion_intent`** names the mover, the verb and the distance or target: "Reyes vaults the counter and drops behind it, 2 m from the door".
 

@@ -9,6 +9,7 @@ class Mesh:
     faces: list[tuple[int, ...]]
     color: tuple[float, float, float]   # linear RGB
     group: str = ''                      # anchor object id, for culling
+    opacity: float = 1.0                 # < 1: glass, seen through and hiding no sketch line
 
 
 @dataclass(frozen=True)

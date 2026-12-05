@@ -80,9 +80,27 @@ class ContinuityRoomGuardTests(_RefDir):
                 path = self.write(name, kind)
                 before = path.read_text()
                 llm = mock.Mock()
-                director.enrich_and_regenerate_reference(name, ['panel usage'], llm, self.ref_dir, dry_run=False)
+                director.enrich_reference(name, ['panel usage'], llm, self.ref_dir)
                 self.assertFalse(llm.method_calls)
                 self.assertEqual(path.read_text(), before)
+
+
+class ConsistencyRenderTests(unittest.TestCase):
+    """director rendered with its own close-up portrait prompt at 9:16; refs renders every stale ref."""
+
+    def test_no_dry_run_renders_stale_refs_through_refs(self):
+        from lib.commands import screenplay
+        project = Project()
+        with mock.patch.object(screenplay, 'load_project', return_value=(project, {'screenplay': ''}, {})), \
+                mock.patch.object(screenplay, '_make_vision_llm'), mock.patch.object(screenplay, '_make_llm'), \
+                mock.patch.object(screenplay, 'run_continuity_pass'), \
+                mock.patch.object(screenplay, 'load_character_refs'), \
+                mock.patch.object(screenplay, 'render_character_refs') as render:
+            screenplay.cmd_consistency(SimpleNamespace(style='s', llm='debug', dry_run=True))
+            render.assert_not_called()
+            screenplay.cmd_consistency(SimpleNamespace(style='s', llm='debug', dry_run=False))
+        self.assertIs(render.call_args.args[3], project)
+        self.assertTrue(render.call_args.kwargs['no_rooms'])
 
 
 class RoomViewsExitTests(unittest.TestCase):
@@ -123,14 +141,41 @@ class PanelByPanelCliTests(unittest.TestCase):
         self.assertEqual(args.max_attempts, 3)
 
 
+class UnrenderedViewTests(unittest.TestCase):
+    """Lazy room views: a panel whose view has a JSON but no PNG must stop, not render without its place."""
+
+    def setUp(self):
+        self.project = Project()
+        self.project.character_info = {'Hall-View-From-Entrance': {}, 'Hall-View-From-Left-Wall': {}, 'Kerk': {}}
+        self.project.character_images = {'Hall-View-From-Entrance': 'a.png', 'Kerk': 'k.png'}
+        self.scenes = [{'scene_id': 1, 'panels': [
+            {'location_references': ['Hall-View-From-Entrance']},
+            {'location_references': ['Hall-View-From-Left-Wall', 'Never-Cast-Place']}]}]
+
+    def test_lists_views_with_json_but_no_png(self):
+        from lib.studio.artist.render_utils import unrendered_views
+        self.assertEqual(unrendered_views(self.scenes, self.project), ['Hall-View-From-Left-Wall'])
+
+    def test_require_exits_2(self):
+        from lib.studio.artist.render_utils import require_rendered_views
+        with self.assertRaises(SystemExit) as cm, self.assertLogs(level='ERROR') as logs:
+            require_rendered_views(self.scenes, self.project)
+        self.assertEqual(cm.exception.code, 2)
+        self.assertIn('room-views VIEWS=used', logs.output[0])
+        require_rendered_views([{'panels': self.scenes[0]['panels'][:1]}], self.project)  # all rendered: no exit
+
+
 class MakefileProductionTests(unittest.TestCase):
     def test_production_stage_order(self):
         makefile = (ROOT / 'Makefile').read_text()
         body = makefile.split('\nproduction:', 1)[1].split('\n\n', 1)[0]
         stages = [line.strip() for line in body.splitlines() if '$(MAKE)' in line]
         expected = [
-            'init', 'styles', 'bible', 'casting', 'detail-rooms', 'room-plan', 'room-views',
-            'screenplay RESUME=1', 'consistency DRY_RUN=1',
+            'init', 'styles', 'bible', 'casting', 'detail-rooms', 'room-plan',
+            'room-views VIEWS=truth',  # truth views + anchors: the screenplay reads anchors, not derived PNGs
+            'screenplay RESUME=1',
+            'room-views VIEWS=used',  # then only the derived views the panels name
+            'consistency DRY_RUN=1',
             'refs NO_ROOMS=1',  # screenplay already computes visual_disposition: no LLM disposition stages
             'panel-by-panel-with-qa SCENE=all SKIP_EXISTING=1',
         ]
@@ -139,11 +184,6 @@ class MakefileProductionTests(unittest.TestCase):
         self.assertIn('[ -f custom_prompts/style.md ] || $(MAKE) styles', body)
         # bible reads the whole book: skipped when there are no chapter files.
         self.assertIn('[ -z "$(CHAPTERS)" ] || $(MAKE) bible', body)
-
-    def test_room_qa_threshold_is_not_the_panel_threshold(self):
-        makefile = (ROOT / 'Makefile').read_text()
-        self.assertIn('extra-room-refs-qa --threshold $(ROOM_THRESHOLD)', makefile)
-        self.assertIn('ROOM_THRESHOLD ?= 9', makefile)
 
 
 if __name__ == '__main__':

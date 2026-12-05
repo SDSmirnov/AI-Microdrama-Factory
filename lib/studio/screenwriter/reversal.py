@@ -3,6 +3,7 @@ import json
 import logging
 import re
 
+from lib.core.prompts import scene_arc
 from lib.core.schemas import (
     REVERSAL_SCHEMA,
 )
@@ -48,12 +49,9 @@ def apply_reversal_pass(scene: dict, prompts: dict, config: dict, llm: BaseLLM) 
     panels_for_prompt = [{**p, 'duration': duration_by_panel[p['panel_index']]} for p in reversed_panels]
     panels_context = json.dumps(panels_for_prompt, ensure_ascii=False, indent=2)
     duration_note = ', '.join(f"panel {idx} = {d}s" for idx, d in duration_by_panel.items())
-    scene_trajectories = scene.get('scene_trajectories', [])
-    trajectories_context = (
-        f"\nSCENE TRAJECTORIES (emotional arcs — use to ensure visual_start_explicit matches "
-        f"the declared emotional state at the reversal panel):\n"
-        f"{json.dumps(scene_trajectories, ensure_ascii=False, indent=2)}\n"
-    ) if scene_trajectories else ""
+    arc = scene_arc(scene)
+    arc_context = (f"\nSCENE ARC (visual_start_explicit matches the emotional state it gives the reversal panel): {arc}\n"
+                   if arc else "")
     hold_s   = 0.4  # hold at both ends of forward clip for clean retrograde head/tail
     prompt = f"""
 You are a Master Cinematographer choreographing RETROGRADE MOTION clips for AI video generation.
@@ -148,7 +146,7 @@ Forbidden patterns (break retrograde illusion):
   including {hold_s}s holds at each end — never reuse another panel's length.
 
 {setting_context}
-{trajectories_context}
+{arc_context}
 PANELS TO PROCESS:
 {panels_context}
 """

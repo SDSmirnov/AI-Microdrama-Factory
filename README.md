@@ -57,7 +57,7 @@ This includes the audio libraries and PyVista. System tools, needed only by some
 | Tool | Used by |
 |------|---------|
 | `ffmpeg` | `autocut`, audio/video work |
-| `blender` on `PATH` (default 3D engine), or `AI_RENDER3D=auto` to use the installed PyVista | 3D sketches: `room-views`, `room-sketches`, `blocking-sketches`. PyVista is faster (~0.6 s vs 7–13 s per sketch) and runs headless. Skip room sketches with `NO_SKETCHES=1`. |
+| `blender` on `PATH` (default 3D engine), or `AI_RENDER3D=auto` to use the installed PyVista | 3D sketches: `room-views`, `blocking-sketches`. PyVista is faster (~0.6 s vs 7–13 s per sketch) and runs headless. Skip room sketches with `NO_SKETCHES=1`. |
 
 ## API keys
 
@@ -119,7 +119,6 @@ Open the results in the web viewer: `make webserver` → http://localhost:5005/w
 | `book` | `split-book` into `book-split/raw/` (once) → `logic-book` → `bible` → `logic-book LOGIC_BIBLE=1` (fix the bible's continuity conflicts) → `bible` |
 | `production` | `init` → `styles` (fresh project only) → `bible` → `casting` → `detail-rooms` → `room-plan` → `room-views` → `screenplay RESUME=1` → `consistency DRY_RUN=1` → `refs NO_ROOMS=1` → `panel-by-panel-with-qa SKIP_EXISTING=1` |
 | `draft-with-sketches` | same set-building as `production`, then `screenplay` → … → grid `storyboard` |
-| `draft` | quick grid storyboard without the room QA chain |
 
 A chain stops at the first failing step: for example, a room whose truth view fails QA stops it before the screenplay uses that room. `casting` uses the bible only when the novel's file name matches a bible chapter (`book-split/s01e001.txt` → `s01e001`); otherwise it warns and casts from the text alone. `make help` lists every target.
 
@@ -195,16 +194,14 @@ make bible AI_TEXT_LLM=openai-compat AI_TEXT_BASE_URL=http://localhost:11434/v1 
 - `detail-rooms <novel> [--force]`
 - `room-plan [--rooms a,b] [--force]`
 - `room-views [--rooms a,b] [--no-sketches] [--force] [--allow-unverified-vfe] [--allow-unverified-vte] [--pass-threshold N] [--max-attempts N]`
-- `refs [--no-rooms] [--types Outdoor,Vehicle] [--entrance-views-only]`
-- older tools: `remake-room-refs [--json-only]`, `room-anchors`, `room-sketches`, `extra-room-refs-qa [--threshold N] [--max-attempts N] [--view NAME]`
+- `refs [--no-rooms] [--types Outdoor,Vehicle]`
 
 **Screenplay**
 - `screenplay <novel> [--episodes-only] [--resume] [--allow-missing-anchors]` (without the flag it stops before any call when a room has no anchors)
 - `scenes [episode|all] [--resume] [--allow-missing-anchors]`, `reverse-refine <scene>`
 - `continuity-check [scene|all] [--strict]`
-- `positions [scene|all] [--write]`
+- `positions [scene|all] [--write]` (`--write` places scenes written with `--allow-missing-anchors` once their place has anchors)
 - `blocking-sketches [scene|all] [--dry-run] [--force] [--export DIR] [--blender CMD]` (alias `car-sketches`)
-- `disposition [scene|all]`, `spatial-rewrite [scene|all]` (fallbacks for panels code could not place)
 - `consistency [--dry-run|--no-dry-run]`
 
 **Images**

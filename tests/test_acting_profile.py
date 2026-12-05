@@ -47,11 +47,12 @@ def _required():
 
 class CharacterSchemaTests(unittest.TestCase):
     def test_no_new_fields_and_required_untouched(self):
-        # 7a constraint: no field added, the six required keys unchanged
+        # the six required keys unchanged; voice is the one optional field added since 7a
         self.assertEqual(_required(),
                          ["name", "logline_subject_info", "visual_desc", "type",
                           "style_reference", "video_visual_desc"])
-        self.assertEqual(len(_props()), 11)
+        self.assertEqual(len(_props()), 12)
+        self.assertIn("voice", _props())
         self.assertNotIn("acting_profile", _props())
 
     def test_behavioral_signature_requires_triggers_mask_crack(self):

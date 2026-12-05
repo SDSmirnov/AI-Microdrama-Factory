@@ -48,6 +48,7 @@ class PyVistaEngine:
         plotter = pv.Plotter(off_screen=True, lighting='none')
         try:
             plotter.set_background([_srgb(WORLD) / 255] * 3)  # Blender's world: white at strength 0.52
+            plotter.enable_depth_peeling()  # glass panes blend in depth order
             for scene, out in jobs:
                 plotter.clear_actors()
                 plotter.remove_all_lights()
@@ -57,9 +58,12 @@ class PyVistaEngine:
                     plotter.add_light(pv.Light(position=(-dx, -dy, -dz), focal_point=(0, 0, 0), intensity=intensity,
                                                light_type='scene light', positional=False))
                 plotter.window_size = (scene.view.width_px, scene.view.height_px)
-                mesh = self._polydata(scene)
+                mesh = self._polydata([m for m in scene.meshes if m.opacity >= 1])
                 plotter.add_mesh(mesh, scalars='rgb', rgb=True, ambient=ambient, diffuse=1.0, specular=0.0,
                                  smooth_shading=False)
+                if glass := [m for m in scene.meshes if m.opacity < 1]:  # over the lines, as the Blender glass pass
+                    plotter.add_mesh(self._polydata(glass), scalars='rgb', rgb=True, ambient=ambient, diffuse=1.0,
+                                     specular=0.0, smooth_shading=False, opacity=min(m.opacity for m in glass))
                 colour, width, angle = CREASE
                 self._lines(plotter, mesh.extract_feature_edges(angle, boundary_edges=False, manifold_edges=False,
                                                                 non_manifold_edges=False), colour, width)
@@ -86,12 +90,12 @@ class PyVistaEngine:
             plotter.add_mesh(lines, color=colour, line_width=width)
 
     @staticmethod
-    def _polydata(scene: Scene):
+    def _polydata(meshes: list):
         import numpy as np
         import pyvista as pv
 
         points, cells, colours = [], [], []
-        for m in scene.meshes:
+        for m in meshes:
             base = len(points)
             points.extend(m.verts)
             rgb = [_srgb(c) for c in m.color]

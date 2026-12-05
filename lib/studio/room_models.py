@@ -17,7 +17,7 @@ PROP_MAX_HEIGHT_M, PROP_MAX_SPAN_M = 0.3, 0.5  # below both: a prop, not furnitu
 # Surfaces and wall fittings are thin by nature: a stated low height is not a prop.
 THIN = frozenset({'patch', 'batten', 'pipe', 'tray', 'panel', 'artwork', 'curb', 'sidewalk'})
 
-# Ordered; the first matching rule wins. Matched against the id first and the
+# Shelving and props match anywhere; otherwise the keyword ending last (the head noun) wins, on a tie the earlier rule. Matched against the id first and the
 # label only when the id matches nothing: labels are prose ("Light wood work
 # counter", "Floor-standing speaker") and their modifiers hit wrong rules.
 # Free-text `notes` are never used: they mention neighbouring objects. Text
@@ -34,6 +34,10 @@ WALKABLE_CATEGORIES = frozenset({'staircase', 'platform', 'curb', 'sidewalk'})
 # Long, directional objects: width/depth are the model's own axes, and facing_degrees_y turns the model.
 FACING_ALIGNED = frozenset({'staircase', 'ladder', 'bench', 'fence', 'gate', 'balustrade', 'wheelchair',
                             'quadruped'})
+
+# Swivel office seats: a pedestal chair whatever its head noun ('executive armchair' drew a two-seat sofa, Doppelganger).
+SWIVEL_WORDS = ('office', 'executive', 'swivel', 'desk', 'computer', 'gaming', 'task', 'operator')
+SWIVEL_ARMCHAIRS = tuple(f'{w} armchair' for w in SWIVEL_WORDS)
 
 CATEGORY_RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
     # Shelving is furniture whatever it holds ("bottle-shelves", "back-bar shelf"); a prop *on* a shelf is cut above.
@@ -58,7 +62,8 @@ CATEGORY_RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
     # Street lighting before the generic "light" rule turns it into a floor lamp.
     ('lamppost', ('lamppost', 'lamp post', 'light post', 'streetlight', 'street light', 'street lamp')),
     ('lamp', ('lamp', 'lantern', 'sconce', 'chandelier', 'light')),
-    ('window', ('window', 'skylight', 'glass pane')),
+    # a glazed wall is a window, not a wall ('panoramic window wall' drew as a solid slab, Doppelganger)
+    ('window', ('window', 'skylight', 'glass pane', 'window wall', 'glass wall', 'glazed wall')),
     # Trunking is often described as running "above hatch"; the cable run,
     # not the hatch, is the object.
     ('tray', ('trunking', 'cable tray', 'cable ladder', 'duct')),
@@ -85,7 +90,7 @@ CATEGORY_RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ('platform', ('ramp',)),  # a "wheelchair access ramp" is a ramp
     ('wheelchair', ('wheelchair', 'wheel chair')),
     ('bench', ('bench',)),
-    ('chair', ('chair', 'stool', 'seat', 'ottoman')),
+    ('chair', ('chair', 'stool', 'seat', 'ottoman', *SWIVEL_ARMCHAIRS)),
     ('ladder', ('ladder', 'step ladder', 'stepladder')),
     # "Step" is a stair tread; a step stool was already claimed by the chair rule above.
     ('staircase', ('staircase', 'stairway', 'stair', 'step')),
@@ -134,6 +139,7 @@ KEYWORD_DIMS_M: tuple[tuple[str, tuple[float | None, float | None, float | None]
     ('bar stool', (0.75, None, None)),
     ('stool', (0.45, 0.4, 0.4)),
     ('bench', (0.45, 1.4, 0.4)),
+    *((k, (1.1, 0.65, 0.65)) for k in SWIVEL_ARMCHAIRS),
     ('armchair', (0.85, 0.9, 0.9)),
     ('bar', (1.05, None, None)),
     ('counter', (0.92, None, None)),
@@ -338,14 +344,45 @@ def is_spot(obj: dict) -> bool:
     return bool(words) and words[-1] in SPOT_WORDS
 
 
+_NAMED_ANYWHERE = 2  # shelving, then props: anywhere in the name ('pepper-strings-curtain' is strings, not a curtain)
+
+
 def classify_object(obj: dict) -> str:
     if is_spot(obj):
         return SKIP_CATEGORY
     for text in _texts(obj):
-        for category, keywords in CATEGORY_RULES:
-            if any(_match(text, k) for k in keywords):
-                return category
+        # the head noun, the last keyword, names it ('light-leather-sofa' was a floor lamp, WWIMF); on a tie, the
+        # earlier rule and its longer phrase ('light post' over 'post', 'ceiling light' over 'light')
+        hits = [(text.rindex(f' {k} ') + len(k), -i, category) for i, (category, keywords) in enumerate(CATEGORY_RULES)
+                for k in keywords if _match(text, k)]
+        if first := [h for h in hits if -h[1] < _NAMED_ANYWHERE]:
+            return max(first, key=lambda h: h[1])[2]
+        if hits := [h for h in hits if -h[1] < len(CATEGORY_RULES) - 1] or hits:  # bare 'entrance': nothing else
+            return max(hits)[2]
     return 'door' if obj.get('opens') else DEFAULT_CATEGORY  # a "passage" with a stated mechanism
+
+
+# a row's count in words: digits are sizes ("0.6 m wide chairs"), and a count past punctuation counts something else
+_COUNT_WORDS = {'two': 2, 'three': 3, 'four': 4, 'five': 5, 'six': 6, 'seven': 7, 'eight': 8}
+
+
+def count_before(noun: str, text: str) -> int:
+    """How many the text counts before naming them: 'Three heavy ... swivel operator chairs' → 3; 0 if unsaid."""
+    m = re.search(rf"\b({'|'.join(_COUNT_WORDS)})(?:\s+[\w-]+){{0,8}}?\s+{noun}\b", text or '', re.I)
+    return _COUNT_WORDS[m[1].lower()] if m else 0
+
+
+def row_count(obj: dict) -> int:
+    """Chairs in one plural chair anchor ('operator-chairs', notes 'Three ... chairs' → 3); 0 for anything else."""
+    noun = re.split(r'[^a-z0-9]+', str(obj.get('id') or '').lower())[-1]
+    if _singular(noun) == noun or classify_object(obj) != 'chair':
+        return 0
+    return count_before(noun, ' '.join(str(obj.get(k) or '') for k in ('notes', 'description', 'label')))
+
+
+def is_swivel(obj: dict) -> bool:
+    """A chair named an office, desk or swivel one: the sketch draws it on a five-star pedestal."""
+    return classify_object(obj) == 'chair' and any(f' {w} ' in t for t in _texts(obj) for w in SWIVEL_WORDS)
 
 
 def _walkable_text(obj: dict) -> str | None:

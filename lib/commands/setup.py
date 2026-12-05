@@ -6,10 +6,9 @@ from pathlib import Path
 from lib.commands.common import _make_llm, _make_vision_llm
 from lib.core.project import QA_JUDGE_MODEL, QA_REASONING_EFFORT, Project, load_project
 from lib.studio.archivist import CHUNK_CHARS, GLEANINGS
-from lib.studio.artist import auto_cast_characters, detail_room_refs, remake_room_refs, render_character_refs, run_room_anchors
-from lib.studio.critic import ROOM_QA_PASS_THRESHOLD, run_room_view_qa
-from lib.studio.room_qa import run_room_views
-from lib.studio.room_sketch import render_sketches
+from lib.studio.artist import auto_cast_characters, detail_room_refs, remake_room_refs, render_character_refs
+from lib.studio.critic import ROOM_QA_PASS_THRESHOLD
+from lib.studio.room_qa import VIEW_SCOPES, run_room_views
 from lib.studio.stylist import analyze_novel, generate_custom_prompts
 
 logger = logging.getLogger(__name__)
@@ -119,10 +118,10 @@ def cmd_bible(args):
 
 
 def cmd_detail_rooms(args):
-    project, prompts, config = load_project(style=args.style)
+    project, prompts, _ = load_project(style=args.style)
     llm = _make_llm(args.llm, project, system_prompt=prompts['screenplay'])
     text = Path(args.novel).read_text(encoding='utf-8')
-    remake_room_refs(config, llm, project, create_only=True)  # every view exists before it is detailed
+    remake_room_refs(llm, project)  # every view exists before it is detailed
     detail_room_refs(text, llm, project, force=args.force)
     logger.info(f"\n✅ Done. Enriched room descriptions in {project.ref_dir}/")
 
@@ -131,35 +130,10 @@ def cmd_refs(args):
     project, prompts, config = load_project(style=args.style)
     llm = _make_llm(args.llm, project, system_prompt=prompts['screenplay'])
     render_character_refs(prompts, config, llm, project,
-                          entrance_views_only=getattr(args, 'entrance_views_only', False),
                           no_rooms=getattr(args, 'no_rooms', False),
                           types={t.strip() for t in (getattr(args, 'types', '') or '').split(',')
                                  if t.strip()} or None)
     logger.info(f"\n✅ Done. Reference PNGs in {project.ref_dir}/")
-
-
-def cmd_remake_room_refs(args):
-    project, prompts, config = load_project(style=args.style)
-    llm = _make_llm(args.llm, project, system_prompt=prompts['screenplay'])
-    remake_room_refs(config, llm, project, create_only=getattr(args, 'create_only', False))
-    logger.info(f"\n✅ Done. Split view PNGs in {project.ref_dir}/")
-
-
-def cmd_room_sketches(args):
-    project, _, config = load_project(style=args.style)
-    try:
-        rendered = render_sketches(project, config, blender_cmd=getattr(args, 'blender', 'blender'))
-    except RuntimeError as exc:
-        logger.error(f"  Room sketch rendering failed: {exc}")
-        sys.exit(1)
-    logger.info(f"\n✅ Done. {len(rendered)} sketch(es) in {project.ref_dir}/")
-
-
-def cmd_room_anchors(args):
-    project, prompts, config = load_project(style=args.style)
-    llm = _make_llm(args.llm, project, system_prompt=prompts['screenplay'])
-    run_room_anchors(project, llm)
-    logger.info(f"\n✅ Done. Anchor points written to ref JSONs in {project.ref_dir}/")
 
 
 def cmd_room_plan(args):
@@ -197,6 +171,7 @@ def cmd_room_views(args):
         blender_cmd=getattr(args, 'blender', 'blender'),
         model=QA_JUDGE_MODEL,
         anchor_llm=_make_llm(args.llm, project, system_prompt=prompts['screenplay']),
+        views=getattr(args, 'views', 'all'),
     )
     if summary.get('failed_vfe'):
         logger.warning(
@@ -228,22 +203,6 @@ def cmd_room_views(args):
     )
     if blocked:
         sys.exit(2)
-
-
-def cmd_extra_room_refs_qa(args):
-    project, _, config = load_project(style=args.style)
-    llm = _make_llm(args.llm, project)
-    view_filter = args.view.split(',') if getattr(args, 'view', None) else None
-    summary = run_room_view_qa(
-        llm=llm,
-        project=project,
-        max_attempts=args.max_attempts,
-        threshold=args.threshold,
-        view_filter=view_filter,
-    )
-    passed = sum(1 for v in summary.values() if v['passed'])
-    total = len(summary)
-    logger.info(f"\n✅ Done: {passed}/{total} derived room views passed QA (threshold={args.threshold})")
 
 
 def register(sub):
@@ -281,34 +240,11 @@ def register(sub):
     p.set_defaults(func=cmd_detail_rooms)
 
     p = sub.add_parser('refs', help='Render missing character reference portraits from existing JSONs')
-    p.add_argument('--entrance-views-only', action='store_true',
-                   help='Render only View-From-Entrance and View-To-Entrance for rooms')
     p.add_argument('--no-rooms', action='store_true',
                    help='Skip Room and Outdoor views (rendered and QA-gated by room-views)')
     p.add_argument('--types', default='',
                    help='Comma-separated ref types to render, e.g. Outdoor,Vehicle (default: all)')
     p.set_defaults(func=cmd_refs)
-
-    p = sub.add_parser(
-        'remake-room-refs',
-        help='Split Room/Vehicle refs into separate per-view refs and render them',
-    )
-    p.add_argument('--json-only', action='store_true', dest='create_only',
-                   help='Create missing view JSONs without rendering PNGs or running QA')
-    p.set_defaults(func=cmd_remake_room_refs)
-
-    p = sub.add_parser(
-        'room-sketches',
-        help='Render bare 3D room sketches from anchor_points (requires Blender on PATH)',
-    )
-    p.add_argument('--blender', default='blender', help='Blender executable (default: blender)')
-    p.set_defaults(func=cmd_room_sketches)
-
-    p = sub.add_parser(
-        'room-anchors',
-        help='Generate spatial anchor_points for View-From-Entrance room refs (idempotent)',
-    )
-    p.set_defaults(func=cmd_room_anchors)
 
     p = sub.add_parser(
         'room-plan',
@@ -339,15 +275,6 @@ def register(sub):
     p.add_argument('--edit-attempts', type=int, default=1,
                    help='Max targeted edits per QA attempt (default: 1)')
     p.add_argument('--blender', default='blender', help='Blender executable (default: blender)')
+    p.add_argument('--views', choices=VIEW_SCOPES, default='all',
+                   help='Derived views to render: all, truth (none: before the screenplay) or used (those panels name)')
     p.set_defaults(func=cmd_room_views)
-
-    p = sub.add_parser(
-        'extra-room-refs-qa',
-        help='QA and auto-regenerate the 4 derived room views (left-wall, right-wall, center×2)',
-    )
-    p.add_argument('--threshold', type=int, default=ROOM_QA_PASS_THRESHOLD,
-                   help=f'Min score to pass (default: {ROOM_QA_PASS_THRESHOLD})')
-    p.add_argument('--max-attempts', type=int, default=3, help='Max regeneration attempts per view (default: 3)')
-    p.add_argument('--view', default=None,
-                   help='Comma-separated view suffixes to limit QA (default: all 4 derived views)')
-    p.set_defaults(func=cmd_extra_room_refs_qa)

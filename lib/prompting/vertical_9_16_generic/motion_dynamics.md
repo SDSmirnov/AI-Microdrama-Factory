@@ -217,7 +217,7 @@ Do NOT space events at ANY uniform interval — not 1s, not 1.5s, not 2s steps. 
 Real faces use 20–30% of maximum muscle excursion in everyday emotion. Full excursion belongs to theater, not cinema.
 - Anger → jaw tension + narrowed eyes; NOT flared nostrils + bared teeth
 - Surprise → brow rise 0.3s then partial relax; NOT sustained wide-eyes + open mouth
-- Concern → micro-furrow (0.1–0.3 cm depth); NOT full brow scrunch
+- Concern → micro-furrow; NOT full brow scrunch
 - Sustained "expressive face" beyond 2s reads as acting, not feeling. Emotion should DECAY, not hold.
 
 **H10 — Directional Target Rule**
@@ -358,14 +358,14 @@ Characters not in active motion need involuntary micro-behaviors to avoid manneq
 
 | Behavior | Cycle | Amplitude | Notes |
 |---|---|---|---|
-| Respiratory chest rise | 3–5s neutral; 2–3s stressed | 0.5–1.0 cm shoulder lift | Most overlooked; always add if character is still |
+| Respiratory chest rise | 3–5s neutral; 2–3s stressed | Slight shoulder lift | Most overlooked; always add if character is still |
 | Involuntary blink | Every 4–6s neutral; 2–3s anxious | Single eyelid closure | Helps with glassy-eye effect |
-| Hand micro-tremor | Continuous background | 0.1–0.3 mm oscillation | Visible only in held/extended hand poses |
-| Postural micro-drift | Every 2–4s | 0.2–0.5 cm weight shift | Body is never perfectly static |
+| Hand micro-tremor | Continuous background | Faint oscillation | Visible only in held/extended hand poses |
+| Postural micro-drift | Every 2–4s | Slight weight shift | Body is never perfectly static |
 | Swallow reflex | Every 15–30s neutral; 5–10s tense | Throat movement 0.5–1.0s | Add to tense/confrontational scenes |
 | Gaze saccade | 2–5/s reading; 0.5–1/s conversation | Small eye movements | Prevents "staring doll" effect |
 
-**Prompting pattern:** "While listening, she holds position — chest rises with a slow breath, fingers drift 2mm, blink at 3.5s."
+**Prompting pattern:** "While listening, she holds position — chest rises with a slow breath, fingers drift, blink at 3.5s."
 
 ---
 

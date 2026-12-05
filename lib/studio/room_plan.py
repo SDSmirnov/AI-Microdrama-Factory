@@ -14,7 +14,7 @@ from datetime import datetime, timezone
 from PIL import Image, ImageDraw, ImageFont
 
 from lib.core.utils import atomic_write, safe_name
-from lib.studio.room_models import CATEGORY_HEX, ZERO_FOOTPRINT, is_spot
+from lib.studio.room_models import CATEGORY_HEX, ZERO_FOOTPRINT, classify_object, is_spot
 
 logger = logging.getLogger(__name__)
 
@@ -27,6 +27,8 @@ REACH_M = 0.4         # a spot counts as reached from a free cell this close
 CELL_M = 0.1
 UNSIZED = ('patch', 'panel', 'artwork')  # surfaces and wall decor take their size from the room
 NOT_OBSTACLES = {'door', 'window', 'patch', 'panel', 'artwork'}
+SEAT_REACH_M = 0.5  # a seated person works at a desk or console no farther than this past the seat's front edge
+SEAT_FACES_M = 2.0  # a desk or console farther ahead than this is across the room, not the one the seat serves
 TUCK_M = 0.35  # how far a stool slides under a bar top's overhang; deeper, it stands inside the counter
 
 PLAN_RULES = (
@@ -40,6 +42,8 @@ PLAN_RULES = (
     "- Every door gets hinge_side, opens (its mechanism; none for an open doorway) and leaf_state, as described.\n"
     "- Doors and windows sit on a wall (x or y at 0 or 1). Keep the swing of every inward door free of furniture. Keep a walkable path at least 0.6 m wide from the "
     "entrance door to every zone and every other door.\n"
+    f"- A chair facing a desk, console or terminal it is worked at stands with its front edge within {SEAT_REACH_M:g} m "
+    "of it: people press its buttons from the seat.\n"
     "- If the description puts two objects in the same floor space, shorten or shift the less important one and "
     "say so in its notes.\n"
 )
@@ -189,6 +193,34 @@ def _angle_gap(a: float, b: float) -> float:
     return abs((a - b + 180) % 360 - 180)
 
 
+def _out_of_reach(anchors: dict, w: float, d: float) -> list[str]:
+    """Chairs facing a desk or console too far ahead to work at from the seat (Lincor: operator chairs 0.8 m from the
+    console their pilots press buttons on)."""
+    def box(o: dict) -> tuple[float, float, float, float]:
+        return _num(o.get('x')) * w, _num(o.get('y')) * d, _num(o.get('width_x')) * w / 2, _num(o.get('depth_y')) * d / 2
+
+    objects = anchors.get('objects', [])
+    surfaces = [o for o in objects if classify_object(o) == 'table']
+    issues = []
+    for seat in objects:
+        deg = seat.get('facing_degrees_y')
+        if classify_object(seat) != 'chair' or not isinstance(deg, (int, float)) or deg < 0:
+            continue
+        fx, fy = math.sin(math.radians(deg)), -math.cos(math.radians(deg))
+        sx, sy, shw, shd = box(seat)
+        gaps = []
+        for o in surfaces:
+            tx, ty, thw, thd = box(o)
+            along, across = (tx - sx) * fx + (ty - sy) * fy, abs((tx - sx) * fy - (ty - sy) * fx)
+            if along > 0 and across < abs(fy) * (thw + shw) + abs(fx) * (thd + shd):
+                gaps.append((along - abs(fx) * (shw + thw) - abs(fy) * (shd + thd), o['id']))
+        gap, surface = min(gaps, default=(0.0, ''))
+        if SEAT_REACH_M < gap <= SEAT_FACES_M:
+            issues.append(f"{seat['id']} faces {surface} with {gap:.2f} m of floor between them: from the seat nobody "
+                          f"reaches it; bring its front edge within {SEAT_REACH_M:g} m or turn it away")
+    return issues
+
+
 def validate_plan(anchors: dict, spec: dict, vocabulary: list[dict] | None = None) -> list[str]:
     """Plain-language problems a renderer cannot fix: clashes, blocked spots, openings off walls, missing ids."""
     w, d, _ = spec['room_m']
@@ -239,6 +271,8 @@ def validate_plan(anchors: dict, spec: dict, vocabulary: list[dict] | None = Non
         if said and isinstance(deg, (int, float)) and deg >= 0 and _angle_gap(deg, said[1]) > FACING_TOL_DEG:
             issues.append(f"{o.get('id')} has facing_degrees_y={deg:g} but its notes say it faces {said[0]} "
                           f"({said[1]:g}); make them agree (0 = toward the entrance, 180 = toward the far wall)")
+
+    issues += _out_of_reach(anchors, w, d)
 
     obstacles = _obstacles(spec)
     for i, a in enumerate(obstacles):
@@ -410,7 +444,7 @@ def run_room_plans(project, llm, config: dict, rooms=None, force: bool = False, 
     from lib.studio.artist.room_anchors import _generate_room_anchors
     from lib.studio.room_sketch import build_sketch_spec
 
-    remake_room_refs(config, llm, project, create_only=True)
+    remake_room_refs(llm, project)
     load_character_refs(project)
     wanted = {r.lower() for r in rooms} if rooms else None
     summary = {'planned': [], 'with_issues': {}, 'failed': [], 'skipped': []}

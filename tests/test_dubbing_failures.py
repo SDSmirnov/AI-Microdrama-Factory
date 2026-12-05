@@ -35,5 +35,20 @@ class SilentTrackTests(unittest.TestCase):
                     dubbing.assemble_audio(plan, 1.0, Path(tmp) / 'seg', llm=object())
 
 
+
+class OverlapTests(unittest.TestCase):
+    def test_a_segment_pushed_past_its_predecessor_keeps_its_length(self):
+        """The predecessor is too short to trim, so the next segment moves; it kept its old end, an empty slot."""
+        prev, cur = dubbing._resolve_overlaps([{'start': 0.0, 'end': 0.6}, {'start': 0.3, 'end': 0.6}])
+        self.assertNotIn('adjusted_end', prev)
+        self.assertAlmostEqual(cur['adjusted_start'], 0.65)
+        self.assertAlmostEqual(cur['adjusted_end'] - cur['adjusted_start'], 0.3)
+
+    def test_a_trimmed_predecessor_leaves_the_next_segment_as_it_was(self):
+        prev, cur = dubbing._resolve_overlaps([{'start': 0.0, 'end': 2.0}, {'start': 1.5, 'end': 3.1}])
+        self.assertAlmostEqual(prev['adjusted_end'], 1.45)
+        self.assertEqual((cur['adjusted_start'], cur['adjusted_end']), (1.5, 3.1))
+
+
 if __name__ == '__main__':
     unittest.main()

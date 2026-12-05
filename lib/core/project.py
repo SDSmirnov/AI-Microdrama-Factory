@@ -12,9 +12,10 @@ from lib.core.utils import DEFAULT_OUTPUT_DIR, DEFAULT_REF_DIR
 logger = logging.getLogger(__name__)
 
 
-# Room and panel QA judge: fast and cheap enough to run on every attempt.
+# Room and panel QA judge: fast and cheap enough to run on every attempt. Its effort is medium: one call reports the
+# defects and writes their fix (AI_QA_REASONING_EFFORT: low | medium | high, '' = the model's default).
 QA_JUDGE_MODEL = 'google/gemini-3.8-flash'
-QA_REASONING_EFFORT = 'low'
+QA_REASONING_EFFORT = os.getenv('AI_QA_REASONING_EFFORT', 'medium').strip().lower()
 
 
 @dataclass
@@ -92,4 +93,6 @@ def load_project(style: str = 'vertical_9_16_microdrama') -> tuple['Project', di
     project = Project()
     project.ensure_dirs()
     prompts, config = load_prompts(style=style)
+    from lib.studio.blocking import configure  # the style's per-orientation scale table (core must not import studio at load)
+    configure(config)
     return project, prompts, config

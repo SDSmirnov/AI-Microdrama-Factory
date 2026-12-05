@@ -86,8 +86,8 @@ _VIEW_CAMERA_PHRASES = {
     'View-Center-To-Entrance': 'viewed from room center, looking toward the entrance',
     'View-By-Far-Wall':        'viewed from 1m of the far wall/window, looking at the far wall (silhouette position)',
     'View-By-Entrance':        'viewed from 1m of the entrance, looking at the entrance door (threshold position)',
-    'Interior-From-Entrance':  'interior viewed from the entrance',
-    'Interior-To-Entrance':    'interior viewed looking toward the entrance',
+    'Interior-From-Entrance':  'interior viewed from the rear-view mirror, looking back at the rear seats',
+    'Interior-To-Entrance':    'interior viewed from behind the rear seat, looking forward to the windshield',
     'Exterior':                'exterior view',
     'View-Primary':            'primary direction view',
     'View-Opposite':           'opposite direction view',
@@ -205,15 +205,17 @@ _VEHICLE_VIEWS = [
     ),
     (
         'Interior-From-Entrance',
-        'Interior cabin view looking IN from the driver/main door. '
-        'Dashboard, steering wheel, front seats, controls, '
-        'cabin materials. No people.',
+        'Interior cabin view from the rear-view mirror under the roof, looking back into the cabin: the front '
+        'seats face the camera (their cushions, backrest fronts and headrests in the foreground), and over and '
+        'between them the rear bench, also facing the camera, the rear door panels and the rear window. The '
+        'windshield and dashboard are behind the camera, not in frame; anything on the front seat backs faces away. '
+        'No people.',
     ),
     (
         'Interior-To-Entrance',
-        'Interior cabin view looking TOWARD the entrance door from '
-        'the back seat. Rear cabin, headrests, door panels, '
-        'details not visible from entrance side. No people.',
+        'Interior cabin view from behind the rear seat, just under the roof by the rear window, looking '
+        'forward over the rear headrests: front seat backs and headrests, centre console, dashboard, steering '
+        'wheel and the windshield. The rear window is behind the camera, not in frame. No people.',
     ),
 ]
 

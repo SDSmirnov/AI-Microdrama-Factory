@@ -9,10 +9,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from lib.studio import ledger
 from lib.studio.positions import match_anchor, resolve
-from lib.studio.blocking import equivalent_focal_mm, project
+from lib.studio.blocking import equivalent_focal_mm, is_aerial, project
 from lib.studio.positions import Pose
 from lib.studio.room_blocking import (
-    RoomBlocking, _inside_body, annotate, facing_view, background_line, blocking_block, panel_blocking, panel_camera,
+    RoomBlocking, _inside_body, annotate, facing_view, background_line, blocking_block, inventory_line, panel_blocking, panel_camera,
 )
 
 ROOM = 'Cafe-View-From-Entrance'
@@ -74,6 +74,54 @@ class ResolverTests(unittest.TestCase):
                               actor('B', 'lying on the image-right side of the [long-sofa]')), ANCHORS)
         self.assertLess(poses['A'].x, poses['B'].x)
 
+    def test_row_of_chairs_seats_each_at_its_stated_end(self):
+        # Lincor S1: 'the left-wall seat of [operator-chairs]', a 3.2 m row, put Meta at its centre with everyone else
+        row = {'id': 'operator-chairs', 'label': 'Operator chairs', 'x': 0.5, 'y': 0.5, 'z': 0.2, 'width_x': 0.32,
+               'depth_y': 0.15, 'facing_degrees_y': 180}
+        anchors = {**ANCHORS, 'objects': [*ANCHORS['objects'], row]}
+        on = {'anchor': 'operator-chairs', 'relation': 'on', 'target': '', 'distance_m': 0, 'posture': 'seated'}
+        poses = resolve(panel(actor('Meta', 'seated in the left-wall seat of [operator-chairs]', placement=on),
+                              actor('Kerk', 'seated in the middle seat of [operator-chairs]', placement=on),
+                              actor('Yason', 'seated in the [operator-chairs]', placement={**on, 'relation': 'right-of'})),
+                        anchors)
+        xs = {n: metres(p)[0] for n, p in poses.items()}
+        self.assertAlmostEqual(xs['Kerk'], 5.0, places=1)
+        self.assertAlmostEqual(xs['Meta'], 5.0 - 1.6 + 0.3, places=1)  # the end seat's centre, 0.6 m seats
+        self.assertAlmostEqual(xs['Yason'], 5.0 + 1.6 - 0.3, places=1)
+        for pose in poses.values():
+            self.assertAlmostEqual(pose.y, 0.5)
+
+    def test_counted_row_seats_on_the_sketch_chairs(self):
+        # notes 'Three ... chairs': the sketch draws three chairs (room_sketch._row_seats); people sit on them
+        from lib.studio.room_sketch import build_sketch_spec
+        row = {'id': 'operator-chairs', 'label': 'Operator chairs', 'x': 0.5, 'y': 0.5, 'z': 0.2, 'width_x': 0.32,
+               'depth_y': 0.15, 'facing_degrees_y': 180, 'notes': 'Three olive-drab swivel chairs on floor tracks.'}
+        anchors = {**ANCHORS, 'objects': [*ANCHORS['objects'], row]}
+        on = {'anchor': 'operator-chairs', 'relation': 'on', 'target': '', 'distance_m': 0, 'posture': 'seated'}
+        poses = resolve(panel(actor('Meta', 'seated in the left-wall seat of [operator-chairs]', placement=on),
+                              actor('Kerk', 'seated in the middle seat of [operator-chairs]', placement=on),
+                              actor('Yason', 'seated in the [operator-chairs]', placement={**on, 'relation': 'right-of'})),
+                        anchors)
+        chairs = [o['center_m'][0] for o in build_sketch_spec(anchors, [], {})['objects'] if o['id'] == 'operator-chairs']
+        self.assertEqual(len(chairs), 3)
+        for got, chair in zip((metres(poses[n])[0] for n in ('Meta', 'Kerk', 'Yason')), chairs):
+            self.assertAlmostEqual(got, chair, places=1)
+
+    def test_row_along_the_depth_ignores_left_and_right(self):
+        # a sofa against the left wall facing image-right: its seats run toward the far wall
+        sofa = {'id': 'wall-sofa', 'label': 'Sofa', 'x': 0.1, 'y': 0.5, 'z': 0.1, 'width_x': 0.08, 'depth_y': 0.5,
+                'facing_degrees_y': 90}
+        anchors = {**ANCHORS, 'objects': [*ANCHORS['objects'], sofa]}
+        on = {'anchor': 'wall-sofa', 'relation': 'on', 'target': '', 'distance_m': 0, 'posture': 'seated'}
+        pose = resolve(panel(actor('Ann', 'seated on the left end of [wall-sofa]', placement=on)), anchors)['Ann']
+        self.assertEqual((pose.x, pose.y), (0.1, 0.5))
+
+    def test_one_chair_has_no_end_seat(self):
+        on = {'anchor': 'key-table-chair-street-side', 'relation': 'on', 'target': '', 'distance_m': 0, 'posture': 'seated'}
+        pose = resolve(panel(actor('Janet', 'seated in the left seat of [key-table-chair-street-side]', placement=on)),
+                       ANCHORS)['Janet']
+        self.assertAlmostEqual(pose.x, 0.65, places=3)
+
     def test_unknown_place_is_left_out_not_guessed(self):
         self.assertEqual(resolve(panel(actor('Stanton', 'inside a phone booth across town')), ANCHORS), {})
 
@@ -95,6 +143,28 @@ class VehicleOccupantTests(unittest.TestCase):
 
 
 class CameraTests(unittest.TestCase):
+    def test_scene_place_name_gives_its_truth_view(self):
+        # Doppelganger S1: Pass 1B writes no location_references; the scene's location 'Cafe' had no view suffix,
+        # so nobody was placed and every placement "matched no ROOM ANCHOR id"
+        seat = {'anchor': 'long-sofa', 'relation': 'on', 'target': '', 'distance_m': 0, 'posture': 'seated'}
+        p = panel(actor('Max', '', placement=seat), location_references=[])
+        b = panel_blocking(p, {'location': 'Cafe'}, REFS.get)
+        self.assertIn('Max', b.poses)
+        stats = annotate([{'location': 'Cafe', 'panels': [p]}], REFS.get)
+        self.assertEqual(stats['placed'], 1)
+        self.assertEqual(p['location_references'][0].rsplit('-View-', 1)[0], 'Cafe')
+
+    def test_close_shot_on_a_resting_prop_keeps_the_authored_framing(self):
+        # Doppelganger S1P2: CU on the tablet lying on the table, must_show []: the camera had nobody to frame, so
+        # nobody was placed and every placement "matched no ROOM ANCHOR id"
+        seat = {'anchor': 'long-sofa', 'relation': 'on', 'target': '', 'distance_m': 0, 'posture': 'seated'}
+        p = panel(actor('Max', 'on [long-sofa]', placement=seat), scale='CU',
+                  drama_requirements={'focus_priority': {'primary_target': 'Tablet screen reflection'}})
+        p['state'].update(must_show=[], props=[{'name': 'Tablet', 'position': 'flat on [key-table]'}])
+        self.assertIn('Max', panel_blocking(p, None, REFS.get).poses)
+        p['state']['must_hide'] = ['Max']
+        self.assertIsNone(panel_blocking(p, None, REFS.get))
+
     def test_wide_shot_steps_past_someone_at_the_lens(self):
         door = {'anchor': 'entrance-door', 'relation': 'in-front-of', 'target': '', 'distance_m': 0.6, 'posture': 'standing'}
         p = panel(actor('Max', '', placement=door), camera_x=0.5, camera_y=0.075)  # camera 0.3 m into the room
@@ -121,6 +191,19 @@ class CameraTests(unittest.TestCase):
         b = panel_blocking(p, None, REFS.get)
         self.assertLessEqual(equivalent_focal_mm(b.camera), 100)
         self.assertLess(math.dist(b.camera.position[:2], metres(b.poses['Janet'])), 1.5)
+
+    def test_named_camera_too_near_for_the_shot_falls_back(self):
+        # Lincor S1P6: 'near operator-chairs' put the lens 0.35 m from Yason's face and a CU on 14 mm
+        anchors = copy.deepcopy(ANCHORS)
+        anchors['objects'].append({'id': 'floor-lamp', 'label': 'Floor lamp', 'x': 0.65, 'y': 0.6, 'z': 0.4,
+                                   'width_x': 0.03, 'depth_y': 0.06})  # 0.6 m in front of Janet, toward the lens
+        refs = {ROOM: {**REFS[ROOM], 'anchor_points': anchors}}
+        for aspect in ('9:16', '16:9'):
+            p = panel(actor('Janet', 'Seated in the [chair on street side of key table]'), scale='CU',
+                      camera_position='near floor-lamp')
+            b = panel_blocking(p, None, refs.get, aspect)
+            self.assertLessEqual(min(b.camera.hfov, b.camera.vfov), 27.0 + 1e-6, aspect)  # the CU's own lens at most
+            self.assertGreater(math.dist(b.camera.position[:2], metres(b.poses['Janet'])), 0.6, aspect)
 
     def _ots(self, ann_x):
         """Max at the room centre, Ann 0.4 m toward the entrance camera and slightly to one side (Billionaire P6)."""
@@ -161,7 +244,7 @@ class CameraTests(unittest.TestCase):
         self.assertEqual(sides[0], sides[1])
         self.assertEqual(screen[0], screen[1])  # Ann left of Max in both shots, or right in both
 
-    def test_close_shot_turns_to_the_passed_view_nearest_its_camera(self):
+    def test_close_shot_turns_to_the_view_nearest_its_camera_qa_png_or_stale_or_not(self):
         poses = {'Max': Pose(0.5, 0.95, 0, 'standing', None, 'placement')}  # by the far wall, facing the entrance
         p = panel(actor('Max', ''), scale='CU', drama_requirements={'focus_priority': {'primary_target': 'Max'}})
         views = {f'Cafe-{s}': {'qa': {'status': 'passed'}} for s in (
@@ -169,10 +252,11 @@ class CameraTests(unittest.TestCase):
         turn = lambda refs: facing_view(p, 'View-To-Entrance', poses, 'Cafe', refs.get, ANCHORS)
         self.assertEqual(turn(views), 'View-By-Far-Wall')
         views['Cafe-View-By-Far-Wall']['qa']['status'] = 'failed'
-        self.assertEqual(turn(views), 'View-Center-To-Far')
-        views['Cafe-View-Center-To-Far']['needs_regenerate'] = True
-        self.assertEqual(turn(views), 'View-From-Entrance')
-        self.assertEqual(turn({k: {'name': k} for k in views}), 'View-By-Far-Wall')  # no truth chain run: any existing view
+        self.assertEqual(turn(views), 'View-By-Far-Wall')  # the camera is geometry; the PNG is re-rendered
+        views['Cafe-View-By-Far-Wall']['needs_regenerate'] = True
+        self.assertEqual(turn(views), 'View-By-Far-Wall')  # rooms re-detailed while the screenplay runs
+        self.assertEqual(turn({k: v for k, v in views.items() if 'By-Far' not in k}), 'View-Center-To-Far')
+        self.assertEqual(turn({k: {'name': k} for k in views}), 'View-By-Far-Wall')
 
     def test_dialogue_close_shot_turns_from_a_profile_to_the_face(self):
         poses = {'Ann': Pose(0.45, 0.5, 90, 'standing', None, 'placement'),  # face to face across the entrance view
@@ -189,8 +273,8 @@ class CameraTests(unittest.TestCase):
 
     def test_over_the_shoulder_reaches_farther_for_the_person_looked_at(self):
         for max_facing, ots in ((0, 'Ann'), (90, None)):  # Max looks at Ann 1.8 m away, or past her
-            poses = {'Ann': Pose(0.5, 0.05, 180, 'standing', None, 'placement'),
-                     'Max': Pose(0.5, 0.5, max_facing, 'standing', None, 'placement')}
+            poses = {'Ann': Pose(0.5, 0.2, 180, 'standing', None, 'placement'),
+                     'Max': Pose(0.5, 0.65, max_facing, 'standing', None, 'placement')}
             p = panel(actor('Ann', ''), actor('Max', ''), scale='MCU',
                       drama_requirements={'focus_priority': {'primary_target': 'Max'}})
             self.assertEqual(panel_camera(p, 'View-From-Entrance', poses, (10, 4), 3.0, (9, 16), ANCHORS)[3], ots)
@@ -214,13 +298,12 @@ class CameraTests(unittest.TestCase):
                           'drama_requirements': {'focus_priority': {'primary_target': 'Max'}}}]}
         p1a = {'panels': [{'panel_index': 1, 'state': {'actors': [
             actor('Max', 'at [entrance-door]')]}}]}
-        p1b = {'panels': [{'panel_index': 1, 'location_references': ['Cafe-View-To-Entrance'],
-                           'camera_x': 0.5, 'camera_y': 1.0}]}
+        p1b = {'panels': [{'panel_index': 1, 'location_references': ['Cafe-View-To-Entrance']}]}
         b = panel_blocking({**p1['panels'][0], **p1a['panels'][0], **p1b['panels'][0]}, None, refs.get)
         passes._turn_views({}, p1, p1a, p1b, refs, {})
         self.assertEqual((b.suffix, bool(b.turned)), ('View-From-Entrance', True))  # VTE sees his back
         self.assertEqual(p1b['panels'][0]['location_references'], [f'Cafe-{b.suffix}'])
-        self.assertLess(p1b['panels'][0]['camera_y'], 0.5)
+        self.assertNotIn('camera_y', p1b['panels'][0])  # coordinates are annotate's output, not Pass 2's input
 
     def test_pass2_gets_the_computed_disposition_not_pass_1bs(self):
         from lib.studio.screenwriter import passes
@@ -261,7 +344,7 @@ class CameraTests(unittest.TestCase):
                 self.assertLess(b.camera.position[1], vy)  # still the entrance side of him
                 self.assertIsNone(b.ots)
                 alisa = next(x for x in blocking_block(b).splitlines() if x.startswith('- Alisa'))
-                self.assertIn('do not draw', alisa)
+                self.assertEqual('do not draw' in alisa, 'Alisa' not in b.framed)  # drawn exactly when the camera shows her
 
     def test_clear_over_the_shoulder_keeps_its_camera(self):
         from lib.studio.room_blocking import _blocked_by
@@ -318,8 +401,10 @@ class CameraTests(unittest.TestCase):
         from lib.core.prompts import MANNEQUIN_LEGEND, POSTURE_CLASSES
         from lib.studio.critic import _blocking_qa_block
         p = panel(actor('Ann', 'standing at the [long-sofa], running to the door'))
-        block, _ = _blocking_qa_block(p, {}, {ROOM: {'json': REFS[ROOM]}}, (9, 16))
+        block, _, _, rows = _blocking_qa_block(p, {}, {ROOM: {'json': REFS[ROOM]}}, (9, 16))
         self.assertIn('a wrong posture', block)
+        self.assertEqual(rows, {})  # rooms have no seat rows
+        self.assertNotIn('SEATS SEEN', block)
         self.assertIn(POSTURE_CLASSES, block)
         self.assertIn(POSTURE_CLASSES, MANNEQUIN_LEGEND)
 
@@ -351,10 +436,11 @@ class CameraTests(unittest.TestCase):
             self.assertIn(f'Shot size: {SHOT_SIZES[scale]}.', text)
             self.assertIn(BLOCKING_OVERRIDES, text.splitlines()[0])
 
-    def test_contradicting_llm_camera_is_replaced_on_wide_shots_only(self):
-        p = panel(actor('Max', 'at the [long-sofa]'), camera_x=0.95, camera_y=0.95)
-        self.assertIn('contradict', panel_blocking(p, None, REFS.get).note)
-        self.assertIsNone(panel_blocking({**p, 'scale': 'CU'}, None, REFS.get).note)
+    def test_screenplay_camera_coordinates_are_never_read(self):
+        p = panel(actor('Max', 'at the [long-sofa]'))
+        written = {**p, 'camera_x': 0.95, 'camera_y': 0.95, 'camera_z': 0.9}
+        self.assertEqual(panel_blocking(written, None, REFS.get).camera, panel_blocking(p, None, REFS.get).camera)
+        self.assertIsNone(panel_blocking(written, None, REFS.get).note)
 
     def test_close_up_dollies_in_along_the_view_axis(self):
         b = panel_blocking(panel(actor('Max', 'standing at the [long-sofa]'), scale='CU'), None, REFS.get)
@@ -369,12 +455,179 @@ class CameraTests(unittest.TestCase):
         self.assertTrue(_inside_body((x, y, 0.35), pose, ANCHORS['room_m']))  # at head height: the old bug
         self.assertFalse(_inside_body((x, y, z), pose, ANCHORS['room_m']))
 
+    def test_refs_follow_the_framing(self):
+        """WWIMF S2P9: an ECU on Evelin kept refs ['Man'] for the Man it framed out, and the Man was drawn."""
+        refs = {**REFS, 'Ann': {'name': 'Ann'}, 'Max': {'name': 'Max'}}
+        p = panel(actor('Ann', 'at [window-zone]'), actor('Max', 'at [long-sofa]'), scale='ECU', references=['Max'],
+                  drama_requirements={'focus_priority': {'primary_target': 'Ann'}})
+        annotate([{'scene_id': 1, 'panels': [p]}], refs.get)
+        self.assertEqual([a['in_frame'] for a in p['state']['actors']], [True, False])
+        self.assertEqual(p['references'], ['Ann'])
+        annotate([{'scene_id': 1, 'panels': [p]}], refs.get)  # restores Max, then frames him out again
+        self.assertEqual(p['references'], ['Ann'])
+
+    def test_people_the_camera_shows_are_drawn_without_reframing(self):
+        """Lincor S1P3: an MS on Kerk from behind showed Meta's shoulder at the frame edge; told 'do not draw', the
+        image model left her chair empty. The camera stays on Kerk; Meta is drawn, Yason stays out."""
+        bridge = 'Bridge-View-From-Entrance'
+        row = {'id': 'operator-chairs', 'label': 'Operator chairs', 'x': 0.5, 'y': 0.58, 'z': 0.2, 'width_x': 0.72,
+               'depth_y': 0.13, 'facing_degrees_y': 180, 'height_m': 1.05, 'notes': 'Three swivel chairs on tracks.'}
+        anchors = {'room_m': [4.5, 5.0], 'room_height_m': 2.6, 'zones': [], 'objects': [
+            row, {'id': 'entrance-door', 'label': 'Door', 'x': 0.5, 'y': 0.0, 'z': 0.4, 'width_x': 0.2, 'depth_y': 0.0}]}
+        refs = {bridge: {'name': bridge, 'type': 'Room', 'anchor_points': anchors},
+                **{n: {'name': n} for n in ('Meta', 'Kerk', 'Yason')}}
+        on = {'anchor': 'operator-chairs', 'relation': 'on', 'target': '', 'distance_m': 0, 'posture': 'seated'}
+        p = panel(actor('Meta', 'the center station of [operator-chairs]', in_frame=False, placement=on),
+                  actor('Kerk', 'the left-wall station of [operator-chairs]', placement={**on, 'relation': 'left-of'}),
+                  actor('Yason', 'the right-wall station of [operator-chairs]', in_frame=False,
+                        placement={**on, 'relation': 'right-of'}),
+                  ref=bridge, scale='MS', references=['Kerk'],
+                  drama_requirements={'shot_scale': 'MS', 'focus_priority': {'primary_target': 'Kerk'}})
+        before = panel_blocking(p, None, refs.get, '16:9')
+        self.assertEqual(before.hidden, {'Yason'})  # derived from the camera, before any annotate
+        annotate([{'scene_id': 1, 'panels': [p]}], refs.get, '16:9')
+        self.assertEqual([a['in_frame'] for a in p['state']['actors']], [True, True, False])
+        self.assertEqual(p['references'], ['Kerk', 'Meta'])
+        after = panel_blocking(p, None, refs.get, '16:9')
+        self.assertEqual(after.camera, before.camera)
+        block = blocking_block(after)
+        # beside Kerk, as far from the lens: his size, not an out-of-focus foreground (the render drew her huge)
+        self.assertIn('- Meta (seated, at [operator-chairs]): cut by the frame-right edge, 1.3 m from the lens, as far '
+                      "as Kerk: drawn at Kerk's size", block)
+        self.assertNotIn('out of focus', block)
+        self.assertIn('Shot size: medium shot: head to the waist.', block)  # Kerk and a shoulder: no two-shot
+        self.assertNotIn(' m, empty', block)  # Yason sits in his, out of frame
+        annotate([{'scene_id': 1, 'panels': [p]}], refs.get, '16:9')  # from the story's flags again: same result
+        self.assertEqual([a['in_frame'] for a in p['state']['actors']], [True, True, False])
+
+    def test_a_cut_neighbour_behind_the_table_edge_is_no_foreground(self):
+        """Doppelganger S1P6: the Director at the table's head, cut by the frame edge at 0.69 of the Manager's depth,
+        read 'foreground edge, back or shoulder, out of focus'; the render sat him at the near long side, facing the
+        Manager across the table, not at right angles across its corner."""
+        room = 'Meeting-Room'
+        chair = lambda i, x, y, f: {'id': i, 'label': i, 'x': x, 'y': y, 'z': 0.18, 'width_x': 0.16, 'depth_y': 0.12,
+                                    'height_m': 1.15, 'facing_degrees_y': f, 'notes': 'Office armchair.'}
+        anchors = {'room_m': [4.5, 6.0], 'room_height_m': 3.2, 'objects': [
+            {'id': 'conference-table', 'label': 'Conference table', 'x': 0.5, 'y': 0.5, 'z': 0.12, 'width_x': 0.27,
+             'depth_y': 0.5, 'height_m': 0.75, 'facing_degrees_y': -1},
+            chair('ceo-armchair', 0.5, 0.81, 0), chair('manager-armchair', 0.28, 0.5, 90),
+            chair('accountant-armchair', 0.72, 0.5, 270),
+            {'id': 'corridor-door', 'label': 'Door', 'x': 0.68, 'y': 0.0, 'z': 0.33, 'width_x': 0.2, 'depth_y': 0.04,
+             'height_m': 2.1, 'facing_degrees_y': 180}],
+            'zones': [{'id': 'table-right-zone', 'label': 'Table right zone', 'x': 0.86, 'y': 0.5}]}
+        refs = {f'{room}-View-{v}': {'name': f'{room}-View-{v}', 'type': 'Room', 'anchor_points': anchors}
+                for v in ('From-Entrance', 'From-Right-Wall')}
+        on = {'relation': 'on', 'target': '', 'distance_m': 0, 'posture': 'seated'}
+        seated = lambda name, at, gaze, **kw: actor(name, f'at [{at}]', gaze_target=gaze,
+                                                     placement={**on, 'anchor': at}, **kw)
+        p = panel(seated('Director', 'ceo-armchair', 'Manager'), seated('Manager', 'manager-armchair', 'Accountant'),
+                  seated('Accountant', 'accountant-armchair', 'Manager', in_frame=False),
+                  ref=f'{room}-View-From-Right-Wall', scale='MS', camera_position='at table-right-zone',
+                  drama_requirements={'shot_scale': 'MS', 'focus_priority': {
+                      'primary_target': 'Manager', 'secondary_target': 'Director', 'focus_depth': 'Deep'}})
+        p['state']['must_show'] = ['Director']
+        block = blocking_block(panel_blocking(p, None, refs.get, '9:16'))
+        self.assertIn('Director at its frame-right end, Manager at its far long side — at right angles', block)
+        self.assertIn('- Director (seated, at [ceo-armchair]): cut by the frame-right edge, 2.2 m from the lens, '
+                      '1.0 m nearer than Manager: a little larger than Manager, no nearer', block)
+        self.assertNotIn('out of focus', block)
+
+    def test_an_empty_chair_in_frame_is_named(self):
+        """Lincor S1P6: Yason stood up; the render dropped his empty chair at the frame edge, P7 drew it again."""
+        bridge = 'Bridge-View-To-Entrance'
+        row = {'id': 'operator-chairs', 'label': 'Operator chairs', 'x': 0.5, 'y': 0.58, 'z': 0.2, 'width_x': 0.72,
+               'depth_y': 0.13, 'facing_degrees_y': 180, 'height_m': 1.05, 'notes': 'Three swivel chairs on tracks.'}
+        anchors = {'room_m': [4.5, 5.0], 'room_height_m': 2.6, 'zones': [], 'objects': [
+            row, {'id': 'entrance-door', 'label': 'Door', 'x': 0.5, 'y': 0.0, 'z': 0.4, 'width_x': 0.2, 'depth_y': 0.0}]}
+        refs = {'Bridge-View-From-Entrance': {'name': 'Bridge-View-From-Entrance', 'type': 'Room',
+                                              'anchor_points': anchors},
+                bridge: {'name': bridge, 'type': 'Room'}}
+        on = {'anchor': 'operator-chairs', 'relation': 'on', 'target': '', 'distance_m': 0, 'posture': 'seated'}
+        seated = [actor('Meta', 'the center station', placement=on),
+                  actor('Kerk', 'the left-wall station', placement={**on, 'relation': 'left-of'})]
+        b = panel_blocking(panel(*seated, ref=bridge), None, refs.get, '16:9')
+        self.assertIn('Frame inventory: 2 people (the lines below), and these standing objects, left to right, one entry '
+                      'each (a row of seats seat by seat): [operator-chairs] frame-left, 3.4 m, empty; [operator-chairs] '
+                      'frame-center, 3.4 m; [entrance-door] frame-center, 6.3 m; [operator-chairs] frame-right, 3.4 m.',
+                      blocking_block(b))  # the right-wall chair, frame-left from the far wall
+        full = panel(*seated, actor('Yason', 'the right-wall station', placement={**on, 'relation': 'right-of'}),
+                     ref=bridge)
+        self.assertNotIn(' m, empty', blocking_block(panel_blocking(full, None, refs.get, '16:9')))
+
+    def test_who_stands_right_behind_someone_takes_their_frame_side(self):
+        """Lincor S1P9: Yason 1.6 m behind seated Meta read 'frame-center' to her 'frame-left'; the render moved Meta
+        to the next chair and put Yason behind her empty one."""
+        bridge = 'Bridge-View-To-Entrance'
+        row = {'id': 'operator-chairs', 'label': 'Operator chairs', 'x': 0.5, 'y': 0.58, 'z': 0.2, 'width_x': 0.72,
+               'depth_y': 0.13, 'facing_degrees_y': 180, 'height_m': 1.05, 'notes': 'Three swivel chairs on tracks.'}
+        anchors = {'room_m': [4.5, 5.0], 'room_height_m': 2.6, 'objects': [
+            row, {'id': 'entrance-door', 'label': 'Door', 'x': 0.5, 'y': 0.0, 'z': 0.4, 'width_x': 0.2, 'depth_y': 0.0}],
+            'zones': [{'id': 'aft-floor', 'label': 'Aft floor', 'x': 0.5, 'y': 0.26}]}
+        refs = {'Bridge-View-From-Entrance': {'name': 'Bridge-View-From-Entrance', 'type': 'Room',
+                                              'anchor_points': anchors},
+                bridge: {'name': bridge, 'type': 'Room'}}
+        on = {'anchor': 'operator-chairs', 'relation': 'on', 'target': '', 'distance_m': 0, 'posture': 'seated'}
+        p = panel(actor('Meta', 'the center station', placement=on),
+                  actor('Kerk', 'the left-wall station', placement={**on, 'relation': 'left-of'}),
+                  actor('Yason', 'behind Meta on [aft-floor]',
+                        placement={'anchor': 'aft-floor', 'relation': 'at', 'target': '', 'distance_m': 0,
+                                   'posture': 'standing'}),
+                  ref=bridge, scale='MS', drama_requirements={'shot_scale': 'MS', 'focus_priority': {'primary_target': 'Meta'}})
+        lines = {ln.split(' (')[0][2:]: ln for ln in blocking_block(panel_blocking(p, None, refs.get, '16:9')).splitlines()
+                 if ln.startswith('- ')}
+        meta_side = lines['Meta'].split('): ')[1].split(',')[0]
+        self.assertIn(f'): {meta_side}, ', lines['Yason'])
+        self.assertIn('directly behind Meta, deeper in the frame', lines['Yason'])
+        self.assertNotIn('directly behind', lines['Kerk'])  # beside Meta, as deep
+
+    def test_a_standing_walker_into_a_tilted_down_frame_gets_an_entrance(self):
+        """Lincor S1P6: the camera tilted down to the seated pair cut Yason's head off the top along his whole walk in,
+        so the video prompt never said he enters."""
+        bridge = 'Bridge-View-To-Entrance'
+        row = {'id': 'operator-chairs', 'label': 'Operator chairs', 'x': 0.5, 'y': 0.58, 'z': 0.2, 'width_x': 0.72,
+               'depth_y': 0.13, 'facing_degrees_y': 180, 'height_m': 1.05, 'notes': 'Three swivel chairs on tracks.'}
+        anchors = {'room_m': [4.5, 5.0], 'room_height_m': 2.6, 'objects': [
+            row, {'id': 'entrance-door', 'label': 'Door', 'x': 0.5, 'y': 0.0, 'z': 0.4, 'width_x': 0.2, 'depth_y': 0.0}],
+            'zones': [{'id': 'console-walkway-right', 'label': 'Walkway', 'x': 0.81, 'y': 0.74},
+                      {'id': 'aft-floor', 'label': 'Aft floor', 'x': 0.5, 'y': 0.26}]}
+        refs = {'Bridge-View-From-Entrance': {'name': 'Bridge-View-From-Entrance', 'type': 'Room',
+                                              'anchor_points': anchors},
+                bridge: {'name': bridge, 'type': 'Room'}}
+        on = {'anchor': 'operator-chairs', 'relation': 'on', 'target': '', 'distance_m': 0, 'posture': 'seated'}
+
+        def shot(index, zone, in_frame):
+            p = panel(actor('Meta', 'the center station', placement=on),
+                      actor('Kerk', 'the left-wall station', placement={**on, 'relation': 'left-of'}),
+                      actor('Yason', f'at [{zone}]', in_frame=in_frame,
+                            placement={'anchor': zone, 'relation': 'at', 'target': '', 'distance_m': 0,
+                                       'posture': 'standing'}),
+                      ref=bridge, scale='MS', drama_requirements={'shot_scale': 'MS',
+                                                                  'focus_priority': {'primary_target': 'Meta'}})
+            return {**p, 'panel_index': index}
+
+        p6, p7 = shot(6, 'console-walkway-right', False), shot(7, 'aft-floor', True)
+        annotate([{'scene_id': 1, 'panels': [p6, p7]}], refs.get, '16:9')
+        self.assertTrue(any(line.startswith('Yason enters from off-screen left') for line in p6['screen_directions']),
+                        p6.get('screen_directions'))
+
+    def test_the_pass_1b_check_leaves_pass_1a_framing_alone(self):
+        """Its annotate framed Max out on Pass 1A's own actors: Pass 2 and the refs saw that, the final annotate not."""
+        from lib.studio.screenwriter.enforce import _position_issues
+        refs = {**REFS, 'Ann': {'name': 'Ann'}, 'Max': {'name': 'Max'}}
+        p1a = {'panels': [panel(actor('Ann', 'at [window-zone]'), actor('Max', 'at [long-sofa]'), scale='ECU',
+                                drama_requirements={'focus_priority': {'primary_target': 'Ann'}})]}
+        before = copy.deepcopy(p1a)
+        _position_issues(p1a, {'panels': []}, {'scene_local_id': 1}, refs, '9:16')
+        self.assertEqual(p1a, before)
+
     def test_annotate_is_idempotent(self):
         scenes = [{'scene_id': 1, 'panels': [panel(actor('Max', 'at the [long-sofa]'), camera_x=0.95, camera_y=0.95)]}]
         first = annotate(scenes, REFS.get)
-        again = annotate(copy.deepcopy(scenes), REFS.get)
-        self.assertEqual((first['placed'], len(first['camera_fixed'])), (1, 1))
+        before = copy.deepcopy(scenes)
+        again = annotate(scenes, REFS.get)
+        self.assertEqual((first['placed'], len(first['camera_fixed'])), (1, 0))
         self.assertEqual(len(again['camera_fixed']), 0)
+        self.assertEqual(scenes, before)
         self.assertIn('x_m', scenes[0]['panels'][0]['state']['actors'][0]['pos'])
 
     def test_no_anchors_no_blocking(self):
@@ -411,18 +664,23 @@ class LedgerMetricTests(unittest.TestCase):
 class BackgroundWallTests(unittest.TestCase):
     def _line(self, view, position, scale='CU', **extra):
         p = panel(actor('Janet', position, **extra), ref=f'Cafe-{view}', scale=scale)
-        return background_line(panel_blocking(p, None, REFS.get))
+        b = panel_blocking(p, None, REFS.get)
+        return background_line(b), inventory_line(b) or ''
 
     def test_entrance_camera_sees_the_far_wall_behind_a_far_table(self):
-        line = self._line('View-From-Entrance', 'Seated in the [chair on street side of key table].')
+        line, inventory = self._line('View-From-Entrance', 'Seated in the [chair on street side of key table].')
         self.assertIn('far wall', line)
-        self.assertIn('[key-table]', line)
+        # the table stands in frame: the inventory places it, the background line does not repeat it
+        self.assertIn('[key-table] frame-', inventory)
+        self.assertNotIn('[key-table]', line)
 
     def test_reverse_camera_sees_the_entrance_wall_and_door(self):
         # she looks into the room, at the reverse camera: facing the door, a close shot would turn to her face
-        line = self._line('View-To-Entrance', 'Standing by the [entrance-door].', scale='MS', gaze_target='[key-table]')
+        line, inventory = self._line('View-To-Entrance', 'Standing by the [entrance-door].', scale='MS',
+                                     gaze_target='[key-table]')
         self.assertIn('entrance wall', line)
-        self.assertIn('[entrance-door]', line)
+        self.assertIn('[entrance-door] frame-', inventory)
+        self.assertNotIn('[entrance-door]', line)
 
     def test_line_goes_into_the_blocking_block(self):
         b = panel_blocking(panel(actor('Janet', 'Seated in the [chair on street side of key table].'), scale='CU'),
@@ -441,17 +699,30 @@ class AerialShotTests(unittest.TestCase):
     def test_shots_from_above_skip_the_blocking(self):
         for extra in ({'drama_requirements': {'camera_angle': "Bird's-eye"}},
                       {'camera_position': 'drone high above the cafe roof'},
-                      {'camera_position': "bird's-eye crane over the tables"},
-                      {'camera_z': 0.85}):
+                      {'camera_position': "bird's-eye crane over the tables"}):
             with self.subTest(extra):
+                self.assertTrue(is_aerial(panel(actor('Janet', self.SEATED), **extra)))
                 self.assertIsNone(self._blocked(**extra))
+
+    def test_camera_z_alone_is_no_aerial_shot(self):
+        """camera_z is annotate's output: read back, a high-angle outdoor WS turned aerial on the next run."""
+        self.assertFalse(is_aerial(panel(actor('Janet', self.SEATED), camera_z=0.85,
+                                         location_references=['Square-View-Primary'])))
 
     def test_eye_level_wide_and_tight_overhead_keep_it(self):
         self.assertIsNotNone(self._blocked(camera_z=0.55, camera_position='near entrance-door'))
         self.assertIsNotNone(self._blocked(scale='MS', drama_requirements={'camera_angle': "Bird's-eye"}))
 
+    def test_a_high_camera_indoors_keeps_it(self):
+        """Lincor S1P7: a 'High-angle' WS from the screen of a 2.6 m control room, camera_z 0.8, lost its blocking;
+        the panel camera takes the height, scaled under the ceiling."""
+        b = self._blocked(camera_z=0.85, drama_requirements={'camera_angle': 'High-angle'})
+        self.assertIsNotNone(b)
+        self.assertLessEqual(b.camera.position[2], 3.0)
+
     def test_annotate_places_people_and_keeps_the_text_camera(self):
-        p = panel(actor('Janet', self.SEATED), camera_x=0.5, camera_y=0.1, camera_z=0.9)
+        p = panel(actor('Janet', self.SEATED), camera_x=0.5, camera_y=0.1, camera_z=0.9,
+                  camera_position='drone over the tables')
         annotate([{'panels': [p]}], REFS.get)
         self.assertIn('pos', p['state']['actors'][0])
         self.assertIn('key-table', p['visual_disposition'])
@@ -463,15 +734,18 @@ class TallRoomTests(unittest.TestCase):
     HALL = 'Hall-View-From-Entrance'
     REFS = {HALL: {'name': HALL, 'type': 'Room', 'anchor_points': {**ANCHORS, 'room_m': [30, 40], 'room_height_m': 18}}}
 
-    def test_camera_z_is_human_scale_in_a_tall_room(self):
-        """camera_z 0.55 means standing eye level, not 55% of an 18 m ceiling; annotate writes back the same value."""
+    def test_camera_height_is_human_scale_in_a_tall_room(self):
+        """A high angle is crane height on a 3 m ladder (camera_z 0.8), not 80% of an 18 m ceiling; eye level is
+        eye level."""
         p = panel(actor('Janet', 'Seated in the [chair on street side of key table]'), ref=self.HALL,
-                  camera_x=0.5, camera_y=0.05, camera_z=0.55)
+                  drama_requirements={'camera_angle': 'High-angle'})
         b = panel_blocking(p, None, self.REFS.get)
         self.assertEqual(b.room_h, 18.0)
-        self.assertAlmostEqual(b.camera.position[2], 1.65)
+        self.assertAlmostEqual(b.camera.position[2], 2.4)
         annotate([{'panels': [p]}], self.REFS.get)
-        self.assertEqual(p['camera_z'], 0.55)
+        self.assertEqual(p['camera_z'], 0.8)
+        level = panel(actor('Janet', 'Seated in the [chair on street side of key table]'), ref=self.HALL)
+        self.assertAlmostEqual(panel_blocking(level, None, self.REFS.get).camera.position[2], 1.55)
 
 
 class OutdoorSketchTests(unittest.TestCase):
@@ -482,8 +756,122 @@ class OutdoorSketchTests(unittest.TestCase):
         cam = SimpleNamespace(position=(4.0, 1.0, 1.6), target=(4.0, 6.0, 1.6), hfov=60)
         for suffix in [*_OUTDOOR_VIEW_SUFFIXES, 'View-From-Entrance']:
             b = SimpleNamespace(anchors={'room_m': [8, 8]}, camera=cam, aspect=(9, 16), poses={}, room_m=[8, 8],
-                                location='Street', suffix=suffix, cut_back=False, roll=0.0)
+                                location='Street', suffix=suffix, cut_back=False, roll=0.0, cast=(), view_aspect=0.0)
             self.assertEqual(sketch_spec(b)['outdoor'], suffix in _OUTDOOR_VIEW_SUFFIXES, suffix)
+
+
+class OverShoulderHeightTests(unittest.TestCase):
+    """WWIMF S2P3: a deep-focus MS on a seated man over a standing woman's shoulder."""
+    ROOM_M = (8.0, 9.5)
+    PANEL = {'scale': 'MS', 'drama_requirements': {'shot_scale': 'MS', 'focus_priority': {
+        'primary_target': 'Man', 'focus_depth': 'Deep'}},
+             'state': {'actors': [{'name': n, 'in_frame': n != 'Bride'} for n in ('Man', 'Bride', 'Evelin')]}}
+
+    def poses(self):
+        return {'Man': Pose(0.5, 0.755, 339.2, 'seated', 'sofa', 'placement', looks_at='Bride'),
+                'Bride': Pose(0.288, 0.284, 32.2, 'standing', 'side-zone', 'placement', looks_at=''),
+                'Evelin': Pose(0.5, 0.389, 180.0, 'standing', 'center-zone', 'placement', looks_at='Man')}
+
+    def shot(self):
+        from lib.studio.room_blocking import _edge_of_frame
+        poses = self.poses()
+        camera, _, _, ots = panel_camera(self.PANEL, 'View-From-Entrance', poses, self.ROOM_M, 4.0, (9, 16),
+                                         {'room_m': list(self.ROOM_M)})
+        return camera, ots, _edge_of_frame(camera, poses['Evelin'], self.ROOM_M)
+
+    def test_standing_partner_keeps_her_shoulder_in_frame(self):
+        camera, ots, edge = self.shot()
+        self.assertEqual(ots, 'Evelin')
+        self.assertIsNotNone(edge)
+        self.assertGreater(camera.position[2], 1.3)  # her shoulder, not the seated man's eye level
+
+    def test_a_partner_against_the_wall_is_no_over_the_shoulder(self):
+        poses = {'Ann': Pose(0.5, 0.05, 180, 'standing', None, 'placement'),
+                 'Max': Pose(0.5, 0.5, 0, 'standing', None, 'placement')}
+        p = panel(actor('Ann', ''), actor('Max', ''), scale='MCU',
+                  drama_requirements={'focus_priority': {'primary_target': 'Max'}})
+        self.assertIsNone(panel_camera(p, 'View-From-Entrance', poses, (10, 4), 3.0, (9, 16), ANCHORS)[3])
+
+
+class ScreenDirectionTests(unittest.TestCase):
+    """Entries, exits and off-frame looks in screen terms, from the actor's spot in the next panel."""
+
+    def scene(self, scale='CU'):
+        first = panel(actor('Max', 'standing at the [long-sofa]', gaze_target='Ann'),
+                      actor('Ann', 'standing at the [window-zone]', in_frame=False), scale=scale)
+        second = panel(actor('Max', 'standing at the [window-zone]'), actor('Ann', 'standing at the [long-sofa]'))
+        scene = {'scene_id': 1, 'panels': [{**first, 'panel_index': 1}, {**second, 'panel_index': 2}]}
+        annotate([scene], REFS.get)
+        return scene['panels']
+
+    def test_exit_entry_and_off_frame_look(self):
+        from lib.animation.prompt_builder import _location_map
+        first, second = self.scene()
+        self.assertEqual(first['screen_directions'], [
+            'Max walks out of frame off-screen right; the camera holds and does not follow.',
+            'Max looks off-screen to the right.',
+            'Ann enters from off-screen right and moves toward the center of the frame.'])
+        self.assertNotIn('screen_directions', second)  # the last panel has no next spot
+        self.assertIn('On screen: Max walks out of frame', _location_map(first))
+
+    def test_a_reversed_panel_gets_none(self):
+        panels = self.scene()
+        panels[0]['is_reversed'] = True
+        annotate([{'scene_id': 1, 'panels': panels}], REFS.get)
+        self.assertNotIn('screen_directions', panels[0])
+
+
+class WideSketchTests(unittest.TestCase):
+    """A panel sketch widens to its location view's proportions; the frame stays its central band."""
+
+    def blocking(self, view_size, scale='CU'):
+        import tempfile
+        from PIL import Image
+        from lib.studio.blocking_sketch import panel_blocking as sketch_blocking
+        with tempfile.TemporaryDirectory() as tmp:
+            Image.new('RGB', view_size).save(png := Path(tmp) / 'cafe.png')
+            return sketch_blocking(panel(actor('Max', 'standing at the [long-sofa]'), scale=scale), None, REFS.get,
+                                   '9:16', {ROOM: str(png)})
+
+    def test_close_up_keeps_frame_height_and_lens_and_widens_to_the_view(self):
+        from lib.studio.room_blocking import sketch_spec
+        b = self.blocking((1600, 900))
+        view = sketch_spec(b)['views'][0]
+        self.assertAlmostEqual(b.view_aspect, 16 / 9)
+        self.assertEqual((view['height_px'], view['frame_width_px']), (1024, 576))
+        self.assertAlmostEqual(view['width_px'] / view['height_px'], 16 / 9, places=2)
+        vfov = lambda h, w_over_h: math.tan(math.radians(h) / 2) / w_over_h  # tan(vfov/2): the frame's height
+        self.assertAlmostEqual(vfov(view['hfov_degrees'], 16 / 9), vfov(b.camera.hfov, 9 / 16), places=6)
+        self.assertIn('undimmed central band', blocking_block(b, with_sketch=True))
+        self.assertNotIn('central band', blocking_block(b))
+
+    def test_without_the_view_png_or_a_frame_shaped_view_the_sketch_is_the_frame(self):
+        from lib.studio.room_blocking import sketch_spec
+        for b in (panel_blocking(panel(actor('Max', 'standing at the [long-sofa]'), scale='CU'), None, REFS.get),
+                  self.blocking((900, 1600))):
+            view = sketch_spec(b)['views'][0]
+            self.assertNotIn('frame_width_px', view)
+            self.assertEqual((view['width_px'], view['height_px'], view['hfov_degrees']), (576, 1024, b.camera.hfov))
+            self.assertNotIn('central band', blocking_block(b, with_sketch=True))
+
+    def test_wide_lens_widens_no_further_than_the_cap(self):
+        from lib.studio.blocking import SKETCH_HFOV_MAX
+        from lib.studio.room_blocking import sketch_spec
+        view = sketch_spec(self.blocking((3000, 900), scale='WS'))['views'][0]
+        self.assertLessEqual(view['hfov_degrees'], SKETCH_HFOV_MAX + 1e-6)
+
+    def test_mark_frame_dims_only_outside_the_band(self):
+        import tempfile
+        from PIL import Image
+        from lib.studio.blocking_sketch import _mark_frame
+        with tempfile.TemporaryDirectory() as tmp:
+            png = Path(tmp) / 's.png'
+            Image.new('RGB', (160, 90), (0, 0, 200)).save(png)
+            _mark_frame(png, 50)
+            img = Image.open(png)
+            self.assertEqual(img.getpixel((80, 45)), (0, 0, 200))
+            self.assertGreater(img.getpixel((10, 45))[0], 100)
+            self.assertEqual(img.getpixel((55, 45)), (0, 0, 0))
 
 
 if __name__ == '__main__':

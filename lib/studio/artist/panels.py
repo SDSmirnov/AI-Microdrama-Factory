@@ -1,15 +1,17 @@
 """Panel-by-panel rendering."""
 import json
 import logging
+import math
 import os
+import re
 from pathlib import Path
 from typing import Optional
 
 from PIL import Image
 
 from lib.core.project import Project
-from lib.core.prompts import NO_LABEL_TEXT, actor_line, scene_setting
-from lib.core.utils import is_portrait, orientation
+from lib.core.prompts import NO_LABEL_TEXT, actor_line, scene_setting, spell_orientation, visual_facings
+from lib.core.utils import atomic_write, is_portrait, orientation
 from lib.llm.base import BaseLLM
 from lib.studio.artist.anchor_prompt import (
     _anchor_id, _anchor_visibility_block, _extract_camera_anchor_labels,
@@ -20,6 +22,37 @@ from lib.studio.artist.view_catalog import _OUTDOOR_VIEWS, _ROOM_VIEWS, _VEHICLE
 from lib.studio.blocking import ROOM_BLOCKING_TITLE, blocking_mode
 
 logger = logging.getLogger(__name__)
+
+# A/B switch: lean = the panel first, then the style minus what a single panel does not use or what contradicts it.
+PANEL_PROMPT_ENV = 'AI_PANEL_PROMPT'
+# 'Screenplay' covers a setting's 'Screenplay instructions' (Billionaire: seats under a wrong name); 'Composition
+# Style' is stylist's camera_style, 'cinematic_fpov' everywhere: a first-person camera
+LEAN_DROP = ('Grid Layout', 'Protagonist', 'Screenplay', 'Composition Style')
+# the blocking block states scale, lens, frame sides and camera: these restate them otherwise (Camera Grammar's
+# eyeline height and power cropping, Composition Rules' rule of thirds)
+LEAN_DROP_BLOCKED = ('Spatial Language Protocol', 'Shot-Scale Palette', 'Camera Grammar', 'Composition Rules')
+# image-stage lines a single panel overrides: FORMAT is the 9-panel grid, RESOLUTION the grid's master size
+LEAN_DROP_LINES = ('FORMAT', 'RESOLUTION', 'ASPECT_RATIO')
+LEAN_DROP_LINES_BLOCKED = ('CAMERA', 'LENS')  # a lens set and camera body against the block's computed lens
+# the setting's Real-world anchor evidence: source quotes the screenplay checks against; lettering for an image model
+_EVIDENCE = re.compile(r'(?m)^- \*\*Evidence\*\*:.*\n?')
+
+
+def _drop_sections(text: str, headings: tuple[str, ...]) -> str:
+    """text without its '## ' sections whose heading starts with one of headings."""
+    parts = re.split(r'(?m)^(?=## )', text)
+    return ''.join(p for p in parts if not p.startswith(tuple(f'## {h}' for h in headings)))
+
+
+def _drop_lines(text: str, keys: tuple[str, ...]) -> str:
+    """text without its 'KEY: …' lines."""
+    return re.sub(rf"(?m)^\s*(?:{'|'.join(map(re.escape, keys))}):.*\n?", '', text)
+
+
+def lean_preamble(preamble: str, blocked: bool) -> str:
+    """The style, imagery and setting a single panel uses: AI_PANEL_PROMPT=lean."""
+    text = _drop_sections(preamble, LEAN_DROP + (LEAN_DROP_BLOCKED if blocked else ()))
+    return _EVIDENCE.sub('', _drop_lines(text, LEAN_DROP_LINES + (LEAN_DROP_LINES_BLOCKED if blocked else ())))
 
 
 def panel_anchor_block_enabled() -> bool:
@@ -49,7 +82,7 @@ def _panel_blocking_context(scene: dict, panel: dict, project: 'Project', aspect
     from lib.studio.room_blocking import RoomBlocking, place_block
 
     mode = blocking_mode()
-    blocking = panel_blocking(panel, scene, project.character_info.get, aspect_ratio) if mode != 'off' else None
+    blocking = panel_blocking(panel, scene, project.character_info.get, aspect_ratio, project.character_images) if mode != 'off' else None
     anchors = '' if blocking and not isinstance(blocking, RoomBlocking) else _panel_anchor_context(panel, project)
     if blocking is None:
         return '\n'.join(filter(None, [place_block(panel, scene, project.character_info.get), anchors])), None
@@ -143,6 +176,7 @@ def _build_panel_prompt(scene: dict, panel: dict, frame_type: str, prompts: dict
         visual = panel.get('visual_end', '')
     else:  # static
         visual = panel.get('visual_start', panel.get('visual_end', ''))
+    visual = spell_orientation(visual, visual_facings(panel))
 
     tags = []
     if panel.get('hook_type') and panel['hook_type'] != 'none':
@@ -162,13 +196,13 @@ def _build_panel_prompt(scene: dict, panel: dict, frame_type: str, prompts: dict
     ]
     actors_line = '\n'.join(actors_info)
 
-    prompt = f"""{style_prompt}
+    preamble = f"""{style_prompt}
 
 {imagery_prompt}
 
 {setting_context}
-
-{scene_setting(scene)}
+"""
+    core = f"""{scene_setting(scene)}
 
 Location: {scene['location']}
 
@@ -185,7 +219,9 @@ Camera / Lighting: {" | ".join(filter(None, [scene.get("camera_master", ""), sce
 
 {"**IMPORTANT: THIS IS VERTICAL PORTRAIT IMAGE, IT SHOULD BE VIEWED NORMALLY, WITHOUT ROTATION**" if is_portrait(aspect_ratio) else ""}
 """
-    return prompt
+    if os.getenv(PANEL_PROMPT_ENV) == 'lean':
+        return f"{core}\n{lean_preamble(preamble, bool(anchor_context))}"
+    return f"{preamble}\n{core}"
 
 
 def _build_ref_contents(panel: dict, project: Project) -> tuple[list, list]:
@@ -194,6 +230,8 @@ def _build_ref_contents(panel: dict, project: Project) -> tuple[list, list]:
     Image comes before its text annotation so the model sees the visual first.
     Returns (contents, opened_imgs) — caller must close opened_imgs after use.
     """
+    from lib.studio.room_blocking import DUTCH_DEG
+    roll = DUTCH_DEG if (panel.get('drama_requirements') or {}).get('camera_angle') == 'Dutch-angle' else 0.0
     # dict.fromkeys: dedupe in a stable order — the image model weights earlier references more.
     ref_chars = known_refs(panel.get('references', []) + panel.get('location_references', []),
                            project.character_images)
@@ -220,9 +258,21 @@ def _build_ref_contents(panel: dict, project: Project) -> tuple[list, list]:
             logger.warning(f"⚠️  Unreadable metadata for {png_path}: {e}")
         img = Image.open(png_path)
         opened_imgs.append(img)
+        if roll and ref_type in ('Location', 'Room', 'Outdoor'):  # level walls would straighten the tilt
+            img = _dutch(img, roll)
+            opened_imgs.append(img)
         contents.append(img)
         contents.append(_ref_label(name, ref_type, info))
     return contents, opened_imgs
+
+
+def _dutch(img: Image.Image, deg: float) -> Image.Image:
+    """Rolled `deg` clockwise and cropped to the largest frame of its own aspect inside the turned picture."""
+    w, h = img.size
+    c, s = math.cos(math.radians(deg)), abs(math.sin(math.radians(deg)))
+    k = min(w / (w * c + h * s), h / (w * s + h * c))
+    box = ((w - w * k) / 2, (h - h * k) / 2, (w + w * k) / 2, (h + h * k) / 2)
+    return img.rotate(-deg, resample=Image.BICUBIC).crop(box).resize((w, h), Image.BICUBIC)
 
 
 def _panel_image_size(config: dict) -> str:
@@ -301,7 +351,7 @@ def _render_single_panel(
         img_bytes = llm.make_image(prompt_text, refs=refs, aspect_ratio=aspect_ratio,
                                     image_size=_panel_image_size(config))
         if img_bytes:
-            out_path.write_bytes(img_bytes)
+            atomic_write(out_path, img_bytes)
             logger.info(f"    ✅ Saved {out_path}")
         else:
             logger.error(f"    ❌ Empty response for {out_path.name}")
@@ -383,7 +433,7 @@ def render_extra_panel(
         img_bytes = llm.make_image(prompt_text, refs=refs, aspect_ratio=aspect_ratio,
                                     image_size=_panel_image_size(config))
         if img_bytes:
-            out_path.write_bytes(img_bytes)
+            atomic_write(out_path, img_bytes)
             logger.info(f"    ✅ Saved {out_path}")
         else:
             logger.error(f"    ❌ Empty image response for {out_path.name}")

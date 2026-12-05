@@ -14,8 +14,29 @@ def blocking_mode() -> str:
     return mode if mode in ('sketch', 'text', 'off') else 'sketch'
 
 
-# Subject width (m) a tight scale fits across the frame's short side.
-SCALE_FRAME_M = {'ECU': 0.14, 'CU': 0.32, 'MCU': 0.5, 'MS': 0.8}
+# Subject size (m) a tight scale fits across the frame's short side: a portrait frame's width, a landscape frame's
+# height. One table cut a 16:9 CU at the chin, so each orientation has its own; config.json
+# blocking.scale_frame_m.{portrait,landscape} overrides them per style (configure()).
+SCALE_FRAME_M = {'ECU': 0.14, 'CU': 0.32, 'MCU': 0.5, 'MS': 0.8}  # portrait: CU to the collarbones
+_SCALE_FRAME = {'portrait': dict(SCALE_FRAME_M),
+                'landscape': {'ECU': 0.26, 'CU': 0.6, 'MCU': 1.0, 'MS': 0.9}}  # to the chin/collarbones/mid-chest/waist
+
+
+def orientation(aspect: tuple[int, int]) -> str:
+    return 'landscape' if aspect[0] > aspect[1] else 'portrait'
+
+
+def scale_frame_m(scale: str, aspect: tuple[int, int]) -> float:
+    """The subject size a tight scale fits across this frame's short side."""
+    table = _SCALE_FRAME[orientation(aspect)]
+    return table.get(scale, table['MS'])
+
+
+def configure(config: dict | None) -> None:
+    """Apply a style's blocking.scale_frame_m.{portrait,landscape} (config.json, custom_prompts/ wins)."""
+    for side, table in (((config or {}).get('blocking') or {}).get('scale_frame_m') or {}).items():
+        if side in _SCALE_FRAME:
+            _SCALE_FRAME[side].update({k: float(v) for k, v in table.items() if k in _SCALE_FRAME[side]})
 
 # What a blocking block wins over, in room and car blocking alike: the lens is computed per panel, so a style's
 # "one prime lens" rule or a scene's "35 mm look" must not override it (imagery.md defers to this block).
@@ -26,7 +47,7 @@ BLOCKING_OVERRIDES = ('it overrides any lens, focal length, shot size, camera po
 # CU to a medium close-up (sketch-vs-render test, 2026-11-29).
 SHOT_SIZES = {
     'ECU': 'extreme close-up: eyes, nose and mouth fill the frame; forehead and chin may be cut',
-    'CU': 'close-up: one face and the top of the shoulders fill the frame; nothing below the collarbones',
+    'CU': 'close-up: one face and the top of the shoulders fill the frame',
     'MCU': 'medium close-up: head to mid-chest',
     'MS': 'medium shot: head to the waist',
     'MS-KNEES': 'medium two-shot: the people side by side fill the frame width, so they show head to the knees',
@@ -36,6 +57,23 @@ SHOT_SIZES = {
     'FEET': 'extreme close-up of the feet: shoes and the floor around them fill the frame; no face',
 }
 _FEET = re.compile(r'\b(?:feet|foot|shoes?|stilettos?|heels?|ankles?|boots?|toes?)\b', re.I)
+
+
+# Where a frame's bottom edge crosses a body, metres below the head centre (Pose.head_z). The frame's width sets a
+# tight scale, so a 9:16 CU runs below the collarbones; a fixed 'nothing below the collarbones' made the judge demand
+# crops the frame cannot give (WWIMF: 'remove the waist', 'collarbones up' on an over-the-shoulder CU).
+BODY_EDGES = ((0.13, 'the chin'), (0.26, 'the collarbones'), (0.4, 'the upper chest'), (0.52, 'mid-chest'),
+              (0.68, 'the waist'), (0.85, 'the hips'))
+
+
+def bottom_edge_line(name: str, drop_m: float, aspect: tuple[int, int]) -> str | None:
+    """The body line the frame's bottom edge crosses, drop_m below the subject's head centre; None past the hips."""
+    if drop_m > BODY_EDGES[-1][0] + 0.1:
+        return None
+    part = min(BODY_EDGES, key=lambda edge: abs(edge[0] - drop_m))[1]
+    side = 'width' if aspect[0] < aspect[1] else 'height'  # the short side: SCALE_FRAME_M fits it
+    return (f"Bottom edge: the frame crosses {name} at {part}; this {aspect[0]}:{aspect[1]} frame's {side} sets the "
+            'scale, so that is this shot size — no looser, and no tighter crop.')
 
 
 def shot_size_line(scale: str) -> str:
@@ -62,6 +100,24 @@ def frame_fovs(fov: float, aspect: tuple[int, int], axis: str) -> tuple[float, f
     if axis == 'short' and w > h:
         return _scale_fov(fov, w / h), fov
     return fov, _scale_fov(fov, h / w)
+
+
+SKETCH_HFOV_MAX = 100.0  # a wider sketch lens bends the place more than its reference view does
+
+
+def sketch_width(aspect: tuple[int, int], hfov: float, view_aspect: float) -> float:
+    """Sketch width over frame width: the location view's proportions (width / height, 0 = unknown) at the frame's
+    height, so a close-up keeps the place around the subject; 1 when the view is no wider than the frame."""
+    w, h = aspect
+    k = min(view_aspect * h / w, math.tan(math.radians(SKETCH_HFOV_MAX) / 2) / math.tan(math.radians(hfov) / 2))
+    return k if k > 1.05 else 1.0
+
+
+def frame_band_line(place: str) -> str:
+    """The block's note for a widened sketch (`sketch_width` > 1): blocking_sketch._mark_frame dims its sides."""
+    return ('IMAGE 1 is wider than the panel: the panel frame is its undimmed central band between the two black lines. '
+            f'The dimmed sides only show the {place} around the frame, to match the sketch to the location reference: '
+            'never draw them.')
 
 
 def parse_aspect(aspect: str) -> tuple[int, int]:
@@ -158,24 +214,45 @@ def scale_of(panel: dict) -> str:
     return next((k for k in ('ECU', 'MCU', 'CU', 'MS') if raw.startswith(k) or f'({k})' in raw), 'WS')
 
 
+# Where a prop rests below a close shot's bottom edge, by its state position (anchor ids stripped first)
+_LOW = re.compile(r"\b(?:knees?|lap|thighs?|hips?|waist|belt|pockets?|at (?:his|her|their) sides?|floor|parquet"
+                  r"|carpet|rug|ground|planted|propped)\b", re.I)
+
+
+def below_frame_props(panel: dict) -> list[str]:
+    """Props a CU/ECU/MCU cannot show: resting low (on a knee, in a pocket, planted on the floor) and not a focus
+    target. Listed in its refs, the image model drew them anyway, raised into the frame (WWIMF S2P2/P4: the knife from
+    his knee to his throat; S2P8: the cane handle at Evelin's chin)."""
+    if scale_of(panel) not in ('ECU', 'CU', 'MCU') or feet_shot(panel):
+        return []
+    focus = (panel.get('drama_requirements') or {}).get('focus_priority') or {}
+    named = f"{focus.get('primary_target') or ''} {focus.get('secondary_target') or ''}".lower() \
+        if isinstance(focus, dict) else ''
+    shown = ' '.join([*(panel.get('references') or []), panel.get('visual_start') or '', panel.get('visual_end') or '']).lower()
+    # the first clause places the prop ('clutched against the bodice, two scraps on the parquet' is at the bodice)
+    return [name for p in (panel.get('state') or {}).get('props') or []
+            if (name := p.get('name')) and name.lower() not in named and name.lower() in shown
+            and _LOW.search(re.split(r'[,;]', re.sub(r'\[[a-z0-9-]+\]', '', p.get('position') or ''))[0])]
+
+
 _AERIAL_WORDS = re.compile(r"\b(?:aerial|drone|bird'?s[- ]eye|overhead|top[- ]down|crane|helicopter)\b", re.I)
-AERIAL_CAMERA_Z = 0.8  # the camera_z ladder's "overhead crane" rung (SCENE_SCHEMA)
+
+
 
 
 def is_aerial(panel: dict) -> bool:
-    """A wide shot from above: bird's-eye angle, an aerial/crane camera_position, or camera_z at crane height.
-    Room blocking aims an eye-level view camera level, so such a shot gets the text disposition, not a sketch."""
-    z = panel.get('camera_z')
+    """A wide shot from above: bird's-eye angle or an aerial/crane camera_position. Such a shot gets the text
+    disposition, not a sketch. camera_z is the panel camera's output, never read here: a 'High-angle' WS from the
+    screen of a 2.6 m control room with camera_z 0.8 lost its blocking, its sketch, and the third chair (Lincor S1P7)."""
     return scale_of(panel) == 'WS' and (
         (panel.get('drama_requirements') or {}).get('camera_angle') == "Bird's-eye"
-        or bool(_AERIAL_WORDS.search(panel.get('camera_position') or ''))
-        or (isinstance(z, (int, float)) and not isinstance(z, bool) and z >= AERIAL_CAMERA_Z))
+        or bool(_AERIAL_WORDS.search(panel.get('camera_position') or '')))
 
 
 def tight_fov(fov: float, aspect: tuple[int, int], scale: str, distance: float) -> tuple[float, float]:
     """(hfov, vfov) narrowed so the scale's subject width fills the short side, never wider than `fov`."""
     mount_short = min(frame_fovs(fov, aspect, 'h'))
-    tight = math.degrees(2 * math.atan(SCALE_FRAME_M[scale] / 2 / max(0.2, distance)))
+    tight = math.degrees(2 * math.atan(scale_frame_m(scale, aspect) / 2 / max(0.2, distance)))
     return frame_fovs(max(8.0, min(mount_short, tight)), aspect, 'short')
 
 
@@ -212,12 +289,30 @@ def lateral(cam: Camera, point) -> str | None:
     return 'frame-right' if sum(a * b for a, b in zip(d, r)) > 0 else 'frame-left'
 
 
-def facing(cam: Camera, head, face_xy) -> str:
-    """How a head turned along face_xy reads in this camera."""
+def _face_cos(cam: Camera, head, face_xy) -> float:
+    """cos of the angle between where the head faces and the lens, seen from the head (floor plane)."""
     to_cam = [c - h for c, h in zip(cam.position, head)]
     n = math.hypot(to_cam[0], to_cam[1]) or 1.0
     fn = math.hypot(*face_xy) or 1.0
-    cos_a = (face_xy[0] * to_cam[0] + face_xy[1] * to_cam[1]) / n / fn
+    return (face_xy[0] * to_cam[0] + face_xy[1] * to_cam[1]) / n / fn
+
+
+# What of a head the lens sees, by the angle between its face and the lens: both eyes, one eye and the nose in
+# silhouette, no eye. The bounds are facing()'s (cos ±0.34 ≈ 70°/110°); a head within HEAD_MARGIN_DEG of one may be
+# read as either side.
+HEAD_VIEWS = {'face': (0.0, 70.0), 'profile': (70.0, 110.0), 'back': (110.0, 180.0)}
+HEAD_MARGIN_DEG = 12.0
+
+
+def head_views(cam: Camera, head, face_xy) -> tuple[str, ...]:
+    """The HEAD_VIEWS a judge may read this head as: 'Ruslan three-quarter from behind' (~140°) is ('back',)."""
+    a = math.degrees(math.acos(max(-1.0, min(1.0, _face_cos(cam, head, face_xy)))))
+    return tuple(v for v, (lo, hi) in HEAD_VIEWS.items() if lo - HEAD_MARGIN_DEG <= a <= hi + HEAD_MARGIN_DEG)
+
+
+def facing(cam: Camera, head, face_xy) -> str:
+    """How a head turned along face_xy reads in this camera."""
+    cos_a = _face_cos(cam, head, face_xy)
     _, r, _ = basis(cam)
     side = 'frame-right' if face_xy[0] * r[0] + face_xy[1] * r[1] > 0 else 'frame-left'
     if cos_a > 0.87:
@@ -265,9 +360,10 @@ def placement(cam: Camera, head, chest, bands=(0.75, 1.6)) -> tuple[str, bool, b
         return f"out of frame{' (beside or behind the camera)' if h[2] <= 0 else ''}", False, False
     p = h if on_frame(h) else c
     side = 'frame-left' if p[0] < 0.38 else 'frame-right' if p[0] > 0.62 else 'frame-center'
-    depth = 'foreground' if p[2] < bands[0] else 'mid-ground' if p[2] < bands[1] else 'background'
+    dist = round(p[2], 1)  # the printed distance decides, so two people both '4.0 m' share one depth word
+    depth = 'foreground' if dist < bands[0] else 'mid-ground' if dist <= bands[1] else 'background'
     part = '' if on_frame(h) else ' (body only, head cut by the frame)'
-    return f'{side}, {depth}, {p[2]:.1f} m from the lens{part}', True, on_frame(h)
+    return f'{side}, {depth}, {dist:.1f} m from the lens{part}', True, on_frame(h)
 
 
 def equivalent_focal_mm(cam: Camera) -> int:

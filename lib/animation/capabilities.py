@@ -163,6 +163,20 @@ MODELS: dict[str, VideoModelCaps] = {
         ref_max_seconds=15,
         per_second={"480p": 0.0355},
         per_image=0.0),
+    # OpenRouter video models API, fetched 2026-12-06: 2-30 s, first and last frame, no per-image price.
+    # Reference mode is not in the API record; 10 s with 4-5 input references is what the Doppelganger S1 run
+    # sent (unknown model, conservative fallback) and got: the only measured cap.
+    "alibaba/wan-3.0": VideoModelCaps(
+        slug="alibaba/wan-3.0",
+        min_seconds=2, max_seconds=30,
+        resolutions=("480p", "720p", "1080p"),
+        aspect_ratios=("16:9", "4:3", "1:1", "3:4", "9:16", "21:9"),
+        supports_input_references=True,
+        supports_frame_images=True,
+        supports_last_frame=True,
+        ref_max_seconds=REF_MODE_MAX_SECONDS_OLD,
+        per_second={"480p": 0.05, "720p": 0.10, "1080p": 0.20},
+        per_image=0.0),
 }
 
 

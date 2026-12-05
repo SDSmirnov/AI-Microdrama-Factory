@@ -6,6 +6,7 @@ from PIL import Image
 
 from lib.core.project import Project
 from lib.core.prompts import NO_LABEL_TEXT, scene_setting
+from lib.core.utils import atomic_write
 from lib.llm.base import BaseLLM
 from lib.studio.artist.panels import _build_ref_contents, _panel_anchor_context
 
@@ -226,7 +227,7 @@ def render_full_frame_panel(
     try:
         img_bytes = llm.make_image(prompt_text, refs=refs, aspect_ratio=aspect_ratio, image_size='2K')
         if img_bytes:
-            out_path.write_bytes(img_bytes)
+            atomic_write(out_path, img_bytes)
             logger.info(f"    ✅ Saved {out_path}")
         else:
             logger.error(f"    ❌ Empty response for {out_path.name}")

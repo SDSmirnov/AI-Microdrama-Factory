@@ -168,6 +168,10 @@ def _openrouter_model(name: str) -> str:
     return name
 
 
+
+def _reasoning(effort: str) -> dict:
+    return {"reasoning": {"effort": effort}} if effort else {}
+
 class OpenRouterLLM(BaseLLM):
     """Text and image generation via OpenRouter API."""
 
@@ -468,9 +472,10 @@ class OpenRouterLLM(BaseLLM):
     def _call_chat_image(self, contents: list, aspect_ratio: str,
                          image_size: str, temperature: float) -> bytes:
         @retry_on_errors(max_retries=3, backoff_factor=2)
-        def _call():
+        def _call(effort: str):
             self.image_limiter.acquire()
             payload = {
+                **_reasoning(effort),
                 "model": self._model_name(self.image_model, suffix=False),
                 "modalities": ["image", "text"],
                 "messages": [{"role": "user", "content": contents}],
@@ -492,7 +497,7 @@ class OpenRouterLLM(BaseLLM):
                 logger.error("Unexpected image response: %s", data)
                 raise RuntimeError(f"Unexpected image response format: {parse_err}") from parse_err
 
-        return _call()
+        return self._with_image_reasoning(_call)
 
     def _image_via_chat_or_api(self, prompt: str, refs: list,
                                aspect_ratio: str, image_size: str,
@@ -554,7 +559,7 @@ class OpenRouterLLM(BaseLLM):
 
         src_img: image bytes, file path, Path, PIL.Image, data URL, or content-part dict.
         refs: optional list of context parts (text/images) prepended before source.
-        aspect_ratio/image_size: accepted for API compatibility, ignored (OpenRouter handles sizing).
+        aspect_ratio/image_size: sent as image_config, as for a render.
         Returns raw PNG bytes.
         """
         contents = []
@@ -569,12 +574,15 @@ class OpenRouterLLM(BaseLLM):
                 aspect_ratio=aspect_ratio, image_size=image_size or '2K')
 
         @retry_on_errors(max_retries=3, backoff_factor=2)
-        def _call():
+        def _call(effort: str):
             self.image_limiter.acquire()
             payload = {
+                **_reasoning(effort),
                 "model": self._model_name(self.image_model, suffix=False),
                 "modalities": ["image", "text"],
                 "messages": [{"role": "user", "content": contents}],
+                # Without it the edit comes back at 1K: a 2K panel was replaced by 768x1376 (WWIMF 001_06)
+                "image_config": {k: v for k, v in (('aspect_ratio', aspect_ratio), ('image_size', image_size)) if v},
                 # Vary the seed per edit for the same reason as the render
                 # path: a retry must be a new sample, not a near-duplicate.
                 "temperature": 0.25, "seed": self.seeds.next(), "top_p": 0.8,
@@ -587,7 +595,7 @@ class OpenRouterLLM(BaseLLM):
                 raise RuntimeError(f"Unexpected edit-image response format: {parse_err}") from parse_err
 
         try:
-            return _call()
+            return self._with_image_reasoning(_call)
         except Exception as e:
             if self.image_backend != "auto":
                 raise
@@ -630,8 +638,7 @@ class OpenRouterLLM(BaseLLM):
                 "temperature": 0.2,
                 "max_tokens": 32000,
             }
-            if getattr(self, 'reasoning_effort', ''):
-                payload["reasoning"] = {"effort": self.reasoning_effort}
+            payload.update(_reasoning(getattr(self, 'reasoning_effort', '')))
             if schema:
                 payload["response_format"] = {
                     "type": "json_schema",
@@ -755,35 +762,16 @@ class OpenRouterLLM(BaseLLM):
         video: video bytes/path/data-url/content-part dict, or list of multimodal items.
         refs: optional list of context items (text/images/videos).
         """
-        contents: list[dict] = []
-        for ref in refs or []:
-            if isinstance(ref, dict):
-                contents.append(ref)
-            elif isinstance(ref, str):
-                p = Path(ref)
-                if p.exists():
-                    mime = mimetypes.guess_type(str(p))[0] or ""
-                    media = "video" if mime.startswith("video/") else "image"
-                    contents.append(self._normalize_multimodal_part(p, media=media))
-                else:
-                    contents.append({"type": "text", "text": ref})
-            else:
-                contents.append(self._normalize_multimodal_part(ref, media="image"))
+        def part(item, media: str) -> dict:
+            if isinstance(item, str):
+                if item.startswith(("data:video/", "data:image/")):
+                    return self._to_video_part(item) if item.startswith("data:video/") else self._to_image_part(item)
+                media = "video" if (mimetypes.guess_type(item)[0] or "").startswith("video/") else "image"
+            return self._normalize_multimodal_part(item, media=media)
 
+        contents = [part(ref, "image") for ref in refs or []]
         if isinstance(video, list):
-            for item in video:
-                if isinstance(item, dict):
-                    contents.append(item)
-                elif isinstance(item, str):
-                    p = Path(item)
-                    if p.exists():
-                        mime = mimetypes.guess_type(str(p))[0] or ""
-                        media = "video" if mime.startswith("video/") else "image"
-                        contents.append(self._normalize_multimodal_part(p, media=media))
-                    else:
-                        contents.append({"type": "text", "text": item})
-                else:
-                    contents.append(self._to_video_part(item))
+            contents.extend(part(item, "video") for item in video)
         else:
             contents.append(self._to_video_part(video))
 

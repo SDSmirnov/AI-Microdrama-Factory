@@ -97,7 +97,7 @@ class MasterShotTests(Harness):
         self.assertIn("static", prompt.lower())
         self.assertIn("master", prompt.lower())  # declares its role
         self.assertNotIn("Voice:", prompt)       # no dialogue
-        self.assertIn("GEOMETRY", prompt)        # one spatial map line
+        self.assertIn("Landmarks (stable across every shot in this location): [doors].", prompt)
 
     def test_style_prohibitions_reach_the_prompt(self):
         animator = self.animator()

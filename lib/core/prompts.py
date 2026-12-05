@@ -33,6 +33,17 @@ POSTURE_CLASSES = (
     "action is not a wrong posture."
 )
 
+# Seated in a vehicle: Pass 1A, 2 and 3 all wrote Ruslan 'torso turned toward backseat, right elbow hooked on
+# seatback', and every render, filmed from the mirror, turned his seat round to fit the twist (Billionaire-fresh S1P4,
+# S1P8, S2P3). The car blocking turns a head at most vehicle_geometry.HEAD_TURN_MAX_DEG; panel_lint holds the text to it.
+CAR_SEATED = (
+    "SEATED IN A VEHICLE: a belted passenger keeps hips, torso and shoulders square in a seat that faces the hood, "
+    "so their chest faces the windshield. To look at someone beside or behind, only the head turns over the "
+    "shoulder, about 100° at most, and the eyes do the rest. Never a torso or body turned, rotated or twisted toward "
+    "the rear, never an arm draped or hooked over a seatback or headrest, never sitting sideways or turned round in "
+    "the seat. Hands rest on the lap, an armrest, the console, a door handle or the wheel."
+)
+
 # Blocking-sketch legend shared by room and car blocking: the mannequin's face and hair cap are direction
 # markers (render3d.shapes._head_template), never a look to copy.
 MANNEQUIN_LEGEND = (
@@ -62,14 +73,74 @@ def world_anchor(setting: str) -> str:
     return m[1].strip() if m else ''
 
 
+# Pass 2's orientation token (pass2_visual.md ACTOR line): `SIDE→gaze:Man,chest->Man,head->Man`. Image models do not
+# read it as "turned toward Man" (WWIMF S1P3 drew the Bride facing away from him), so prompts carry it in words.
+_PROFILE_WORDS = {'FRONTAL': 'face toward the camera', '3Q-FRONT': 'three-quarter toward the camera',
+                  'SIDE': 'in profile', '3Q-REAR': 'three-quarter from behind', 'BACK': 'back to the camera'}
+_ORIENTATION = re.compile(r'\b(FRONTAL|3Q-FRONT|SIDE|3Q-REAR|BACK)\s*→\s*gaze:\s*([^,\n]*?)\s*,\s*chest\s*->\s*'
+                          r'([^,\n]*?)\s*,\s*head\s*->\s*([^,\n]*?)\s*(?=,|$)', re.M)
+_ACTOR_LINE = re.compile(r'^([^:\n]+):\s*frame-(left|center|right)\b', re.M | re.I)
+_THIRDS = {'left': 0, 'center': 1, 'right': 2}
+
+
+def _side_toward(name: str, target: str, sides: dict[str, str]) -> str:
+    """'facing frame-right' when the visual's own ACTOR lines put the target in another third."""
+    if name in sides and target in sides and sides[name] != sides[target]:
+        return f"facing frame-{'right' if _THIRDS[sides[target]] > _THIRDS[sides[name]] else 'left'}"
+    return ''
+
+
+# an image model draws what a CONTEXT line says is out of frame
+_OFF_FRAME = re.compile(r'\b(?:out of (?:frame|shot|sight)|off[- ](?:frame|screen)|behind the camera'
+                        r'|below (?:the )?(?:(?:bottom|lower) (?:frame )?edge|frame(?: edge)?))\b', re.I)
+_CONTEXT_LINE = re.compile(r'^CONTEXT:(.*)(\n|$)', re.M)
+
+
+def _on_screen(m: re.Match) -> str:
+    kept = [c for c in re.split(r'(?<=[;.])\s+', m[1].strip()) if not _OFF_FRAME.search(c)]
+    return f"CONTEXT: {' '.join(kept).rstrip(';')}{m[2]}" if kept else ''
+
+
+def on_screen(visual: str) -> str:
+    """The visual without its CONTEXT clauses about what is out of frame."""
+    return _CONTEXT_LINE.sub(_on_screen, visual or '')
+
+
+def spell_orientation(visual: str, facings: dict[str, str] | None = None) -> str:
+    """Pass 2's PROFILE→gaze/chest/head tokens as words: how the face turns in frame (the computed blocking's
+    `facings`, else the PROFILE word and the side the target stands on in the same visual), whom body and head turn
+    to, whom the eyes are on. CONTEXT clauses about what is out of frame are dropped."""
+    facings = facings or {}
+    visual = on_screen(visual)
+    sides = {m[1].strip(): m[2].lower() for m in _ACTOR_LINE.finditer(visual)}
+
+    def line(m: re.Match) -> str:
+        actor = m.string[m.string.rfind('\n', 0, m.start()) + 1:m.start()].split(':', 1)[0].strip()
+        profile, gaze, chest, head = m[1], m[2].strip(), m[3].strip(), m[4].strip()
+        turn = next((f for n, f in facings.items() if actor == n or actor.startswith(f'{n}-')), '') or ', '.join(filter(None, [_PROFILE_WORDS[profile], _side_toward(actor, chest, sides)]))
+        if gaze == chest == head:
+            return f'{turn}, body and head turned toward {chest}, eyes on {gaze}'
+        return f'{turn}, body turned toward {chest}, head toward {head}, eyes on {gaze}'
+
+    return _ORIENTATION.sub(line, visual)
+
+
+def visual_facings(panel: dict) -> dict[str, str]:
+    """Name → frame facing `annotate` computed for each drawn actor."""
+    return {a['name']: f for a in (panel.get('state') or {}).get('actors', []) if (f := a.get('frame_facing'))}
+
+
 def actor_line(actor: dict, name: str) -> str:
-    """One in-frame actor as a prompt sentence; a missing field drops its clause."""
+    """One in-frame actor as a prompt sentence; a missing field drops its clause. A placed actor (`pos`) faces where
+    the blocking turned them: Pass 1A's chest and head directions would contradict it."""
+    authored = not actor.get('pos')
     return f"{name}: " + ', '.join(filter(None, [
         ' '.join(filter(None, [actor.get('pose'), actor.get('position')])),
+        actor.get('frame_facing'),
         actor.get('gaze_target') and f"looking at {actor['gaze_target']}",
         # stored directions already read "toward X" / "away from X"
-        actor.get('chest_direction') and f"body facing {actor['chest_direction']}",
-        actor.get('head_direction') and f"head facing {actor['head_direction']}",
+        authored and actor.get('chest_direction') and f"body facing {actor['chest_direction']}",
+        authored and actor.get('head_direction') and f"head facing {actor['head_direction']}",
     ])) + '.'
 
 
@@ -79,7 +150,7 @@ CUSTOM_PROMPTS_DIR = Path.cwd() / "custom_prompts"  # project-local overrides
 PROMPTING_DIR = _LIB_ROOT / "lib" / "prompting"   # library presets (always from code repo)
 
 PROMPT_FILES = ['style', 'casting', 'imagery', 'setting',
-                'screenplay', 'screenplay_episodes', 'qa',
+                'screenplay', 'screenplay_episodes', 'qa', 'qa_frame_scale',
                 'episode_type_pov', 'episode_type_transition',
                 'episode_type_arc_open', 'episode_type_arc_mid', 'episode_type_arc_close',
                 'episode_type_duel',
@@ -89,7 +160,7 @@ PROMPT_FILES = ['style', 'casting', 'imagery', 'setting',
                 'pass1_architecture', 'pass1a_state', 'pass1b_disposition', 'pass2_visual', 'pass3_motion_audio']
 
 
-def _video_max_seconds() -> int:
+def video_max_seconds() -> int:
     """The longest clip the video model accepts on our transport.
 
     Reference-to-video caps per model: grok-imagine-video-1.5 allows 15 s
@@ -109,7 +180,7 @@ def _substitute(text: str) -> str:
     """Fill the runtime placeholders a prompt file may carry."""
     return (text
             .replace("{target_language}", TARGET_LANGUAGE)
-            .replace("{{VIDEO_MAX_SECONDS}}", str(_video_max_seconds())))
+            .replace("{{VIDEO_MAX_SECONDS}}", str(video_max_seconds())))
 
 
 def _deep_merge(base: dict, override: dict) -> dict:
@@ -317,3 +388,9 @@ def scene_setting(scene: dict | None) -> str:
     what = f"This scene is {DETOUR_KINDS[kind]}. " if kind else ''
     return (f"SCENE SETTING — {what}{setting or 'The book setting, at that time.'} It overrides the book setting for "
             "era, place, dress, hair, technology and the rules of reality; everyone appears in their look of that time.")
+
+
+def scene_arc(scene: dict | None) -> str:
+    """scene_logline and turn_panel as one line; '' when absent."""
+    logline, turn = ((scene or {}).get('scene_logline') or '').strip(), (scene or {}).get('turn_panel')
+    return ' '.join(filter(None, [logline, f"The scene turns at P{turn}." if turn else '']))

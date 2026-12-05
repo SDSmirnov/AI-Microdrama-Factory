@@ -20,10 +20,27 @@ import re
 from dataclasses import dataclass
 
 from lib.animation.refs import RefBite  # noqa: F401 (re-export)
-from lib.core.prompts import scene_setting
-from lib.core.puppet import detect_pov_character
+from lib.core.prompts import on_screen, scene_arc, scene_setting
+from lib.core.utils import speaker_lines
+from lib.studio.positions import prop_holder
 
 logger = logging.getLogger(__name__)
+
+_POV_NAMED = re.compile(
+    r"(?:(?P<poss>[\w][\w\s'-]*?)\s*'s\s+POV"
+    r"|POV\s+from\s+(?P<frm>[\w][\w\s'-]*)"
+    r"|over[- ]the[- ]shoulder\s+of\s+(?P<ots>[\w][\w\s'-]*)"
+    r"|OTS\s+(?P<ots2>[\w][\w\s'-]*)"
+    r"|camera\s+behind\s+(?P<behind>[\w][\w\s'-]*))",
+    re.IGNORECASE,
+)
+
+
+def detect_pov_character(lights_and_camera: str, visual_start: str) -> str | None:
+    """The character behind the lens of a POV/OTS shot, or None (no such shot, or unnamed)."""
+    m = _POV_NAMED.search(f"{lights_and_camera} {visual_start}")
+    name = m and next(filter(None, m.groups()), None)
+    return name.strip() if name else None
 
 # Lens -> diagonal FOV degrees (full-frame ladder, cinematography standard).
 _FOV_LADDER = ((8, 180), (12, 135), (16, 107), (24, 84), (35, 63),
@@ -54,8 +71,8 @@ _SCALE_WORDS = {
 POSITIVE_PHOTO_LOCKS = (
     "PHOTOGRAPHIC REALISM (positive locks): true photographic texture — visible "
     "skin pores and a natural micro-expression range; clean, dry skin; real hair "
-    "movement; cloth with weight that wraps the body; one continuous take with a "
-    "real operator's small corrective motion; light obeys the geometry — bodies "
+    "movement; cloth with weight that wraps the body; one continuous take, the "
+    "camera making only the move CAMERA names; light obeys the geometry — bodies "
     "and objects occlude it consistently; art-directed film-grade color."
 )
 
@@ -64,16 +81,44 @@ POSITIVE_PHOTO_LOCKS = (
 POSITIVE_PHOTO_LOCKS_MULTISHOT = (
     "PHOTOGRAPHIC REALISM (positive locks): true photographic texture — visible "
     "skin pores and a natural micro-expression range; clean, dry skin; real hair "
-    "movement; cloth with weight that wraps the body; a real operator's small "
-    "corrective motion; light obeys the geometry — bodies and objects occlude "
-    "it consistently; art-directed film-grade color. Each shot is a separate "
-    "take with a real operator's small corrective motion, and the cuts between "
-    "shots are clean and motivated."
+    "movement; cloth with weight that wraps the body; light obeys the geometry — "
+    "bodies and objects occlude it consistently; art-directed film-grade color. "
+    "Each shot is a separate take, and the cuts between shots are clean and "
+    "motivated."
 )
 
+# CAMERA's first line, from Pass 1's movement_intent: "a real operator's small corrective motion" in every clip
+# and a handheld line in the style made wan-3.0 drift, orbit and pull back on 8 of 9 Doppelganger S1 panels,
+# the Static one included. A move turns or travels on one line; nothing else moves.
+CAMERA_MOVES = {
+    "Static": "none — a locked-off tripod: zero camera movement, zero zoom, zero pull-back, zero reframing for the "
+              "whole clip",
+    "Dolly-in": "{speed}dolly-in, straight toward the subject: no pull-back, no orbit",
+    "Dolly-out": "{speed}dolly-out, straight back from the subject: no orbit",
+    "Pan": "{speed}pan: the camera turns in place on a fixed tripod head; it does not travel or orbit",
+    "Tilt": "{speed}tilt: the camera turns up or down in place on a fixed tripod head; it does not travel",
+    "Truck": "{speed}lateral truck on a straight line, on the same side of the action: no orbit, no crossing the line",
+    "Pedestal": "{speed}pedestal: the camera rises or sinks straight up or down; it does not travel or orbit",
+    "Handheld-shake": "handheld: a real operator's small corrective motion around one fixed position; no travel, "
+                      "no zoom, no reframing",
+}
+_SPEEDS = {"Slow": "slow ", "Standard": "", "Burst": "quick "}
+
+
+def camera_move(panel: dict) -> str:
+    """'Camera move: …' for the panel's movement_intent; '' without one (a multi-shot clip lists its own)."""
+    intent = (panel.get("drama_requirements") or {}).get("movement_intent") or {}
+    move = CAMERA_MOVES.get(intent.get("type"))
+    if not move or len(panel.get("shots") or []) > 1:
+        return ""
+    move = move.format(speed=_SPEEDS.get(intent.get("dynamic_speed"), ""))
+    only = "no cut" if intent["type"] == "Static" else "the only camera move in the clip, no cut"
+    return f"Camera move: {move[0].upper()}{move[1:]}; {only}."
+
+# Pass 2 copies its template's placeholder brackets: '[MS] [53]mm [low-angle] cam@near exit-door' (WWIMF S2).
 _HEADER_RE = re.compile(
-    r"^(?:\[SCALE\]\s*)?\[?(?P<scale>[^\]\s]+)\]?\s+(?P<lens>\d{1,3})\s*mm\s+"
-    r"(?P<angle>\S+)\s+cam@\[?(?P<anchor>[^\]\s]+)\]?",
+    r"^(?:\[SCALE\]\s*)?\[?(?P<scale>[^\]\s]+)\]?\s+\[?(?P<lens>\d{1,3})\]?\s*mm\s+"
+    r"\[?(?P<angle>[^\]\s]+)\]?\s+cam@\s*(?:near\s+)?\[?(?P<anchor>[^\]\s]+)\]?",
     re.IGNORECASE,
 )
 _LIGHTING_LINE_RE = re.compile(r"^(LIGHT|BGD):\s", re.MULTILINE)
@@ -85,185 +130,31 @@ class VoiceBite:
     tag: str      # "<AUDIO_0>", "<AUDIO_1>", ... — empty on the OpenRouter route
     speaker: str  # ref-side character name for tag binding
     line: str     # spoken text
-    kind: str     # "dialogue" | "voiceover"
+    kind: str     # "dialogue" | "off_screen" (a speaker the clip does not show) | "voiceover"
     descriptor: str = ""  # prose voice steer (OpenRouter: bound to <IMAGE_N>)
 
 
-@dataclass
-class ActingBite:
-    """One in-frame character's acting contribution (Item 7b)."""
-    name: str       # ref-side character name
-    tag: str        # "<IMAGE_N>" the character's reference binds to
-    physical: str   # physical_vocabulary, word-capped
-    behavioral: str  # behavioral_signature, word-capped
-    state: str      # "pose: ... | position: ... | gaze: ..." from actor entry
-
-
-# Item 7b caps (words). Constant here so the budget is auditable in dumps.
-ACTING_PHYS_CAP = 35
-ACTING_BEH_CAP = 25
-ACTING_TOTAL_CAP = 120
-
-# Item 8a bounds (chars): keep the map compact enough for every clip prompt.
-_SPATIAL_COMPASS_CAP = 300
-# One disposition line = one SENTENCE (a whole spatial fact binding several
-# anchors), so this cap covers a full sentence, not a fragment of one.
-_SPATIAL_DISPO_CAP = 420
-
-
 def _words(text: str, cap: int) -> str:
-    out = (text or "").strip().split()
-    return " ".join(out[:cap])
+    """Whole sentences of text within cap words: a mid-sentence cut reads as a fragment."""
+    out, n = [], 0
+    for sentence in _split_sentences(text):
+        n += len(sentence.split())
+        if n > cap:
+            break
+        out.append(sentence)
+    return " ".join(out)
+
+
+# a walk in the motion: PHYSICS RULES names footfall only then
+_GAIT = re.compile(r"\b(?:gait|strid\w*|walk\w*|shuffl\w*|stagger\w*|pac(?:e|es|ing)|march\w*|strut\w*)\b", re.I)
 
 
 def _norm_name(name: str) -> str:
     return re.sub(r"[^a-z0-9а-я]", "", (name or "").lower().replace("ё", "е"))
 
 
-def build_acting(panel: dict, refs: list, character_info: dict) -> list:
-    """Item 7b consumption: one ActingBite per in-frame character.
-
-    Acting data flows from ref JSONs (character_info), never from panel
-    metadata. Priority: the dialogue speaker first (nick matched to the
-    character name, transliteration-aware via voices._norm), then ref order.
-    Empty acting fields -> clause omitted, logged once per run.
-    """
-    from lib.animation.voices import _norm  # deferred: voices imports us
-
-    ref_names = {b.name: b for b in (refs or []) if b.role == "character"}
-    if not ref_names:
-        return []
-    state_by_name = {}
-    for a in ((panel.get("state") or {}).get("actors") or []):
-        slug = a.get("visual_ref") or a.get("name", "")
-        if a.get("in_frame") and slug:
-            state_by_name.setdefault(slug, a)
-
-    dialogue = panel.get("dialogue", "") or ""
-    speaker_nicks = [h.split("(")[0].strip()
-                     for h, _ in _split_dialogue(dialogue) if h]
-
-    acting, missing = [], []
-    # speaker-first order: any ref whose name matches a dialogue nick
-    # (transliteration-aware: 'Ху' -> 'hu' matches Private-Hu)
-    def _order(name):
-        lat = _norm(name)
-        for i, nick in enumerate(speaker_nicks):
-            n = _norm(nick)
-            if n and (n in lat or lat in n):
-                return (0, i)
-        return (1, list(ref_names).index(name))
-    ordered = sorted(ref_names, key=_order)
-
-    total = 0
-    for name in ordered:
-        bite = ref_names[name]
-        info = (character_info or {}).get(name) or {}
-        phys = _words(info.get("physical_vocabulary"), ACTING_PHYS_CAP)
-        beh = _words(info.get("behavioral_signature"), ACTING_BEH_CAP)
-        if not phys and not beh:
-            missing.append(name)
-            continue
-        a = state_by_name.get(name) or {}
-        state = " | ".join(p for p in (
-            f"pose: {a.get('pose')}" if a.get('pose') else "",
-            f"position: {a.get('position')}" if a.get('position') else "",
-            f"gaze: {a.get('gaze_target')}" if a.get('gaze_target') else "",
-        ) if p)
-        w = len(phys.split()) + len(beh.split()) + len(state.split())
-        if total + w > ACTING_TOTAL_CAP:
-            logger.info("    ACTING word budget (%d) exhausted; later "
-                        "in-frame actor '%s' truncated.", ACTING_TOTAL_CAP, name)
-            left = ACTING_TOTAL_CAP - total
-            if left <= 0:
-                break
-            phys = _words(phys, max(0, left - len(state.split()) // 2))
-            w = len(phys.split()) + len(beh.split()) + len(state.split())
-            if w > ACTING_TOTAL_CAP - total:
-                beh = ""
-            w = len(phys.split()) + len(beh.split()) + len(state.split())
-            if w > ACTING_TOTAL_CAP - total:
-                state = ""
-            total += len(phys.split()) + len(beh.split()) + len(state.split())
-        else:
-            total += w
-        acting.append(ActingBite(name=name, tag=bite.tag,
-                                 physical=phys, behavioral=beh, state=state))
-    if missing:
-        logger.info("    Acting fields empty for %s — ACTING clause omitted "
-                    "(EYE LIFE default retained).", ", ".join(missing))
-    return acting
-
-
-def _acting_block(acting: list) -> str:
-    """ACTING text: per-character clause + fixed EYE LIFE default line."""
-    lines = []
-    for a in acting or []:
-        parts = []
-        if a.physical:
-            parts.append(a.physical)
-        if a.behavioral:
-            parts.append(a.behavioral)
-        if not parts:
-            continue
-        clause = "; ".join(parts)
-        if a.state:
-            clause = f"{clause}; current state — {a.state}"
-        lines.append(f"{a.name} ({a.tag}): {clause}")
-    eye = ("EYE LIFE (default for everyone): saccades every 1–2 s; blink "
-           "rate follows the emotional state of the shot; gaze holds the "
-           "stated subject with micro-refocus; catchlights stay alive even "
-           "in shadow. Character-specific eye behavior only via their "
-           "behavioral_signature above.")
-    return "\n".join(lines + [eye])
-
-
-def _variant_of(slug: str) -> str:
-    """View-variant token from a location ref slug: 'X-View-To-Entrance'
-    -> 'To-Entrance'; no '-view-' -> 'Primary'."""
-    m = re.search(r"-view-([a-z-]+)$", (slug or "").lower())
-    return (m.group(1) if m else "primary").title().replace("-", "-")
-
-
-def _compass_sentence(axes: str, variant: str) -> str:
-    """The axes sentence(s) that describe this camera view variant."""
-    axes = (axes or "").strip()
-    if not axes:
-        return ""
-    sentences = re.split(r"(?<=[.!?])\s+", axes)
-    if variant.lower() == "primary":
-        head = []
-        for s in sentences:  # base mapping until the first View- note
-            if re.search(r"View[-/ ]", s):
-                break
-            head.append(s)
-        if head:
-            return " ".join(head)
-    wanted = variant.lower().split("-")
-    hits = [s for s in sentences
-            if re.search(r"view[-/ \w]*" + r"[-/ ]".join(
-                map(re.escape, wanted)), s, re.I)]
-    if hits:
-        return " ".join(hits)
-    # Variant not spelled out in the axes prose: give the base mapping.
-    head = [s for s in sentences if not re.search(r"View[-/ ]", s)]
-    return " ".join(head) if head else axes[:_SPATIAL_COMPASS_CAP]
-
-
 def build_spatial_map(scene: dict, catalog) -> str:
-    """Item 8a: fixed geography block for every clip prompt of a scene.
-
-    From already-stored anchor JSONs only: compass line derived from the
-    view slug (camera side = the 180-degree boundary, per the anchor
-    JSON's axes), landmark list from anchor_points objects, one
-    disposition line per disposition SENTENCE (the sentence carries the
-    anchor), deduplicated by anchor name (first mention wins). Returns ""
-    (and logs once) when no anchor JSON is available — the block is then
-    omitted. Computed in memory; no metadata writes.
-
-    catalog: duck-typed lib.animation.refs._RefCatalog (.info slug->ref
-    JSON dict, .lookup(slug)).
-    """
+    """Item 8a: the scene's landmarks; a scene-wide compass or other panels' placements contradict the clip's own."""
     panels = sorted((scene or {}).get("panels", []),
                     key=lambda p: p.get("panel_index", 0))
     locations = [p.get("location_references") or [] for p in panels]
@@ -293,49 +184,9 @@ def build_spatial_map(scene: dict, catalog) -> str:
                     loc)
         return ""
 
-    ap = anchor["anchor_points"]
-    variant = _variant_of(loc)
-    compass = _compass_sentence(ap.get("axes"), variant)
-    compass = compass[:_SPATIAL_COMPASS_CAP].rstrip()
-    lines = [f"GEOMETRY — camera side (view {loc}) fixes the 180-degree "
-             f"line: {compass}"]
-
-    landmarks = ", ".join(f"[{o.get('id')}]" for o in ap.get("objects", [])
+    landmarks = ", ".join(f"[{o.get('id')}]" for o in anchor["anchor_points"].get("objects", [])
                           if o.get("id"))
-    if landmarks:
-        lines.append(f"Landmarks (stable across every shot in this "
-                     f"location): {landmarks}.")
-
-    # One line per disposition SENTENCE, never one per anchor.
-    #
-    # The disposition prose is one sentence per actor and each sentence binds
-    # SEVERAL anchors in one coherent spatial fact ("Lin-Wei-ming stands
-    # braced at [seaward-embrasure-lip] above [bluff-silhouette-south] with
-    # the T91 resting on [sandbag-crenellations-north]"). A paragraph with N
-    # anchors is therefore ONE fact, not N facts. Emitting a line per anchor
-    # forced the whole paragraph to be pasted N times (N identical copies of
-    # the same prose) because no fragment of it describes a single anchor on
-    # its own.
-    #
-    # The unit is the sentence; the anchors it introduces are listed as the
-    # line key. Dedup by anchor name is preserved (first mention wins, the
-    # baseline the scene is built from): a sentence that introduces no new
-    # anchor is skipped, so the map grows only where the geography is new.
-    seen, dispo_lines = set(), []
-    for p in panels:
-        text = (p.get("visual_disposition") or "").strip()
-        if not text:
-            continue
-        for sentence in _split_sentences(text):
-            names = re.findall(r"\[([^\[\]]+)\]", sentence)
-            fresh = [n for n in names if n not in seen]
-            if not fresh:
-                continue
-            seen.update(names)
-            key = ", ".join(f"[{n}]" for n in fresh)
-            dispo_lines.append(f"{key} — {_clip(sentence, _SPATIAL_DISPO_CAP)}")
-    lines.extend(dispo_lines)
-    return "\n".join(lines)
+    return f"Landmarks (stable across every shot in this location): {landmarks}." if landmarks else ""
 
 
 def _split_sentences(text: str) -> list:
@@ -344,14 +195,6 @@ def _split_sentences(text: str) -> list:
     hyphenated names ('Private-Hu') stay intact."""
     parts = re.split(r"(?<=[.!?])\s+", (text or "").strip())
     return [p.strip() for p in parts if p.strip()]
-
-
-def _clip(text: str, cap: int) -> str:
-    """Truncate at a word boundary, marking the cut with an ellipsis."""
-    text = (text or "").strip()
-    if len(text) <= cap:
-        return text
-    return text[:cap].rsplit(" ", 1)[0].rstrip() + "…"
 
 
 def _fov_for(lens_mm: int) -> int:
@@ -372,18 +215,8 @@ def _speaker_of(dialogue_line: str) -> str:
 
 
 def _split_dialogue(dialogue: str) -> list:
-    """Return [(speaker_raw, line_text)] one per non-empty line."""
-    out = []
-    for raw in (dialogue or "").splitlines():
-        raw = raw.strip()
-        if not raw:
-            continue
-        if ':' in raw:
-            head, text = raw.split(':', 1)
-            out.append((head.strip(), text.strip().strip('"')))
-        else:
-            out.append(("", raw))
-    return out
+    """Return [(speaker_raw, line_text)] one per spoken line (`utils.speaker_lines`)."""
+    return speaker_lines(dialogue)
 
 
 def _voice_tag_for(speaker: str, voices: list) -> str:
@@ -400,10 +233,7 @@ def _active_references(refs: list) -> str:
     lines = []
     for b in refs:
         if b.role == "first_frame":
-            lines.append(
-                f"{b.tag}: reference of the shot to open on — approximate its "
-                "framing, composition and content; it guides the opening like "
-                "the other references (it is not a pinned frame).")
+            lines.append(f"{b.tag}: first frame of the clip, match its framing, composition and content exactly.")
         elif b.role == "location":
             lines.append(
                 f"{b.tag} ({b.name}): {b.descriptor} — 100% matches the reference. "
@@ -416,47 +246,14 @@ def _active_references(refs: list) -> str:
     return "\n".join(lines)
 
 
-def _map_bodies(spatial_map: str) -> set:
-    """The disposition sentences a spatial map already states (the part after
-    the anchor key of each disposition line)."""
-    out = set()
-    for line in (spatial_map or "").splitlines():
-        if line.startswith("[") and " — " in line:
-            out.add(line.split(" — ", 1)[1])
-    return out
-
-
-def _drop_covered(disposition: str, spatial_map: str) -> str:
-    """Drop the sentences the spatial map already states verbatim.
-
-    The map is the scene-level baseline, built from the FIRST mention of
-    each anchor — so for the panel that provides that first mention, the
-    map already carries that panel's exact sentence. Pasting it again as the
-    panel's 'Disposition:' line is pure duplication inside one prompt.
-    """
-    disposition = (disposition or "").strip()
-    if not disposition or not spatial_map:
-        return disposition
-    covered = _map_bodies(spatial_map)
-    if not covered:
-        return disposition
-    kept = [s for s in _split_sentences(disposition) if s not in covered]
-    return " ".join(kept)
-
-
 def _spatial_blocking(prompt_data) -> str:
     lines = []
-    # Item 8a: the scene's spatial map is pasted verbatim as the first
-    # line, before the panel's own blocking — shared geography first.
+    # Item 8a: the scene's landmarks first, then the panel's own blocking.
     spatial_map = prompt_data.get("spatial_map") or ""
     if spatial_map:
         lines.append(spatial_map)
-    if prompt_data["header"]:
-        lines.append(prompt_data["vs_clean"])
-    else:
-        lines.append(prompt_data["visual_start"])
-    disposition = _drop_covered(
-        prompt_data["panel"].get("visual_disposition"), spatial_map)
+    lines.append(prompt_data["vs_clean"])  # LIGHT/BGD lines go to LIGHTING, parsed header or not
+    disposition = (prompt_data["panel"].get("visual_disposition") or "").strip()
     if disposition:
         lines.append(f"Disposition: {disposition}")
     anchors = prompt_data.get("anchor_refs") or []
@@ -481,23 +278,39 @@ def _optics(prompt_data) -> str:
     )
 
 
+_VOICE_SOUND = re.compile(r"\b(?:voice\w*|speech|speak\w*|whisper\w*|murmur\w*|talk\w*|dialogue|baritone|tenor|soprano|"
+                          r"vocal\w*|narrat\w*)\b", re.I)  # crowd chatter and laughter stay: ambience
+
+
+def ambient_sounds(panel: dict) -> str:
+    """sound_design minus any voice: a voice among the sounds is a second voice outside the speaker lock ('Quiet
+    velvety feminine voice', 'smooth male baritone': Billionaire S3P4, S1P2); the voice lines own speech."""
+    return ", ".join(x for x in re.split(r"\s*[,;]\s*", (panel.get("sound_design") or "").strip().rstrip('.'))
+                     if x and not _VOICE_SOUND.search(x))
+
+
 def _audio_block(panel: dict, voices: list) -> tuple:
     """(audio_text, speaker_names_in_order_or_None)"""
-    sound = (panel.get("sound_design") or "").strip().rstrip('.')
+    sound = ambient_sounds(panel)
     sound_line = (f"Background sounds: {sound}. SFX only. No music."
                   if sound else "Background sounds: ambient SFX only. No music.")
     lines = [sound_line]
     # Voice casting first (Item 5b OpenRouter route: prose descriptors, no
     # native <AUDIO_N> slots) — speaker lines below stay untouched.
     for v in voices:
-        if v.kind == "dialogue" and v.descriptor:
-            lines.append(f"Voice: {v.speaker}: {v.descriptor}")
+        if v.descriptor:
+            lines.append(f"Voice: {v.speaker or 'narrator'}: {v.descriptor}")
     speakers = []
+    away = {v.speaker for v in voices if v.kind == "off_screen"}
     for head, text in _split_dialogue(panel.get("dialogue", "")):
         tag = _voice_tag_for(head, voices)
         prefix = f"{tag} " if tag else ""
+        if head and _speaker_of(head) in away:
+            lines.append(f"{prefix}OFF-SCREEN VOICE ({_speaker_of(head)} speaks it, lips in frame do not move): {text}")
+            continue
         lines.append(f"{prefix}{head}: {text}" if head else text)
-        speakers.append(_speaker_of(head))
+        if head:  # else a continuation line, not another speaker
+            speakers.append(_speaker_of(head))
     vo = (panel.get("voiceover") or "").strip()
     vo_tags = [v for v in voices if v.kind == "voiceover"]
     if vo:
@@ -534,6 +347,20 @@ def clean_motion(text: str) -> str:
     return re.sub(r'\n{3,}', '\n\n', re.sub(r'[ \t]{2,}', ' ', _EDIT_NOTES.sub('', text or ''))).strip()
 
 
+_AMBIENT = re.compile(r'^[ \t]*AMBIENT:[ \t]*(.*?)[ \t]*$\n?', re.M)
+
+
+def without_ambient(text: str) -> str:
+    """The timed beats without Pass 3's AMBIENT note: among the beats it read as the shot's action, and the camera
+    went to it ('shadows of gates glide across the rear window glass' drove Billionaire S2P3 out through the glass)."""
+    return _AMBIENT.sub('', text).strip()
+
+
+def ambient(panel: dict) -> str:
+    """Pass 3's AMBIENT note, for the background block."""
+    return '; '.join(m.rstrip('.') for m in _AMBIENT.findall(clean_motion(panel.get('motion_prompt'))) if m)
+
+
 def _action_timing(panel: dict, duration: int) -> str:
     """ACTION TIMING — the beat sheet, as a shot list when the panel has
     several shots.
@@ -547,7 +374,7 @@ def _action_timing(panel: dict, duration: int) -> str:
     The motion_prompt is still appended - it carries the per-actor body
     mechanics that the shot list does not.
     """
-    motion = clean_motion(panel.get('motion_prompt'))
+    motion = without_ambient(clean_motion(panel.get('motion_prompt')))
     shot_list = _shot_list(panel, duration)
     if shot_list:
         return (
@@ -557,6 +384,26 @@ def _action_timing(panel: dict, duration: int) -> str:
         ).strip()
     return (f"{motion} "
             f"Complete the full action within the {duration}-second clip.")
+
+
+def background_motion(panel: dict) -> str:
+    """What each in-frame entity other than the focus does meanwhile (Pass 1A parallel_action): people and props
+    annotate put in frame (in_frame; a prop annotate never saw counts when someone drawn holds it); without it the
+    video model freezes them or invents a move."""
+    state = panel.get('state') or {}
+    focus = str(((panel.get('drama_requirements') or {}).get('focus_priority') or {}).get('primary_target') or '').lower()
+    drawn = {n for a in state.get('actors') or [] if a.get('in_frame') and (n := a.get('name'))}
+    motion = clean_motion(panel.get('motion_prompt')).lower()  # timed beats beat a 'meanwhile' line (S3P4)
+    people = [(a['name'], act) for a in state.get('actors') or [] if a.get('name') in drawn
+              and a['name'].lower() not in focus and a['name'].lower() not in motion
+              and (act := (a.get('parallel_action') or '').strip())]
+    things = [(p['name'], act) for p in state.get('props') or [] if p.get('name') and p['name'].lower() not in focus
+              and (act := (p.get('parallel_action') or '').strip())
+              and p.get('in_frame', prop_holder(state, p['name']) in drawn)]
+    lines = [f'- {name}: {act}' for name, act in people + things]
+    if bg := ambient(panel):
+        lines.append(f'- background, only where the first frame already shows it; the camera does not go to it: {bg}')
+    return '\n'.join(lines)
 
 
 def _positive_locks(panel: dict, refs: list, voices: list, speakers: list) -> str:
@@ -573,6 +420,12 @@ def _positive_locks(panel: dict, refs: list, voices: list, speakers: list) -> st
             "Every other visible person stays silent; their lips do not move."
             + (" This holds in EVERY shot of the clip."
                if len(panel.get("shots") or []) > 1 else ""))
+    elif any(v.kind == "off_screen" for v in voices):
+        locks.append("Lip lock: every line is spoken off-screen; no visible person's lips move.")
+    elif not any((panel.get(k) or "").strip() for k in ("dialogue", "voiceover")):
+        # nothing to say: an empty AUDIO left the model to invent speech (Doppelganger S1P8: an English line)
+        locks.append("Silence lock: nobody speaks in this clip, on screen or off; mouths stay closed except to "
+                     "breathe; no voices, whispers or narration in any language.")
     for b in refs:
         if b.role == "location":
             locks.append(
@@ -613,15 +466,33 @@ def emotion_range(beat) -> str:
     return f"{beat} — more than {edges[0]}; less than {edges[1]}" if edges else beat
 
 
+# a name after these is looked at, spoken to or placed by, not entering: 'head turned toward Manager',
+# 'gaze:General-Director', 'off-frame Chief-Accountant' (Doppelganger S1P5/P7/P9 sent the absent man's ref)
+_NOT_ENTERING = re.compile(r"(?:\b(?:toward|towards|to|at|onto|on|into|from|with|past|behind|beside|between|of|over"
+                           r"|under|near|by|facing|watching|eyeing|addressing|off-frame|off-screen)|gaze:|@)\s*$", re.I)
+
+
+def enters(name: str, panel: dict) -> bool:
+    """The clip lets an out-of-frame actor in: screen_directions say they enter, the end frame has their ACTOR
+    line, or the cleaned motion names them as one who acts. Not a word inside an anchor id ('cam@manager-chair'),
+    not a gaze or direction target, not an out-of-frame note."""
+    if any(d.startswith(f"{name} enters") for d in panel.get("screen_directions") or []):
+        return True
+    if re.search(rf"^{re.escape(name)}(?:-[\w-]+)?\s*:", on_screen(panel.get("visual_end")), re.M):
+        return True
+    motion = clean_motion(panel.get("motion_prompt"))
+    return any(not _NOT_ENTERING.search(motion[:m.start()])
+               for m in re.finditer(rf"(?<![\w@-]){re.escape(name)}(?![\w-])", motion, re.I))
+
+
 def off_screen(panel: dict) -> list:
     """Actors out of frame for the whole clip: not the POV/OTS source behind the lens (their hands or shoulder
-    may show), not anyone the motion or end frame names (they may enter)."""
+    may show), not anyone the clip lets in (`enters`)."""
     # the detector's capture runs on past the name ("POV from Oli's eyes" -> "Oli's eyes"): match its start
     pov = (detect_pov_character(panel.get("lights_and_camera") or "", panel.get("visual_start") or "") or "").lower()
-    moving = f"{clean_motion(panel.get('motion_prompt'))} {panel.get('visual_end') or ''}".lower()
     return [n for a in ((panel.get("state") or {}).get("actors") or [])
             if a.get("in_frame") is False and (n := (a.get("name") or "").strip())
-            and not re.match(rf"{re.escape(n.lower())}\b", pov) and n.lower() not in moving]
+            and not re.match(rf"{re.escape(n.lower())}\b", pov) and not enters(n, panel)]
 
 
 # ---------------------------------------------------------------------------
@@ -675,7 +546,16 @@ def _format_mode(panel: dict, duration: int) -> str:
             "clip."
         )
     bits.append("one continuous take, no cuts, no dissolves, no time jumps")
-    return f"{', '.join(bits)}. The action plays fully inside this single clip."
+    still = ((panel.get("drama_requirements") or {}).get("movement_intent") or {}).get("type") == "Static"
+    return (f"{', '.join(bits)}. The action plays fully inside this single clip. {HOLD_LIGHT}"
+            + (f" {ECU_HOLD}" if scale == "ECU" else "")
+            + (" The camera does not move: the first frame's framing is the last frame's." if still else ""))
+
+
+HOLD_LIGHT = ("The light keeps the first frame's exposure and colour temperature to the last frame: no darkening, "
+              "no shift toward dusk, unless the action itself changes the light.")
+ECU_HOLD = ("The frame holds the face from brow to chin for the whole clip: no pull-back, no zoom out; anything "
+            "below the chin stays out of frame and shows only as the head and face moving.")
 
 
 def _shot_list(panel: dict, duration: int) -> str:
@@ -760,10 +640,12 @@ def _physics_rules(panel: dict) -> str:
     named = [a.get("name") for a in actors if a.get("in_frame") and a.get("name")]
     if named:
         who = ", ".join(named)
+        # footfall and over-balance for people who do not walk asked for big moves (Billionaire S1: two seated in a car)
+        walk = "weight shifts, footfall, over-balance and recoil are visible" if _GAIT.search(
+            clean_motion(panel.get("motion_prompt"))) else "weight shifts are visible and small moves stay small"
         return (
             f"Real weight and grounded physics throughout: {who} move with "
-            "real inertia — weight shifts, footfall, over-balance and "
-            "recoil are visible. Any prop that is touched, picked up, "
+            f"real inertia — {walk}. Any prop that is touched, picked up, "
             "moved or leaned on responds with real mass: it shifts, "
             "settles, creaks or swings. Nothing floats, nothing slides "
             "weightlessly, no clipping through surfaces."
@@ -775,7 +657,11 @@ def _physics_rules(panel: dict) -> str:
     )
 
 
-def _location_map(panel: dict, spatial_map: str) -> str:
+_TRAVEL = re.compile(r"\[[\w-]+\]|\b(?:walk\w*|strid\w*|steps?|stepping|stepped|cross\w*|enter\w*|exit\w*|leav\w*|"
+                     r"climb\w*|run\w*|ran|rush\w*|approach\w*|gets? (?:in|out|up|down)|arriv\w*|follow\w*)\b", re.I)
+
+
+def _location_map(panel: dict) -> str:
     """LOCATION MAP — the MOVEMENT PATH through the shot.
 
     Higgsfield: "On the screen (STATIC FIXED CCTV of the yard by the
@@ -792,10 +678,18 @@ def _location_map(panel: dict, spatial_map: str) -> str:
     The path comes from motion_action: ACTION TIMING already carries
     motion_prompt, SPATIAL BLOCKING the geography.
     """
-    path = _drop_covered((panel.get("motion_action") or "").strip(), spatial_map)
+    away = off_screen(panel)
+    clauses = re.split(r"(?<=[.;])\s+", (panel.get("motion_action") or "").strip())  # one actor per clause
+    # travel only: an in-place move restated Pass 1's action beside ACTION TIMING's, with other numbers (Billionaire
+    # S1P2: 'turns his torso 45 degrees' where the clip opens turned 45° and pivots 15° more)
+    path = " ".join(c for c in clauses if c and _TRAVEL.search(c) and not any(c.startswith(n) for n in away))
     motion = panel.get("motion_prompt") or ""
     path = " ".join(s for s in _split_sentences(path) if s not in motion)
-    return f"Movement path: {path}" if path else ""
+    screen = " ".join(panel.get("screen_directions") or [])
+    return "\n".join(filter(None, [f"Movement path: {path}" if path else "", f"On screen: {screen}" if screen else ""]))
+
+
+STYLE_PREFIX_CHARS = 1400  # Higgsfield's whole STYLE PREFIX is ~800 chars
 
 
 def _style_prefix(prompts: dict) -> str:
@@ -818,7 +712,11 @@ def _style_prefix(prompts: dict) -> str:
     style = (prompts or {}).get("style", "") or ""
     if not style.strip():
         return ""
-    skip = ("FORMAT", "RESOLUTION", "ASPECT_RATIO")
+    # image-stage fields: a video model has its own; CAMERA is the CAMERA block's alone ('restrained handheld
+    # micro-movement for commuter chaos…' in the style's camera line drifted every Doppelganger S1 clip)
+    # FRAME_SAFETY and PANEL_GRID are the storyboard's; a LENS set fought OPTICS' one lens (Billionaire: 35/50/85/100mm
+    # beside a 172mm close-up)
+    skip = ("FORMAT", "RESOLUTION", "ASPECT_RATIO", "RENDER", "CAMERA", "LENS", "FRAME_SAFETY", "PANEL_GRID")
     lines = []
     for l in style.splitlines():
         s = l.strip()
@@ -828,44 +726,85 @@ def _style_prefix(prompts: dict) -> str:
         if head in skip:
             continue
         lines.append(s)
-    # Cap the length: Higgsfield's whole STYLE PREFIX is ~800 chars.
     out = " ".join(lines)
-    if len(out) > 1400:
-        out = out[:1400].rsplit(" ", 1)[0] + "."
+    if len(out) > STYLE_PREFIX_CHARS:  # whole sentences: a cut word read 'tactile.' (Doppelganger S1)
+        kept = []
+        for sentence in _split_sentences(out):
+            if len(" ".join(kept + [sentence])) > STYLE_PREFIX_CHARS:
+                break
+            kept.append(sentence)
+        out = " ".join(kept)
     return out
+
+
+# 1 = clips carry no off-screen voiceover (it is dubbed separately: `tts` / `dub`); dialogue stays.
+NO_VOICEOVER_ENV = 'NO_VOICEOVER'
+
+
+def _without_voiceover(panel: dict, voices: list = ()) -> tuple:
+    """(panel, voices) minus the voiceover and its voice when NO_VOICEOVER=1."""
+    if os.getenv(NO_VOICEOVER_ENV) != '1':
+        return panel, list(voices)
+    return {**panel, 'voiceover': ''}, [v for v in voices if v.kind != 'voiceover']
+
+
+def simple_video_prompt(panel: dict, speech: str) -> str:
+    """The original x.ai prompt (VIDEO_PROMPT_SIMPLE=1, simple-prompt.txt): prohibitions, fixed genre and lens, the
+    panel's start frame, camera, intent and motion, and `speech` (voices.simple_speech: speakers named as START
+    names them, with frame side and voice; else the silence line)."""
+    from lib.animation.base import ANIMATION_PROHIBITIONS
+    intent = (panel.get('motion_intent') or '').strip()
+    return (
+        f"{ANIMATION_PROHIBITIONS}"
+        f"BACKGROUND SOUNDS: SFX ONLY, NO MUSIC\n\n"
+        f"VIDEO INSTRUCTIONS: Filming Action Movie. Smooth transition, high temporal consistency.\n"
+        f"STYLE: Hyper-realistic cinematic photography, shot on Arri Alexa Mini LF with 50mm lens.\n\n"
+        f"START: {panel.get('visual_start', '')}\n\n"
+        f"CAMERA: {panel.get('lights_and_camera', '')}\n\n"
+        + (f"MOTION INTENT: {intent}\n\n" if intent else '')
+        + f"ANIMATION: {clean_motion(panel.get('motion_prompt')) or 'Animate this.'}\n\n"
+        f"{speech}\n"
+    )
+
+
+def _scene_setup(scene: dict | None) -> str:
+    where = ((scene or {}).get('location') or '').strip()
+    parts = [p for p in (f"Scene at {where}." if where else '', scene_arc(scene)) if p]
+    return ' '.join(parts) + ' ' if parts else ''
 
 
 def build_video_prompt(panel: dict, refs: list, voices: list,
                        duration: int, anchor_refs=None,
-                       acting: list = None, spatial_map: str = None,
+                       spatial_map: str = None,
                        prompts: dict = None, scene: dict = None) -> str:
     """Build the structured Grok video prompt (plan Item 3, fixed block order).
 
     refs: RefBite list from lib.animation.refs.assemble_refs (tag order is
     consumed verbatim — the ACTIVE REFERENCES block binds <IMAGE_N> to the Nth
     entry). voices: VoiceBite list (Item 5b). duration: clip seconds.
-    acting: ActingBite list (Item 7b); omitted from the block when no
-    character bites exist. spatial_map: Item 8a per-scene geography block;
+    No ACTING block: Pass 3 writes each character's manner into motion_prompt (passes.manner_block); habits pasted
+    beside a finished motion fought it. spatial_map: Item 8a per-scene geography block;
     pasted verbatim as SPATIAL BLOCKING's first line when non-empty.
 
-    anchor_refs: optional override; when None the panel's own anchor_refs is
-    used (kept for the Item 8a spatial-map wiring).
+    anchor_refs: optional override; when None the panel's own anchor_refs, else
+    its state's (Pass 1A writes them there).
     prompts: optional prompt bundle; used for the STYLE PREFIX block.
     scene: optional; a detour or a scene with its own setting gets a SETTING block instead of the AI_ERA_LOCK guard.
+    NO_VOICEOVER=1 drops the panel's voiceover and its voice; dialogue stays.
     """
-    panel = panel or {}
+    panel, voices = _without_voiceover(panel or {}, voices or [])
     vs = (panel.get("visual_start") or "").strip()
     header = _parse_header(vs)
     vs_clean = "\n".join(
         l for l in vs.splitlines() if not _LIGHTING_LINE_RE.match(l))
     if anchor_refs is None:
-        anchor_refs = panel.get("anchor_refs")
+        anchor_refs = panel.get("anchor_refs") or (panel.get("state") or {}).get("anchor_refs")
     pd = {"panel": panel, "visual_start": vs, "header": header, "vs_clean": vs_clean,
           "anchor_refs": anchor_refs, "spatial_map": spatial_map}
-    audio_text, speakers = _audio_block(panel, voices or [])
+    audio_text, speakers = _audio_block(panel, voices)
 
     dialogue_present = bool((panel.get("dialogue") or "").strip())
-    lock_text = _positive_locks(panel, refs, voices or [],
+    lock_text = _positive_locks(panel, refs, voices,
                                 speakers if dialogue_present else [])
     lighting_lines = re.findall(r"^(?:LIGHT|BGD):[^\n]*", vs, re.MULTILINE)
     lighting_text = "\n".join(lighting_lines) if lighting_lines \
@@ -874,7 +813,7 @@ def build_video_prompt(panel: dict, refs: list, voices: list,
     setting = scene_setting(scene)
     era = '' if setting else os.getenv('AI_ERA_LOCK', '').strip()  # Item 10b: era-drift guard
     style_prefix = _style_prefix(prompts)
-    location_map = _location_map(panel, spatial_map)
+    location_map = _location_map(panel)
     blocks = []
     if style_prefix:
         # Higgsfield puts STYLE first, as a PREFIX: it primes the model to
@@ -882,6 +821,7 @@ def build_video_prompt(panel: dict, refs: list, voices: list,
         blocks.append(("STYLE PREFIX", style_prefix))
     blocks += [
         ("SCENE CONTEXT",
+         _scene_setup(scene) +
          f"This shot: {(panel.get('motion_intent') or '').strip()} "
          f"({emotion_range(panel.get('emotional_beat'))})".rstrip()
          + (f" {era}" if era else "")),
@@ -892,18 +832,14 @@ def build_video_prompt(panel: dict, refs: list, voices: list,
         # The MOVEMENT PATH, which SPATIAL BLOCKING does not carry.
         blocks.append(("LOCATION MAP", location_map))
     blocks.append(("SPATIAL BLOCKING", _spatial_blocking(pd)))
-    if any(b.role == "character" for b in (refs or [])) and (
-            acting or ((panel.get("state") or {}).get("actors") or [])):
-        # Item 7b: present whenever in-frame characters exist; EYE LIFE is
-        # part of the block and survives missing acting data. Character-less
-        # panels (empty locations) skip the block entirely.
-        blocks.append(("ACTING", _acting_block(acting or [])))
     blocks += [
         ("OPTICS", _optics(pd)),
-        ("CAMERA", (panel.get("lights_and_camera") or "").strip()
-                   or "follow the framing in the shot description"),
+        ("CAMERA", "\n".join(filter(None, [camera_move(panel), (panel.get("lights_and_camera") or "").strip()
+                                             or "follow the framing in the shot description"]))),
         ("FORMAT MODE", _format_mode(panel, duration)),
         ("ACTION TIMING", _action_timing(panel, duration)),
+        *([("BACKGROUND MOTION", f"Meanwhile, in place, without leaving their spots:\n{bg}")]
+          if (bg := background_motion(panel)) else []),
         ("PHYSICS RULES", _physics_rules(panel)),
         ("MOTION CADENCE",
          _motion_cadence(duration, multi_shot=len(panel.get("shots") or []) > 1)),

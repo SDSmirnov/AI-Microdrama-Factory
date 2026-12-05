@@ -19,8 +19,14 @@ _ARC_TYPES = {'arc_open', 'arc_mid', 'arc_close'}
 
 DETOUR_RULE = (
     "SETTING AND DETOURS: a scene is one setting — one place, one time, one reality. Any change of setting starts a new "
-    "scene. A passage shown as events outside the story's present is a detour, its own scene, never panels inside a "
-    "present scene: detour = flashback (an earlier time, a recalled scene), foresight (a future: a premonition, a "
+    "scene. A scene is set where its people are, in the innermost place that holds them: Jack and Rose in a car in "
+    "the cargo hold of a ship at sea are in the car (location the car's reference; the hold, the ship and the sea are "
+    "what its windows show, what is heard and how it moves). People riding a vehicle stay in its scene while it "
+    "passes a station, platform, tunnel, bridge or street: those are window views, and someone out there — a drunk "
+    "shouting on the platform the train leaves — is seen and heard through the window, from inside, never a scene of "
+    "their own while the passage follows the riders or their vehicle. A scene at a place outside the vehicle needs "
+    "the passage to leave the riders: they get out, or it follows someone else with no rider in it. A passage shown as events outside the story's present is a detour, its own "
+    "scene, never panels inside a present scene: detour = flashback (an earlier time, a recalled scene), foresight (a future: a premonition, a "
     "prophecy, a plan played out) or vision (a dream, a fantasy, a hallucination); location = the reference of the "
     "place where it happens (from the references below; '' when none fits); setting = its world when it differs from "
     "the book's (era or year, place, technology, dress, rules of reality), else ''; transition_in \"new_location\"; "
@@ -276,14 +282,14 @@ def analyze_episodes_master(text: str, prompts: dict, config: dict, llm: BaseLLM
     )
     screenplay = canonical_people(_clamp_panel_counts(llm.make_json(prompt, schema), panel_count_options),
                                   character_info or {})
-    issues = ledger.screenplay_issues(screenplay or {})
+    issues = ledger.screenplay_issues(screenplay or {}, character_info)
     if not issues:
         return screenplay
     for issue in issues:
         logger.warning(f"  ⚠️  Continuity: {issue}")
     retry = llm.make_json(f"{prompt}\n\n{ledger.issues_block(issues)}", schema)
     retry = retry and canonical_people(_clamp_panel_counts(retry, panel_count_options), character_info or {})
-    left = ledger.screenplay_issues(retry or {})
+    left = ledger.screenplay_issues(retry or {}, character_info)
     if retry and len(left) < len(issues):
         logger.info(f"  🔁 Screenplay retry: {len(issues)} → {len(left)} continuity issue(s)")
         return retry

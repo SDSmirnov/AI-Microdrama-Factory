@@ -1,6 +1,7 @@
 """Shared render task runner and scene loading."""
 import json
 import logging
+import sys
 from concurrent.futures import ThreadPoolExecutor
 
 from lib.core.project import Project
@@ -51,6 +52,18 @@ def _load_scenes(project: Project) -> list:
         except Exception as e:
             logger.warning(f"  ⚠️  Could not read {json_path}: {e}")
     return scenes
+
+
+def unrendered_views(scenes: list, project: Project) -> list[str]:
+    """location_references with a JSON but no PNG: known_refs would drop them silently."""
+    names = dict.fromkeys(r for s in scenes for p in s.get('panels', []) for r in p.get('location_references') or [])
+    return [n for n in names if (ref := match_ref(n, project.character_info)) and ref not in project.character_images]
+
+
+def require_rendered_views(scenes: list, project: Project) -> None:
+    if missing := unrendered_views(scenes, project):
+        logger.error(f"❌ Location views without a PNG: {', '.join(missing)}. Run `make room-views VIEWS=used` first.")
+        sys.exit(2)
 
 
 def known_refs(names: list[str], images: dict) -> list[str]:

@@ -8,9 +8,9 @@ from typing import Optional
 from PIL import Image
 
 from lib.core.project import Project
-from lib.core.prompts import NO_LABEL_TEXT, actor_line, scene_setting
+from lib.core.prompts import NO_LABEL_TEXT, actor_line, scene_setting, spell_orientation, visual_facings
 from lib.core.schemas import GRID_QA_SCHEMA
-from lib.core.utils import grid_dims, has_grid, pad_to_ar, panel_boxes
+from lib.core.utils import atomic_write, grid_dims, has_grid, pad_to_ar, panel_boxes
 from lib.llm.base import BaseLLM
 from lib.studio.artist.render_utils import _load_scenes, _ref_label, _run_render_tasks, known_refs
 
@@ -75,7 +75,7 @@ def _build_grid_prompt(scene: dict, prompts: dict, config: dict) -> str:
         actors_line = ' '.join(actors_info)
         prompt += f"  Actors: {actors_line}\n"
 
-        prompt += f"  Visual: {p.get('visual_start', p.get('visual_end', ''))}\n"
+        prompt += f"  Visual: {spell_orientation(p.get('visual_start', p.get('visual_end', '')), visual_facings(p))}\n"
         if p.get('visual_disposition'):
             prompt += f"  Disposition: {p['visual_disposition']}\n"
         if 'lights_and_camera' in p:
@@ -227,7 +227,7 @@ def _render_single_grid(scene: dict, scene_id: int, prompts: dict, config: dict,
                 f"  🔄 Scene {scene_id} grid QA failed attempt {attempt + 1}/{_MAX_GRID_RETRIES}: {reason}"
             )
         if img_bytes:
-            path_combined.write_bytes(img_bytes)
+            atomic_write(path_combined, img_bytes)
             logger.info(f"    ✅ Saved {path_combined}")
         else:
             logger.error(f"    ❌ All attempts failed for scene {scene_id}")

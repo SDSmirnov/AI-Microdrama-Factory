@@ -5,6 +5,8 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+from PIL import Image
+
 from lib.studio.render3d.scene import Scene
 
 ENTRY = Path(__file__).with_name('_blender_entry.py')
@@ -38,3 +40,18 @@ class BlenderEngine:
         missing = [str(out) for _, out in jobs if not Path(out).exists() or not Path(out).stat().st_size]
         if missing:
             raise RuntimeError(f'blender produced no image for {missing[:3]}')
+        for scene, out in jobs:
+            _lay_glass(scene, Path(out))
+
+
+def _lay_glass(scene: Scene, out: Path) -> None:
+    """Lay the entry's glass pass (glass alone, holdout elsewhere) over the sketch at the panes' opacity."""
+    glass = out.with_suffix('.glass.png')
+    if not glass.exists():
+        return
+    opacity = min((m.opacity for m in scene.meshes if m.opacity < 1), default=1.0)
+    with Image.open(out) as base, Image.open(glass) as pane:
+        pane = pane.convert('RGBA')
+        pane.putalpha(pane.getchannel('A').point(lambda a: round(a * opacity)))
+        Image.alpha_composite(base.convert('RGBA'), pane).convert('RGB').save(out)
+    glass.unlink()

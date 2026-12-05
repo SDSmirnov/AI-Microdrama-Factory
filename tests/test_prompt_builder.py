@@ -6,15 +6,17 @@ locks plus the hard prohibition text (restored 2026-11-11 on real-clip
 evidence); no hardcoded genre/lens; legacy prose visual_start builds too
 (no OPTICS).
 """
+import os
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from lib.animation.refs import RefBite
 from lib.animation.prompt_builder import (
-    POSITIVE_PHOTO_LOCKS, VoiceBite, build_video_prompt,
+    POSITIVE_PHOTO_LOCKS, VoiceBite, build_video_prompt, detect_pov_character,
 )
 
 
@@ -73,10 +75,9 @@ class ReferenceBindingTests(unittest.TestCase):
     def test_active_references_lists_every_bite(self):
         prompt = build_video_prompt(_panel(), _bites(), [], 6)
         self.assertIn("<IMAGE_0>", prompt)
-        # Probe 3b (2026-11-10): input_references[0] is guidance, not a pinned
-        # frame — the prompt must not claim frame-exact ground truth.
+        # 85610bf: <IMAGE_0> is the clip's first frame, held exactly (was 'approximate': Probe 3b, 2026-11-10)
         self.assertNotIn("ground truth", prompt)
-        self.assertIn("approximate its framing", prompt)
+        self.assertIn("first frame of the clip, match its framing, composition and content exactly", prompt)
         self.assertIn("<IMAGE_1> (Mansion-Hall-View-From-Entrance", prompt)
         self.assertIn("<IMAGE_2> (Groom", prompt)
         self.assertIn("Groom in black tuxedo", prompt)
@@ -87,6 +88,11 @@ class ReferenceBindingTests(unittest.TestCase):
                                    anchor_refs=["stairs", "main-doors"])
         self.assertIn("Reporter at courtyard-center facing the mansion.", prompt)
         self.assertIn("stairs", prompt.split("SPATIAL BLOCKING:")[1].split("OPTICS:")[0])
+
+    def test_state_anchor_refs_lock_the_anchors(self):
+        panel = {**_panel(), "anchor_refs": [], "state": {"anchor_refs": ["central-carpet"]}}
+        spatial = build_video_prompt(panel, _bites(), [], 6).split("SPATIAL BLOCKING:")[1].split("OPTICS:")[0]
+        self.assertIn("Locked in place for the entire shot, do not shift: central-carpet.", spatial)
 
     def test_light_and_bgd_lines_live_in_lighting_not_spatial(self):
         prompt = build_video_prompt(_panel(), _bites(), [], 6)
@@ -156,6 +162,26 @@ class AudioTests(unittest.TestCase):
         self.assertIn("lips do not move", prompt)
         self.assertIn("Just play your part.", prompt)
 
+    def test_no_voiceover_env_drops_voiceover_keeps_dialogue(self):
+        voices = [VoiceBite("<AUDIO_0>", "", "Just play your part.", "voiceover", descriptor="low female voice")]
+        panel = _panel(dialogue="Groom: You came.", voiceover="Just play your part.")
+        with mock.patch.dict(os.environ, {"NO_VOICEOVER": "1"}):
+            prompt = build_video_prompt(panel, _bites(), voices, 6)
+        self.assertNotIn("Just play your part.", prompt)
+        self.assertNotIn("low female voice", prompt)
+        self.assertNotIn("VOICE OVER", prompt)
+        self.assertIn("Groom: You came.", prompt)
+        self.assertEqual(panel["voiceover"], "Just play your part.")  # caller's panel untouched
+
+    def test_no_voiceover_env_simple_prompt(self):
+        from lib.animation.prompt_builder import _without_voiceover, simple_video_prompt
+        from lib.animation.voices import SILENCE, simple_speech
+        with mock.patch.dict(os.environ, {"NO_VOICEOVER": "1"}):
+            panel, _ = _without_voiceover({"voiceover": "Too late."})
+            prompt = simple_video_prompt(panel, simple_speech(panel))
+        self.assertNotIn("Too late.", prompt)
+        self.assertIn(SILENCE, prompt)
+
     def test_speaker_count_lock(self):
         prompt = build_video_prompt(_panel(dialogue="Reporter: Hello.\nGroom: Hi."),
                                     _bites(), [], 6)
@@ -188,6 +214,23 @@ class PositiveLocksTests(unittest.TestCase):
         self.assertNotIn("Filming Action Movie", prompt)
         self.assertNotIn("Arri Alexa", prompt)
         self.assertNotIn("ANIMATION_PROHIBITIONS", prompt)
+
+
+class PovCharacterTests(unittest.TestCase):
+    def test_named_sources(self):
+        for text, name in (("Groom's POV down the stairs", "Groom"),
+                           ("POV from Reporter", "Reporter"),
+                           ("over-the-shoulder of Bride", "Bride"),
+                           ("OTS Groom, 50mm", "Groom"),
+                           ("camera behind Bride", "Bride")):
+            self.assertEqual(detect_pov_character(text, ""), name, text)
+
+    def test_visual_start_is_searched(self):
+        self.assertEqual(detect_pov_character("MS, 50mm", "POV from Groom"), "Groom")
+
+    def test_unnamed_or_none(self):
+        self.assertIsNone(detect_pov_character("subjective camera, point-of-view", ""))
+        self.assertIsNone(detect_pov_character("", ""))
 
 
 class HardProhibitionsTests(unittest.TestCase):

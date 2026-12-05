@@ -133,6 +133,16 @@ class CanonicalTests(unittest.TestCase):
         canonical_panel_refs(merged, self.refs)
         self.assertEqual(merged['panels'][0]['references'], ['Hideo', 'Toryumon-Reyden-Wounded'])
 
+    def test_only_the_opening_look_of_an_in_frame_actor(self):
+        def refs_for(look):
+            merged = {'panels': [{'references': ['Toryumon-Reyden', 'Toryumon-Reyden-Wounded', 'Hideo'],
+                                  'location_references': [], 'state': {'actors': [
+                                      {'name': 'Toryumon-Reyden', 'visual_ref': look, 'in_frame': True}]}}]}
+            canonical_panel_refs(merged, self.refs)
+            return merged['panels'][0]['references']
+        self.assertEqual(refs_for('Toryumon-Reyden'), ['Toryumon-Reyden', 'Hideo'])
+        self.assertEqual(refs_for('Toryumon-Reyden-Wounded'), ['Toryumon-Reyden-Wounded', 'Hideo'])
+
     def test_focus_targets_become_refs(self):
         """Blocking finds a shot's subject by actor name: 'Невеста' framed whoever was listed first."""
         p1 = {'panels': [{'drama_requirements': {'focus_priority': {

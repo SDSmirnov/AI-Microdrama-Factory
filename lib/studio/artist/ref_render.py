@@ -7,7 +7,7 @@ from PIL import Image
 
 from lib.core.project import Project
 from lib.core.prompts import NO_LABEL_TEXT
-from lib.core.utils import atomic_write, safe_name
+from lib.core.utils import atomic_write, ref_jsons, safe_name
 from lib.llm.base import BaseLLM
 from lib.studio.artist.anchor_prompt import _anchor_visibility_block, _load_entrance_anchor_points
 from lib.studio.artist.view_catalog import (
@@ -271,7 +271,7 @@ def _render_single_ref(char: dict, config: dict, project: Project, llm: BaseLLM,
         img_bytes = llm.make_image(prompt_text, refs=refs, aspect_ratio=ref_aspect, image_size="1K")
         if img_bytes:
             target_path.parent.mkdir(parents=True, exist_ok=True)
-            target_path.write_bytes(img_bytes)
+            atomic_write(target_path, img_bytes)
             if output_path is None:
                 project.character_images[name] = str(png_path)
             logger.info(f"    ✅ Saved {target_path}")
@@ -310,19 +310,17 @@ def _topo_sort_refs(to_render: list) -> list:
 
 
 def render_character_refs(prompts: dict, config: dict, llm: BaseLLM, project: Project,
-                          entrance_views_only: bool = False, no_rooms: bool = False,
+                          no_rooms: bool = False,
                           types: set[str] | None = None):
     """Render missing character reference portraits from ref_dir/*.json.
 
-    entrance_views_only limits room refs to the two entrance-axis views; it is
-    used before anchors exist so derived views are not rendered twice.
     no_rooms leaves Room and Outdoor views to room-views: its truth chain renders them from sketches
     and QA-gates them; a render here would skip both.
     """
     logger.info("\n🎭 RENDER REFS: Generating missing character reference portraits...")
 
     to_render = []
-    for json_path in project.ref_dir.glob("*.json"):
+    for json_path in ref_jsons(project.ref_dir):
         try:
             char = json.loads(json_path.read_text(encoding='utf-8'))
             name = char.get('name', '')
@@ -332,12 +330,6 @@ def render_character_refs(prompts: dict, config: dict, llm: BaseLLM, project: Pr
                 continue
             if types and char.get('type') not in types:
                 continue
-            if entrance_views_only and char.get('type') == 'Room':
-                suffix = next(
-                    (s for s, _ in _ROOM_VIEWS if name.endswith(f'-{s}')), None
-                )
-                if suffix and suffix not in ('View-From-Entrance', 'View-To-Entrance'):
-                    continue
             png_missing = not (project.ref_dir / f"{safe_name(name)}.png").exists()
             if png_missing or char.get('needs_regenerate'):
                 to_render.append((char, json_path))
@@ -356,7 +348,7 @@ def render_character_refs(prompts: dict, config: dict, llm: BaseLLM, project: Pr
             failed.append(c.get('name', '?'))
         elif c.get('needs_regenerate'):
             c.pop('needs_regenerate')
-            atomic_write(json_path, json.dumps(c, indent=2))
+            atomic_write(json_path, json.dumps(c, indent=2, ensure_ascii=False))
 
     if failed:
         logger.warning(f"  ⚠️  {len(failed)}/{len(to_render)} ref(s) failed to render: {failed}. Run 'python cli.py refs' to retry.")

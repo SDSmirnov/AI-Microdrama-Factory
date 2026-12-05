@@ -7,7 +7,7 @@ over OpenRouter's REST API), so it needs only OPENROUTER_API_KEY.
 
 Prompt path (Item 3): shared structured builder; refs come from the Item 2
 assembler on this animator's own project context. The old raw-dict prompt
-(_build_prompt with ANIMATION_PROHIBITIONS / hardcoded genre+lens) is gone here.
+(ANIMATION_PROHIBITIONS / hardcoded genre+lens) is sent only with VIDEO_PROMPT_SIMPLE=1.
 """
 import hashlib
 import json
@@ -24,8 +24,9 @@ from typing import Optional
 from lib.animation.base import BaseAnimator, clip_path_for_panel, log_take, save_prompt
 from lib.animation.capabilities import caps_for, default_video_model, plan_clip
 from lib.animation.refs import RefBite, assemble_refs, default_max_refs
-from lib.animation.prompt_builder import build_acting, build_video_prompt
-from lib.animation.voices import resolve_voice
+from lib.animation.prompt_builder import _without_voiceover, build_video_prompt, simple_video_prompt
+from lib.animation.lean_prompt import LEAN, LEAN_ENV, lean_video_prompt
+from lib.animation.voices import resolve_voice, simple_speech
 from lib.llm import manual as manual_llm
 from lib.llm.openrouter import OpenRouterLLM, build_video_payload
 from lib.core.utils import atomic_write
@@ -53,6 +54,10 @@ MIN_DURATION, MAX_DURATION = 1, 15
 # probe confirms it (GROK-VIDEO-PLAN probe 2 / Item 4). Reversed panels always
 # skip the pin until the pilot verifies their _static/_end semantics.
 SEND_LAST_FRAME_ENV = 'AI_OPENROUTER_LAST_FRAME'
+
+# 1 = the request the x.ai provider sent before 3cb39d1: the old raw-field prompt
+# (prompt_builder.simple_video_prompt) and the first frame only, as image-to-video.
+SIMPLE_PROMPT_ENV = 'VIDEO_PROMPT_SIMPLE'
 
 # Item 9: identity stress-test action bank. Neutral, camera-readable
 # actions only — no weapon/safety-trigger vocabulary (the point is
@@ -114,6 +119,7 @@ class GrokOpenRouterAnimator(BaseAnimator):
         llm: OpenRouterLLM = None,
         dry: bool = None,
         prompts: dict = None,
+        simple_prompt: bool = None,
     ):
         model = model or default_video_model()
         self.llm = llm if llm is not None else OpenRouterLLM(
@@ -131,6 +137,7 @@ class GrokOpenRouterAnimator(BaseAnimator):
         # Prompt bundle (style/imagery/setting) for the STYLE PREFIX block.
         self.prompts = prompts or {}
         self._dry = os.getenv('DRY') == '1' if dry is None else dry
+        self._simple = os.getenv(SIMPLE_PROMPT_ENV) == '1' if simple_prompt is None else simple_prompt
         self._send_last_frame = os.getenv(SEND_LAST_FRAME_ENV) == '1'
         if self._send_last_frame:
             # Probe 2 (2026-11-10): OpenRouter 400 "the provider integration for
@@ -170,6 +177,8 @@ class GrokOpenRouterAnimator(BaseAnimator):
             logger.warning("⚠️  Image not found: %s, skipping", start_path)
             return None
         end_path = panels_dir / f"{scene_id:03d}_{panel_index:02d}_end.png"
+        if self._simple:
+            return self._prepare_simple(panel, start_path, end_path)
 
         max_refs = default_max_refs()
         bites: list[RefBite] = []
@@ -184,14 +193,11 @@ class GrokOpenRouterAnimator(BaseAnimator):
             bites = [first_bite] + [b for b in bites if b.role != 'first_frame']
             logger.debug("    first frame re-pinned from run_all path: %s", start_path)
 
-        duration = _clamp_duration(panel.get('duration', self.duration))
+        # plan_clip applies the reference-mode cap once it knows whether references go out
+        duration = _clamp_duration(panel.get('duration') or self.duration, self.model, using_references=False)
         # Item 5b (OpenRouter route): prose voice descriptors bound to
         # character <IMAGE_N> tags; empty list when nothing to resolve.
-        voices = resolve_voice(panel, bites)
-        # Item 7b: acting contributions from ref JSONs; empty list when the
-        # ref catalog carries none (EYE LIFE default still rendered).
-        acting = build_acting(panel, bites,
-                              getattr(self.project, 'character_info', {}) or {})
+        voices = resolve_voice(panel, bites, getattr(self.project, 'character_info', {}) or {})
         # Item 8a: per-(scene, location) spatial map, computed once per run
         # and pasted verbatim as SPATIAL BLOCKING's first line.
         smap = self._spatial_map(scene)
@@ -221,9 +227,14 @@ class GrokOpenRouterAnimator(BaseAnimator):
         if not plan["using_references"]:
             reference_images = []
         duration = plan["duration"]
-        prompt = build_video_prompt(panel, bites, voices, duration,
-                                    acting=acting, spatial_map=smap,
-                                    prompts=self.prompts, scene=scene)
+        if os.getenv(LEAN_ENV) == LEAN:  # VIDEO_PROMPT=lean: change, keep, speech; same references
+            voiced, _ = _without_voiceover(panel)
+            prompt = lean_video_prompt(voiced, bites, simple_speech(voiced, getattr(self.project, 'character_info', {}) or {}),
+                                       duration, scene, with_refs=plan["using_references"])
+        else:
+            prompt = build_video_prompt(panel, bites, voices, duration,
+                                        spatial_map=smap,
+                                        prompts=self.prompts, scene=scene)
 
         return {
             'start_path': start_path,
@@ -236,12 +247,33 @@ class GrokOpenRouterAnimator(BaseAnimator):
             'plan': plan,
         }
 
+    def _prepare_simple(self, panel: dict, start_path: Path, end_path: Path) -> dict:
+        """SIMPLE_PROMPT_ENV: the pre-3cb39d1 x.ai prompt and first frame, through OpenRouter."""
+        plan = plan_clip(model=self.model,
+                         requested_seconds=_clamp_duration(panel.get('duration') or self.duration,
+                                                           self.model, using_references=False),
+                         resolution=self.resolution, aspect_ratio=self.aspect_ratio,
+                         n_reference_images=0)
+        for note in plan["notes"]:
+            logger.info("    [p%02d] %s", int(panel['panel_index']), note)
+        voiced, _ = _without_voiceover(panel)  # NO_VOICEOVER=1: the voiceover goes to tts / dub
+        return {
+            'start_path': start_path,
+            'end_path': end_path if end_path.exists() else None,
+            'last_frame': None,
+            'reference_images': [],
+            'prompt': simple_video_prompt(voiced, simple_speech(voiced, getattr(self.project, 'character_info', {}) or {})),
+            'duration': plan["duration"],
+            'bites': [],
+            'plan': plan,
+        }
+
     def master_shot(self, scene: dict, panels_dir: Path,
                     out_dir: Path) -> Optional[Path]:
         """Item 8b: 2s wide static-camera reference clip of the scene
         arrangement. First frame (the scene's first panel still) + location
-        ref + in-frame character refs via the Item 2 assembler; one spatial
-        map line (the compass line); no dialogue, no acting. Skip-if-exists
+        ref + in-frame character refs via the Item 2 assembler; the scene's
+        landmark line; no dialogue, no acting. Skip-if-exists
         on re-run. DRY=1 dumps the prompt + payload instead of submitting.
         """
         scene_id = int(scene.get('scene_id', 0))
@@ -303,12 +335,8 @@ class GrokOpenRouterAnimator(BaseAnimator):
                              descriptor="")] + \
                     [b for b in bites if b.role != 'first_frame']
 
-        # One spatial map line: the GEOMETRY compass line of the scene map.
-        smap_lines = [l for l in self._spatial_map(scene).splitlines()
-                      if l.startswith('GEOMETRY')]
         prompt = build_video_prompt(master_panel, bites, [], 2,
-                                    spatial_map=smap_lines[0] if smap_lines
-                                    else None, prompts=self.prompts)
+                                    spatial_map=self._spatial_map(scene) or None, prompts=self.prompts)
         prep = {
             'start_path': start_path,
             'end_path': None,
@@ -583,11 +611,12 @@ class GrokOpenRouterAnimator(BaseAnimator):
             logger.info(f"[{index:02d}] ⏭️  Skipping: {out_path.name} already exists.")
             return out_path
 
+        duration = _clamp_duration(meta.get('duration') or self.duration, self.model, using_references=False)
         prep = {'start_path': start_path, 'end_path': end_path,
                 'last_frame': end_path if (end_path and self._send_last_frame
                                            and not meta.get('is_reversed')) else None,
-                'reference_images': [], 'prompt': build_video_prompt(meta, [], [], _clamp_duration(meta.get('duration', self.duration)), prompts=self.prompts),
-                'duration': _clamp_duration(meta.get('duration', self.duration)),
+                'reference_images': [], 'prompt': build_video_prompt(meta, [], [], duration, prompts=self.prompts),
+                'duration': duration,
                 'bites': []}
         if self._dry:
             scene_id = meta.get('scene_id') or 0

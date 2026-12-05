@@ -1,0 +1,239 @@
+{
+ "name": "minibus",
+ "match": [
+  "minibus",
+  "marshrutka",
+  "route taxi",
+  "fixed-route taxi",
+  "gazelle",
+  "маршрутк",
+  "газел"
+ ],
+ "description": "Passenger saloon of a minibus (marshrutka), 1.9 m wide, 3.6 m long from the partition behind the driver to the back wall, 1.85 m to the ceiling. 3 rows of forward-facing seats, 1+2 across, either side of an aisle, and a 4-seat bench across the back; 1 passenger door in the right wall; windows along both walls.",
+ "anchor_points": {
+  "axes": "x: image-left→image-right from the entrance; y: entrance→far wall; z: floor→ceiling (fraction of room height)",
+  "room_m": [
+   1.9,
+   3.6
+  ],
+  "room_height_m": 1.85,
+  "objects": [
+   {
+    "id": "cab-opening",
+    "label": "Cab opening",
+    "x": 0.3882,
+    "y": 0.0028,
+    "z": 0.527,
+    "width_x": 0.3684,
+    "depth_y": 0.0056,
+    "facing_degrees_y": 180,
+    "height_m": 1.95,
+    "notes": "Opening in the partition behind the driver's cab, at the head of the aisle.",
+    "opens": "none",
+    "leaf_state": "open"
+   },
+   {
+    "id": "sliding-door",
+    "label": "Sliding door",
+    "x": 0.9947,
+    "y": 0.2083,
+    "z": 0.527,
+    "width_x": 0.0105,
+    "depth_y": 0.3333,
+    "facing_degrees_y": 270,
+    "height_m": 1.95,
+    "notes": "Passenger door in the right wall, 1.2 m wide.",
+    "opens": "bifold",
+    "leaf_state": "closed"
+   },
+   {
+    "id": "row1-left-seat",
+    "label": "Row 1 left seat",
+    "x": 0.1118,
+    "y": 0.2292,
+    "z": 0.2838,
+    "width_x": 0.2237,
+    "depth_y": 0.125,
+    "facing_degrees_y": 0,
+    "height_m": 1.05,
+    "notes": "One forward-facing seat by the left wall, row 1 from the front."
+   },
+   {
+    "id": "row2-left-seat",
+    "label": "Row 2 left seat",
+    "x": 0.1118,
+    "y": 0.4375,
+    "z": 0.2838,
+    "width_x": 0.2237,
+    "depth_y": 0.125,
+    "facing_degrees_y": 0,
+    "height_m": 1.05,
+    "notes": "One forward-facing seat by the left wall, row 2 from the front."
+   },
+   {
+    "id": "row3-left-seat",
+    "label": "Row 3 left seat",
+    "x": 0.1118,
+    "y": 0.6458,
+    "z": 0.2838,
+    "width_x": 0.2237,
+    "depth_y": 0.125,
+    "facing_degrees_y": 0,
+    "height_m": 1.05,
+    "notes": "One forward-facing seat by the left wall, row 3 from the front."
+   },
+   {
+    "id": "row3-right-seats",
+    "label": "Row 3 right seats",
+    "x": 0.7763,
+    "y": 0.6458,
+    "z": 0.2838,
+    "width_x": 0.4474,
+    "depth_y": 0.125,
+    "facing_degrees_y": 0,
+    "height_m": 1.05,
+    "notes": "Two forward-facing seats by the right wall, row 3 from the front."
+   },
+   {
+    "id": "rear-bench",
+    "label": "Rear bench",
+    "x": 0.5,
+    "y": 0.9236,
+    "z": 0.2838,
+    "width_x": 1.0,
+    "depth_y": 0.125,
+    "facing_degrees_y": 0,
+    "height_m": 1.05,
+    "notes": "Four-seat bench across the back wall, facing forward."
+   },
+   {
+    "id": "left-window-band",
+    "label": "Left window band",
+    "x": 0.0053,
+    "y": 0.5556,
+    "z": 0.7297,
+    "width_x": 0.0105,
+    "depth_y": 0.7778,
+    "facing_degrees_y": -1,
+    "height_m": 0.8,
+    "notes": "Windows along the left wall above the seats, between the pillars."
+   },
+   {
+    "id": "right-window-band",
+    "label": "Right window band",
+    "x": 0.9947,
+    "y": 0.5556,
+    "z": 0.7297,
+    "width_x": 0.0105,
+    "depth_y": 0.7778,
+    "facing_degrees_y": -1,
+    "height_m": 0.8,
+    "notes": "Windows along the right wall above the seats, between the pillars."
+   },
+   {
+    "id": "aisle-grab-rail",
+    "label": "Aisle overhead grab rail",
+    "x": 0.3882,
+    "y": 0.4861,
+    "z": 0.8757,
+    "width_x": 0.0316,
+    "depth_y": 0.8611,
+    "facing_degrees_y": -1,
+    "height_m": 0.04,
+    "notes": "Horizontal grab rail along the ceiling over the aisle."
+   }
+  ],
+  "zones": [
+   {
+    "id": "sliding-door-spot",
+    "label": "Inside the sliding door",
+    "x": 0.4934,
+    "y": 0.2083
+   },
+   {
+    "id": "aisle-row1-spot",
+    "label": "Aisle at row 1",
+    "x": 0.3882,
+    "y": 0.2292
+   },
+   {
+    "id": "aisle-row3-spot",
+    "label": "Aisle at row 3",
+    "x": 0.3882,
+    "y": 0.6458
+   }
+  ]
+ },
+ "room_vocabulary": [
+  {
+   "id": "minibus",
+   "kind": "room-wide",
+   "description": "The saloon itself: 1.9 x 3.6 m, 1.85 m high."
+  },
+  {
+   "id": "cab-opening",
+   "kind": "object",
+   "description": "Opening in the partition behind the driver's cab, at the head of the aisle."
+  },
+  {
+   "id": "sliding-door",
+   "kind": "object",
+   "description": "Passenger door in the right wall, 1.2 m wide."
+  },
+  {
+   "id": "sliding-door-spot",
+   "kind": "zone",
+   "description": "Standing spot inside the sliding door, on the aisle."
+  },
+  {
+   "id": "row1-left-seat",
+   "kind": "object",
+   "description": "One seat of row 1 from the front, left of the aisle, facing forward."
+  },
+  {
+   "id": "aisle-row1-spot",
+   "kind": "zone",
+   "description": "Standing spot in the aisle beside row 1."
+  },
+  {
+   "id": "row2-left-seat",
+   "kind": "object",
+   "description": "One seat of row 2 from the front, left of the aisle, facing forward."
+  },
+  {
+   "id": "row3-left-seat",
+   "kind": "object",
+   "description": "One seat of row 3 from the front, left of the aisle, facing forward."
+  },
+  {
+   "id": "row3-right-seats",
+   "kind": "object",
+   "description": "Two seats of row 3 from the front, right of the aisle, facing forward; the window seat at the wall, the aisle seat at the aisle."
+  },
+  {
+   "id": "aisle-row3-spot",
+   "kind": "zone",
+   "description": "Standing spot in the aisle beside row 3."
+  },
+  {
+   "id": "rear-bench",
+   "kind": "object",
+   "description": "Four-seat bench across the back of the vehicle, facing forward down the aisle."
+  },
+  {
+   "id": "left-window-band",
+   "kind": "object",
+   "description": "Row of windows along the left wall."
+  },
+  {
+   "id": "right-window-band",
+   "kind": "object",
+   "description": "Row of windows along the right wall."
+  },
+  {
+   "id": "aisle-grab-rail",
+   "kind": "object",
+   "description": "Overhead grab rail along the aisle."
+  }
+ ]
+}

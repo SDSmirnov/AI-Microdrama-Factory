@@ -50,7 +50,7 @@ OFF-FRAME: [NAME] is off-frame.  ← append only if character is in scene but no
 1. **WHO** — character name (not "he", "she", "they")
 2. **WHAT_PART** — specific body part or `"full body"` for locomotion
 3. **MECHANICAL_VERB** — `grips` `pivots` `extends` `presses` `steps` `drops` `raises` `retracts` `rotates` `crosses` `retreats` `slides` `locks` `turns` `leans` `pulls` `pushes` `reaches` `releases` `tilts` `swings` — no emotional verbs
-4. **MEASUREMENT** — explicit quantity from motion_dynamics.md or real-world estimate: `20 cm`, `45°`, `3 steps`, `0.8 m/s` — absent measurement = HARD FAILURE
+4. **MEASUREMENT** — explicit quantity from motion_dynamics.md or real-world estimate for a move of the body, a limb, the head or a prop: `20 cm`, `45°`, `3 steps`, `0.8 m/s` — absent measurement = HARD FAILURE. Face (lips, brows, eyes, jaw), breath, fingers and any move under 2 cm take a verb and no number (`lips part`, `brow lifts`, `chest rises on a breath`): the video model renders no millimetre, and an invisible number crowds out the moves it can show. Millimetres never appear = HARD FAILURE
 5. **WHERE** — named anchor slug from `anchor_points` or canonical person name — NEVER bare `"forward"`, `"toward him"`, `"away"`, `"inward"`, `"outward"`
 
 **Beat is HARD FAILURE if:** body state is identical to the previous beat (no change = video freeze artifact).
@@ -74,6 +74,12 @@ For panels with `scale=CU` or `scale=ECU`, background characters who are outside
 **Correct handling:** If an off-frame character's presence must be acknowledged, write exactly one neutral note at the END of `motion_prompt`: "[Character] is off-frame." No actions, no reactions, no position changes.
 
 This applies to ALL out-of-frame characters regardless of their dramatic importance to the scene.
+
+### ECU FRAME LAW
+
+An ECU frames the face from brow to chin. Its `motion_prompt` moves and names only what that frame holds: eyes, eyelids, brows, forehead, nostrils, lips, jaw, hair across the face, and the whole head turning, tilting, rising or dropping.
+
+**HARD FAILURE:** at `scale=ECU`, any shoulder, arm, hand, finger, wrist, elbow, chest, ribcage, torso, waist, hip, leg, knee or foot, or a weight shift, even "below frame-bottom": the video model pulls back to show it. A grip on a held prop becomes a jaw clench or a chin drop.
 
 ### MOTION BUDGET — the panel's own duration is real time. Use it.
 
@@ -114,7 +120,7 @@ A person at rest is not motionless. Autonomous nervous system produces continuou
 - DO NOT stack idle motions into one dump at the end. Distribute across the timeline.
 
 WRONG: `"0s→4s: Robert speaks. 4s→6s: Amanda nods once."` — 4 seconds of Amanda frozen.
-RIGHT: `"0s→2s: Robert speaks, head nodding on emphasis. CONCURRENT: Amanda's weight shifts 3cm onto her right foot, left hand resettles on her knee. 2s→4s: Robert's free hand lifts 10cm and drops back. CONCURRENT: Amanda's chin tilts 5° tracking his face. 4s→6s: Robert jaw releases. CONCURRENT: Amanda draws a slow breath, chest rises 1cm, shoulders settle."`
+RIGHT: `"0s→2s: Robert speaks, head nodding on emphasis. CONCURRENT: Amanda's weight shifts 3cm onto her right foot, left hand resettles on her knee. 2s→4s: Robert's free hand lifts 10cm and drops back. CONCURRENT: Amanda's chin tilts 5° tracking his face. 4s→6s: Robert jaw releases. CONCURRENT: Amanda draws a slow breath, chest rises, shoulders settle."`
 
 ### TEMPORAL COMPRESSION LAW
 
@@ -148,7 +154,7 @@ WRONG: "At 0s the scene is held in tense silence, no one moves." — dead screen
 RIGHT: fill the segment with approach, turn, reach, grab, step back, or any large-limb action.
 EXCEPTION: `pivot` panels in ECU format are exempt ONLY if BOTH:
 (a) an environmental element moves continuously (wind in hair, light pulse, curtain flutter), AND
-(b) at least one **large-limb action** per 2s segment — torso turn, arm raise/drop, head pivot ≥15°, step, weight shift onto opposite foot. Micro-expressions (blink, jaw clench, eye movement) do NOT qualify.
+(b) at least one **visible head action** per 2s segment — head pivot ≥15°, chin raise or drop ≥10°, head tilt toward or away from a named target. Micro-expressions (blink, jaw clench, eye movement) do NOT qualify. Never a shoulder, arm, torso or weight shift: an ECU does not show them (see ECU FRAME LAW).
 If neither → still HARD FAILURE.
 ENVIRONMENTAL-ONLY MOTION RULE: smoke, dust, curtain, or light shift does NOT exempt characters from movement. A panel where characters are described as "motionless" while environmental elements move is ALWAYS a HARD FAILURE.
 
@@ -160,7 +166,7 @@ I2V platforms apply post-generation content moderation. A human body lying compl
 
 **Required**: the clip must end BEFORE the body reaches complete stillness — OR include active motion in the settle phase:
 - Character attempts to rise: `"left arm presses 3 cm into carpet"`, `"head lifts 2 cm"`
-- Reactive limb motion: `"right leg slides 5 cm along carpet"`, `"fingers flex 5°"`
+- Reactive limb motion: `"right leg slides 5 cm along carpet"`, `"fingers flex"`
 - Environmental cover: debris still moving, dust settling, prop still rolling
 
 **PREFERRED ALTERNATIVE**: cut the panel at impact + immediate consequence (~2–3s). Open the next panel with the character already in the fallen state, now attempting to move. This splits the blocked content cluster across two panels and eliminates the dead-body settle entirely.
@@ -183,7 +189,7 @@ I2V platforms apply post-generation content moderation. A human body lying compl
 No spectacle verbs: erupts/sprays/explodes → describe minimal physical event.
 No speed metaphors: use explicit timestamps and centimeter distances.
 FORBIDDEN VISUALS in motion_prompt: tears (any form), sweat, breath vapor, oral liquids — replace with body-action equivalents.
-FORBIDDEN BREATH VISUALS: any description where an exhale or breath is *visible* — "visible breath", "wisp of breath", "vapor from nose/mouth", "steam from mouth", "condensation from lips", "breath dissipates", "breath cloud", "fog of breath", "visible exhale" — ALL FORBIDDEN. Breath is invisible in cinematic I2V; the model renders it as smoke/fog artifact. Encode exhale purely as body mechanics: "chest drops 1cm on exhale", "shoulders settle 2cm", "jaw releases tension".
+FORBIDDEN BREATH VISUALS: any description where an exhale or breath is *visible* — "visible breath", "wisp of breath", "vapor from nose/mouth", "steam from mouth", "condensation from lips", "breath dissipates", "breath cloud", "fog of breath", "visible exhale" — ALL FORBIDDEN. Breath is invisible in cinematic I2V; the model renders it as smoke/fog artifact. Encode exhale purely as body mechanics: "chest drops on the exhale", "shoulders settle 2cm", "jaw releases tension".
 FORBIDDEN METAPHORS: figurative/poetic language describing physical state. Write the literal anatomical event.
   WRONG: "his hand remaining a fixed iron shackle on her arm" / "she crumbles like paper" / "his gaze pins her to the wall"
   RIGHT: "his hand maintains a firm grip on her forearm, fingers not releasing" / "her knees buckle 5cm, weight transfers onto rear foot" / "his gaze holds steady on [Target]'s face, chin juts 3° toward [Target]"
@@ -361,4 +367,5 @@ Set `transition_to_next` per panel:
 10. **METAPHOR CHECK**: scan motion_prompt for figurative/poetic language ("iron grip", "crumbles", "melts", "pins her", "shackle", "floods") → HARD FAILURE. Replace with literal anatomical description.
 11. **INTER-CHARACTER ORIENTATION CHECK**: every visual_start ACTOR line with 2+ characters has a PROFILE slot with an enumerated token (`FRONTAL`, `3Q-FRONT`, `SIDE`, `3Q-REAR`, `BACK`) AND a GAZE_TARGET pointing to the other character or an anchor? Missing PROFILE token → HARD FAILURE. Also check: `FRONTAL` for a character whose GAZE_TARGET is another person at frame-left or frame-right → CONTRADICTION (FRONTAL means facing the lens, not another character), HARD FAILURE.
 12. **CU/ECU BACKGROUND EXCLUSION CHECK**: scan motion_prompt for timed actions attributed to characters with `in_frame=false` (those beyond ~1m at CU, anyone other than the subject at ECU). Any "In the background, [Character] does X" at CU/ECU scale → HARD FAILURE. Replace with "[Character] is off-frame." at end of prompt or remove entirely.
+12a. **ECU FRAME CHECK**: at `scale=ECU`, scan motion_prompt for any body part below the chin or a weight shift → HARD FAILURE (ECU FRAME LAW). Rewrite as head and face motion.
 13. **IS_REVERSED CHECK**: does `visual_end` contain any character or object that is ABSENT in `visual_start`? Does any character enter the frame, approach from a distance, or reveal their face (was hidden → now visible)? If YES and `is_reversed=false` → HARD FAILURE. Set `is_reversed=true` and verify `motion_prompt_reversed` is left as `""`.

@@ -11,24 +11,15 @@ For each NEW character:
 - **Visual Description**: Photorealistic actor description with specific physical features, ethnicity, age, clothing textures
   - Face: Facial structure, eyes, hair color/style, ethnicity
   - Build: Height in cm (a number, e.g. "~178 cm" — it sets relative scale between characters in shared frames), build, posture
-  - Clothing: Contemporary luxury attire with specific fabric textures
+  - Clothing: as the source and setting give it, with specific fabric textures
   - Age: Specific age or range
-  - Distinctive features: Accessories, grooming, habitual gesture
-  - **Everyday Carry (EDC)**: Infer realistic carried items from gender, profession, and social context.
-    Real people do not operate via GTA inventory — they carry things somewhere physical.
-    - Men: wallet placement (breast pocket / back pocket / money clip), phone pocket, keys
-      (car fob + home keyring), work badge/ID if applicable, any occupational items
-      (detective: badge wallet + holster; exec: slim briefcase or portfolio)
-    - Women: bag type (clutch / crossbody / tote / handbag / backpack — pick the right one for her archetype),
-      what it visibly contains or implies (wallet, phone, keys, cosmetics pouch, notebook, etc.)
-    - Both: if the character drives, they have car keys; if they live alone, home keys; if they work in
-      a secure building, a keycard or lanyard — when the era has them and the story does not say the
-      character carries nothing.
-    State WHERE items are carried and WHAT the carrier looks like (e.g. "tan leather bifold in left
-    breast pocket", "black structured tote hanging from right shoulder").
-    Visual Description draws only what shows: a bag, a holster, a watch, a pocket's bulge. Pocket contents
-    and props used once (a photo, a banknote, a knife taken out in one scene) are not drawn — they get
-    their own Object refs.
+  - Distinctive features: only those the source names (marks, accessories, grooming, habitual gesture) or the LOOK block deals (one permanent mark); leave it out otherwise
+  - **Carried and worn items**: only those the bible's facts or the source excerpts name, each with where
+    it is carried (e.g. "in the left inner jacket pocket", "holstered on the right hip"). An item a scene
+    takes out of a pocket or bag is carried from the start. Add nothing else: no watch, jewellery,
+    glasses, lanyard, keycard, bag or grooming detail the source does not give. A missing item is not a gap.
+    Visual Description draws only what shows; pocket contents and props used once (taken out in one
+    scene) are not drawn — they get their own Object refs.
 - **Behavioral Signature**: How this character behaves under pressure — derive from their decisions, speech patterns, and reactions in the source text.
   - Default power move: their go-to strategy to assert control or dominance
   - Deflection strategy: how they redirect or absorb pressure when threatened

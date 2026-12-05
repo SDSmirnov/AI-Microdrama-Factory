@@ -88,8 +88,11 @@ class OutsizedTests(unittest.TestCase):
 
 
 class OutOfFrameTests(unittest.TestCase):
-    def test_someone_out_of_frame_is_never_drawn(self):
-        b = panel_blocking(panel(KENNE, actor('Guard', 'mid-slope-zone', in_frame=False)), None, REFS.get, '16:9')
+    def test_someone_the_story_keeps_unseen_is_never_drawn(self):
+        p = panel(KENNE, actor('Guard', 'mid-slope-zone', in_frame=False))
+        self.assertIn('Guard', panel_blocking(p, None, REFS.get, '16:9').framed)  # the camera shows him: drawn
+        p['state']['must_hide'] = ['Guard']
+        b = panel_blocking(p, None, REFS.get, '16:9')
         self.assertIn('Guard (standing, at [mid-slope-zone]): out of frame in this shot — do not draw', blocking_block(b))
         self.assertEqual([m['id'] for m in sketch_spec(b)['views'][0]['mannequins']], ['kenne'])
 

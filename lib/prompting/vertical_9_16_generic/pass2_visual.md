@@ -23,15 +23,15 @@ When a panel deviates for dramatic effect, flag it explicitly in `lights_and_cam
 - `visual_end` — structured attribute record in MANDATORY FORMAT below. State AFTER motion completes; ≥2 attribute values MUST differ from visual_start.
 - `lights_and_camera` — shot scale, angle, lens, lighting
 - `references[]` — character/prop slugs physically visible in this panel
-- `location_references[]` — location view slug matching camera direction (copy from Pass 1B when available)
-- `camera_position` — textual landmark name (copy from Pass 1B when available)
-- `camera_x`, `camera_y`, `camera_z` — camera coordinates (copy from Pass 1B when available; derive only as fallback when 1B was skipped)
+- `location_references[]` — location view slug matching camera direction (copy from CAMERA PLACEMENT when available)
+- `camera_position` — textual landmark name (copy from CAMERA PLACEMENT when available)
+- `camera_x`, `camera_y`, `camera_z` — only when CAMERA PLACEMENT is absent (no anchor data); code computes them otherwise
 - `text_safe_composition` — true when key subjects are in middle 65% of frame height
 - `panel_type` — always "narrative"
 
 **Consumed from upstream — do NOT recompute:**
 - `drama_requirements` — already declared in Pass 1; injected via DRAMA REQUIREMENTS block below. Copy verbatim into output if schema requires it; never override.
-- Camera placement (`camera_x/y/z`, `location_references`, `visual_disposition`) — authoritative from Pass 1B when anchors are present.
+- Camera placement (`location_references`, `camera_position`, `visual_disposition`) — computed by code when anchors are present (CAMERA PLACEMENT).
 
 ## MULTI-SHOT PANELS (optional) — `shots`
 
@@ -105,7 +105,7 @@ Example:
 **BODY_DETAIL** — encode ALL emotional/physical state as anatomy + measurement. Forbidden vocabulary:
 - FORBIDDEN adjectives: `tense`, `nervous`, `determined`, `cold`, `afraid`, `calculating`, `intense`, `anxious` — any term describing internal psychological state
 - FORBIDDEN metaphors: `"iron grip"`, `"frozen in place"`, `"crumbles"`, `"walls closing in"`, `"eyes burning"` — figurative language of any kind
-- REQUIRED format: body part + position + optional measurement — `"right hand grips table-edge, knuckles raised 2 mm"`, `"chin dropped 15° below neutral, gaze fixed on desk surface"`, `"left shoulder raised 3 cm, arms crossed self-hug"`, `"jaw 2 mm open, lower lip retracted"`, `"spine pressed flat to entrance-door"`, `"weight on right foot, left heel raised 1 cm"`
+- REQUIRED format: body part + position + optional measurement — `"right hand grips table-edge, knuckles white"`, `"chin dropped 15° below neutral, gaze fixed on desk surface"`, `"left shoulder raised 3 cm, arms crossed self-hug"`, `"jaw slightly open, lower lip retracted"`, `"spine pressed flat to entrance-door"`, `"weight on right foot, left heel raised 1 cm"`
 
 **visual_end additional rules:**
 - ACTOR BODY_DETAIL must differ from visual_start in ≥2 lines (any combination of actor / BG / PROP lines)
@@ -116,8 +116,31 @@ Example:
 - Any narrative sentence not tagged with a labeled line prefix (`BG:`, `LIGHT:`, `PROP:`, `CONTEXT:`)
 - Any slot containing a psychological-state adjective or metaphor
 - visual_end with all ACTOR + BG values identical to visual_start
-- ACTOR line for an `in_frame=false` actor; missing ACTOR line for any `in_frame=true` actor
+- ACTOR line for an `in_frame=false` actor; missing ACTOR line for any `in_frame=true` actor (GEOMETRY-FREE panels: for anyone the BLOCKING draws / marks "do not draw")
 - Missing BG line or LIGHT line
+
+---
+
+## GEOMETRY-FREE FORMAT — panels the BLOCKING block marks GEOMETRY-FREE
+
+Code computed the camera and the frame for these panels and writes their header line itself; the render reads
+frame side, depth, distance, size and facing from the block. Write only what the block cannot know: look,
+expression and action.
+
+```
+[ACTOR_NAME]: [POSE], gaze:[GAZE_TARGET], [BODY_DETAIL_1], [BODY_DETAIL_2 or omit]
+... (one ACTOR line per person the BLOCKING draws; none for a person it marks "do not draw")
+BG: [NAMED_WALL or SURFACE], [ELEMENT_1] [sharp|soft|heavy-bokeh], [ELEMENT_2 or —]
+BGD: … (same rule as MANDATORY FORMAT)
+LIGHT: [KEY_DIRECTION], [QUALITY], [COLOR_TEMP], fill 1:[N]
+PROP: [SLUG] at [ANCHOR_or_BODY_PART], [STATE]
+CONTEXT: [≤15 words]
+```
+
+FORBIDDEN on these panels: the `[SCALE] [LENS]mm [ANGLE] cam@[ANCHOR]` header, `frame-left` / `frame-center` /
+`frame-right`, `FG` / `MG` / `BG` depth tokens on ACTOR lines, PROFILE tokens, metres from the lens, millimetres.
+Every other rule of this pass (BODY_DETAIL vocabulary, visual_end differences, BG and LIGHT lines) applies.
+STEPS 1–3 below apply only to panels the BLOCKING block does not list.
 
 ---
 
@@ -137,7 +160,7 @@ RESULT: every element in `visual_start` must be derivable from the state + camer
 
 ### ANCHOR-TO-FRAME-SPACE PROJECTION — mandatory when ROOM ANCHOR POINTS are provided
 
-**PRECEDENCE:** code already projected every panel listed in the BLOCKING block and fixed every camera in CAMERA PLACEMENT. For those panels copy the frame sides, depth, facing and camera exactly as given and do NOT recompute them with STEP 1 / 1B — your result would contradict the render. Apply STEP 1 / 1B only to panels the BLOCKING block does not list.
+**PRECEDENCE:** code already projected every panel listed in the BLOCKING block and fixed every camera in CAMERA PLACEMENT. GEOMETRY-FREE panels get no frame geometry from you at all (GEOMETRY-FREE FORMAT above); vehicle panels copy the frame sides, depth, facing and camera exactly as given. Do NOT recompute either with STEP 1 / 1B — your result would contradict the render. Apply STEP 1 / 1B only to panels the BLOCKING block does not list.
 
 Each panel is rendered independently with zero memory of prior panels. Frame positions must be
 computed from anchor coordinates every time — never assumed from context.
@@ -162,7 +185,7 @@ Identify which wall the camera is on from camera_x / camera_y:
 
 Confirm with `location_references` when ambiguous:
 `View-From-Entrance` / `View-Primary` → Entrance axis.
-`View-To-Entrance` / `View-Opposite` / `Interior-To-Entrance` → Far-wall axis.
+`View-To-Entrance` / `View-Opposite` → Far-wall axis. Vehicle interiors take their frame sides from the VEHICLE BLOCKING block, not from this table.
 
 Apply the matching projection rule (center band = [0.35, 0.65] on the lateral axis):
 
@@ -180,8 +203,8 @@ Apply the matching projection rule (center band = [0.35, 0.65] on the lateral ax
 
 | location_references suffix | camera_direction |
 |---|---|
-| `View-From-Entrance` / `View-Center-To-Far` / `View-By-Far-Wall` / `View-Primary` / `Interior-From-Entrance` | **toward far wall** (camera at y≈0, looking toward y=1) |
-| `View-To-Entrance` / `View-Center-To-Entrance` / `View-By-Entrance` / `View-Opposite` / `Interior-To-Entrance` | **toward entrance** (camera at y≈1, looking toward y=0) |
+| `View-From-Entrance` / `View-Center-To-Far` / `View-By-Far-Wall` / `View-Primary` | **toward far wall** (camera at y≈0, looking toward y=1) |
+| `View-To-Entrance` / `View-Center-To-Entrance` / `View-By-Entrance` / `View-Opposite` | **toward entrance** (camera at y≈1, looking toward y=0) |
 | `View-From-Left-Wall` | **toward right wall** (camera at x≈0, looking toward x=1) |
 | `View-From-Right-Wall` | **toward left wall** (camera at x≈1, looking toward x=0) |
 
@@ -223,7 +246,7 @@ Conversely, actors with `in_frame=false` must NOT be placed inside the frame.
 
 Apply the projection rules from STEPS 1–3 to fill the format slots. The result is the MANDATORY FORMAT record, not free prose.
 
-HARD FAILURE: any `visual_start` or `visual_end` whose first line is not in the form `[SCALE] [LENS]mm [ANGLE] cam@[ANCHOR]` when anchor_points are available.
+HARD FAILURE: any `visual_start` or `visual_end` of a panel the BLOCKING block does not list whose first line is not in the form `[SCALE] [LENS]mm [ANGLE] cam@[ANCHOR]` when anchor_points are available. On GEOMETRY-FREE panels that header is itself the failure.
 
 FORBIDDEN: copying frame positions from a different panel. Every panel computes its own projection.
 FORBIDDEN: using `visual_disposition_hint` screen directions for a `To-Entrance`/`Opposite` panel —
@@ -461,7 +484,9 @@ All slugs must exactly match canonical casting ref names — a mismatch silently
 
 `location_references[]`, `camera_position`, and `camera_x/y/z` are derived together — they must agree.
 
-**When Pass 1B camera data is present (CAMERA PLACEMENT block above):** copy `camera_position`, `camera_x/y/z`, and `location_references` verbatim. Do NOT re-derive.
+**When CAMERA PLACEMENT lists a panel's `location_references`:** copy `camera_position` and `location_references` verbatim and write no `camera_x/y/z`. Do NOT re-derive.
+
+**A panel CAMERA PLACEMENT lists without `location_references`** (code computed no view: nobody placed in frame, an aerial shot): choose the view slug as Steps 1–2 below say. In a vehicle: `Interior-From-Entrance` from the rear-view mirror looking back at the rear seats, `Interior-To-Entrance` from behind the rear seat looking forward to the windshield, `Exterior` from outside.
 
 **Fallback only — when Pass 1B was skipped (no anchor data):**
 
@@ -496,7 +521,7 @@ AVAILABILITY: side-wall, center, and by-wall views may not exist for every room.
 - `{Room}-View-By-Far-Wall` — 1m from far wall; same L/R as View-From-Entrance. Far wall fills frame; no mid-room furniture.
 - `{Room}-View-By-Entrance` — 1m from entrance; L/R **swapped** (same as View-To-Entrance). Door fills frame; no mid-room furniture.
 
-**Vehicles — three views:** `{Vehicle}-Exterior` / `{Vehicle}-Interior-From-Entrance` / `{Vehicle}-Interior-To-Entrance`
+**Vehicles — three views:** `{Vehicle}-Exterior` / `{Vehicle}-Interior-From-Entrance` (from the rear-view mirror, looking back at the rear seats) / `{Vehicle}-Interior-To-Entrance` (from behind the rear seat, looking forward to the windshield)
 
 **Vehicle interiors — `vehicle_shot`.** Inside a vehicle, set `vehicle_shot` per panel to the camera mount; the render
 derives lens, framing and every occupant's frame side from it plus the seats in `state.actors[].vehicle_position`, and

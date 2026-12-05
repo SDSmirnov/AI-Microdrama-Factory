@@ -11,7 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import os
 
 from lib.animation.prompt_builder import build_video_prompt
-from lib.core.prompts import scene_setting
+from lib.core.prompts import scene_arc, scene_setting
 from lib.core.utils import DETOUR_PANEL_COUNTS, detour, has_grid
 from lib.studio import ledger
 from lib.studio.screenwriter import scenes as scenes_mod
@@ -32,6 +32,21 @@ PRESENT = {'scene_id': 1, 'transition_in': 'continuous',
 MEMORY = {'scene_id': 2, 'flashback': True, 'transition_in': 'new_location',
           'panels': [panel(1, actor('Kenne', 'courtyard', 'Kenne-Boy')), panel(2, actor('Kenne', 'gate', 'Kenne-Boy'))]}
 BACK = {'scene_id': 3, 'transition_in': 'continuous', 'panels': [panel(1, actor('Kenne', 'station', 'Kenne'))]}
+
+
+class SceneArcTests(unittest.TestCase):
+    def test_logline_and_turn(self):
+        self.assertEqual(scene_arc({'scene_logline': 'Kerk pushes; Dzhukich stalls.', 'turn_panel': 5}),
+                         'Kerk pushes; Dzhukich stalls. The scene turns at P5.')
+        self.assertEqual(scene_arc({'scene_trajectories': [{'goal': 'x'}]}), '')
+        self.assertEqual(scene_arc(None), '')
+
+    def test_video_scene_context_opens_with_place_and_arc(self):
+        scene = {'location': 'Dzhukich-Office', 'scene_logline': 'Kerk pushes; Dzhukich stalls.', 'turn_panel': 5}
+        prompt = build_video_prompt({'motion_intent': 'Kerk leans in.'}, [], [], 4, scene=scene)
+        self.assertIn('SCENE CONTEXT: Scene at Dzhukich-Office. Kerk pushes; Dzhukich stalls. The scene turns at P5. '
+                      'This shot: Kerk leans in.', prompt)
+        self.assertIn('SCENE CONTEXT: This shot: Kerk leans in.', build_video_prompt({'motion_intent': 'Kerk leans in.'}, [], [], 4))
 
 
 class FlashbackSceneTests(unittest.TestCase):

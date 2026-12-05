@@ -31,7 +31,7 @@ from typing import Any, Iterable
 from PIL import Image
 
 from lib.core.prompts import NO_LABEL_TEXT
-from lib.core.utils import atomic_write, safe_name
+from lib.core.utils import ROOM_QA_SUMMARY, atomic_write, safe_name
 from lib.llm.base import BaseLLM
 from lib.studio import critic
 
@@ -44,8 +44,9 @@ DERIVED_SUFFIXES: tuple[str, ...] = tuple(
 )
 OUTDOOR_TRUTH = critic.OUTDOOR_TRUTH
 OUTDOOR_DERIVED = tuple(critic._OUTDOOR_TRUTH_SOURCES)
+VIEW_SCOPES = ('all', 'truth', 'used')  # derived views to render; truth views always render
 QA_DIRNAME = '.room_qa'
-QA_SUMMARY_NAME = 'room_view_qa.json'
+QA_SUMMARY_NAME = ROOM_QA_SUMMARY
 
 
 # ---------------------------------------------------------------------------
@@ -793,6 +794,16 @@ def _vfe_changed(project, base: str, vfe_json: Path, suffix: str = VFE_SUFFIX) -
     invalidate_dependents(project, base, suffix)
 
 
+def used_views(project) -> set[str]:
+    """Safe names of the views panels name in location_references."""
+    path = project.output_dir / 'animation_metadata.json'
+    if not path.exists():
+        logger.warning(f"  ⚠️  {path} not found: no screenplay, so no derived view is used yet")
+        return set()
+    scenes = json.loads(path.read_text(encoding='utf-8')).get('scenes', [])
+    return {safe_name(r) for s in scenes for p in s.get('panels', []) for r in p.get('location_references') or []}
+
+
 def _view_is_stale(view_data: dict, png_path: Path, force: bool) -> bool:
     return force or not png_path.exists() or bool(view_data.get('needs_regenerate'))
 
@@ -813,12 +824,13 @@ def run_room_views(
     blender_cmd: str = 'blender',
     model: str = '',
     anchor_llm=None,
+    views: str = 'all',
 ) -> dict:
     """Run the full VFE → VTE → anchors/sketch → derived chain.
 
     VTE is gated on a passed VFE and derived views on a passed VTE. The
     ``allow_unverified_*`` flags render past a failed gate (the summary records
-    the views as unverified).
+    the views as unverified). ``views``: VIEW_SCOPES.
     """
     from lib.studio.artist import (
         load_character_refs,
@@ -827,8 +839,9 @@ def run_room_views(
     )
     from lib.studio.room_sketch import render_sketches
 
+    wanted = None if views == 'all' else set() if views == 'truth' else used_views(project)
     # 1. Make sure every room has its per-view JSONs.
-    remake_room_refs(config, llm, project, create_only=True)
+    remake_room_refs(llm, project)
     load_character_refs(project)
 
     targets = _room_targets(project, rooms)
@@ -939,13 +952,14 @@ def run_room_views(
             failed_bases.append(base)
             summary['failed_vte'].append(base)
 
-    # 4. Anchors and sketches only for rooms with verified VTE truth.
+    # 4. Anchors and sketches only for rooms with verified VTE truth, or a rendered VTE that failed QA when allowed;
+    # a room whose VFE or VTE failed to render has no truth to derive from.
     anchor_bases = list(passed_bases)
-    if failed_bases and allow_unverified_vte:
-        anchor_bases.extend(failed_bases)
+    if summary['failed_vte'] and allow_unverified_vte:
+        anchor_bases.extend(summary['failed_vte'])
         logger.warning(
             "  ⚠️  Rendering derived views for unverified VTE rooms: "
-            + ', '.join(failed_bases)
+            + ', '.join(summary['failed_vte'])
         )
 
     if anchor_bases:
@@ -966,16 +980,14 @@ def run_room_views(
 
     # 5. Derived views from sketch + VFE + VTE, then QA/edit loop.
     for base in anchor_bases:
-        if base in failed_bases and not allow_unverified_vte:
-            continue
         summary['rooms'][base]['views'].update(_derived_views(
             project, llm, config, base, DERIVED_SUFFIXES, force=force, threshold=pass_threshold,
-            max_attempts=max_attempts, edit_attempts=edit_attempts, model=model))
+            max_attempts=max_attempts, edit_attempts=edit_attempts, model=model, wanted=wanted))
 
     summary['outdoor'] = run_outdoor_views(
         project, llm, config, locations=rooms, use_sketches=use_sketches, pass_threshold=pass_threshold,
         max_attempts=max_attempts, edit_attempts=edit_attempts, allow_unverified=allow_unverified_vfe,
-        force=force, blender_cmd=blender_cmd, model=model, anchor_llm=anchor_llm)
+        force=force, blender_cmd=blender_cmd, model=model, anchor_llm=anchor_llm, wanted=wanted)
 
     summary_path = project.ref_dir / QA_SUMMARY_NAME
     atomic_write(summary_path, json.dumps(summary, indent=2, ensure_ascii=False))
@@ -984,16 +996,18 @@ def run_room_views(
 
 
 def _derived_views(project, llm, config: dict, base: str, suffixes, *, force: bool, threshold: int,
-                   max_attempts: int, edit_attempts: int, model: str) -> dict:
-    """Render stale views built from verified truth, then run each through the QA/edit loop."""
+                   max_attempts: int, edit_attempts: int, model: str, wanted: set[str] | None = None) -> dict:
+    """Render stale views built from verified truth (only ``wanted`` safe names, if given), then QA each."""
     from lib.studio.artist import _render_single_ref
+    from lib.studio.room_blocking import SIDE_VIEWS, axial
 
     results: dict[str, dict] = {}
+    side = SIDE_VIEWS if axial(base, project.character_info.get) else ()  # no panel camera stands there
     for suffix in suffixes:
         view_name = f'{base}-{suffix}'
         json_path = project.ref_dir / f"{safe_name(view_name)}.json"
         png_path = project.ref_dir / f"{safe_name(view_name)}.png"
-        if not json_path.exists():
+        if not json_path.exists() or suffix in side or (wanted is not None and safe_name(view_name) not in wanted):
             continue
         data = json.loads(json_path.read_text(encoding='utf-8'))
         if _view_is_stale(data, png_path, force):
@@ -1031,6 +1045,7 @@ def run_outdoor_views(
     blender_cmd: str = 'blender',
     model: str = '',
     anchor_llm=None,
+    wanted: set[str] | None = None,
 ) -> dict:
     """Outdoor chain: View-Primary (description QA) → anchors + station sketches → the three station views.
 
@@ -1086,5 +1101,5 @@ def run_outdoor_views(
     for base in verified:
         out['locations'][base]['views'].update(_derived_views(
             project, llm, config, base, OUTDOOR_DERIVED, force=force, threshold=pass_threshold,
-            max_attempts=max_attempts, edit_attempts=edit_attempts, model=model))
+            max_attempts=max_attempts, edit_attempts=edit_attempts, model=model, wanted=wanted))
     return out

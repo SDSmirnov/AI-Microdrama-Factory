@@ -1,4 +1,6 @@
 """Ducking lowers only the padded speech regions and reports failures as exceptions."""
+import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -31,6 +33,16 @@ class RunDuckingErrorTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 ducking.run_ducking(str(Path(d) / 'missing.mp4'), str(Path(d) / 'missing.mp3'), str(Path(d) / 'o.mp3'))
 
+
+    @unittest.skipUnless(shutil.which('ffmpeg'), 'ffmpeg not installed')
+    def test_an_mkv_video_and_a_wav_dub_are_read(self):
+        with tempfile.TemporaryDirectory() as d:
+            video, dub, out = (str(Path(d) / n) for n in ('video.mkv', 'dub.wav', 'o.mp3'))
+            subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'sine=duration=1.5', '-f', 'lavfi',
+                            '-i', 'color=black:s=64x64:d=1.5', '-shortest', video], check=True)
+            _tone(1500).export(dub, format='wav')
+            ducking.run_ducking(video, dub, out)
+            self.assertTrue(Path(out).stat().st_size)
 
 if __name__ == '__main__':
     unittest.main()

@@ -7,10 +7,10 @@ IMPORTANT: Think as **Master Cinematographer** for 9:16 portrait format, action 
 <!-- append -->
 ## Action Gear and Physical State
 
-For every character who fights, pursues or carries equipment, add to the visual description:
+For every weapon, piece of gear or carried item the source gives a character, add to the visual description where it is carried — the gear the source does not give is not added:
 - **Carried weapons**: type and exact carry position ("compact pistol, right-hip holster outside the waistband"; "fixed-blade knife, sheath on the left side of the belt"). "He carries a gun" is not usable — the scene generator must know where the hand reaches.
-- **Gear**: vest or plate carrier with pouch layout, radio and earpiece position, bag type and which shoulder.
-- **Everyday items**: which pocket holds the phone, keys, badge or ID.
+- **Gear**: its layout and position (pouches on a vest, an earpiece in which ear, a bag on which shoulder).
+- **Pocket items**: which pocket holds each one.
 - **Movement signature**: build and training visible in posture (wiry / athletic / heavy; trained stance or civilian).
 
 For rooms and vehicles where a confrontation happens, name in the wall-by-wall description what can serve as cover and its material (steel cabinet, concrete pillar, plasterboard partition), and every entry and exit.

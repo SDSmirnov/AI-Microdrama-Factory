@@ -13,10 +13,12 @@ from lib.core.schemas import (
 )
 from lib.core.utils import CYR_TO_LAT, atomic_write, safe_name
 from lib.llm.base import BaseLLM
+from lib.studio import vehicle_templates
 from lib.studio.archivist import find_entity, load_bible, place_block
 from lib.studio.artist.catalog import load_character_refs
 from lib.studio.artist.view_catalog import _ROOM_VIEWS
 from lib.studio.room_geometry import behind_camera_rule
+from lib.studio.room_models import _singular, classify_object, count_before
 
 logger = logging.getLogger(__name__)
 
@@ -25,6 +27,18 @@ logger = logging.getLogger(__name__)
 HAND_PROP_RULE = ("A hand prop that someone carries in, holds, throws or moves during the story (a bouquet, a phone, a "
                   "bag, a weapon) is no object entry: the panels draw it from its own reference. Where it lands or "
                   "waits may be a zone.")
+# code places a person at an anchor's centre: a 3 m row of chairs or a full-width walkway put everyone on one point
+# (Lincor S1: three people stacked along x = 0.5)
+SPOT_RULE = ("Every seat people sit in apart (a pilot's and a co-pilot's seat, a row of operator chairs, the chairs "
+             "around a table) is its own object entry (pilot-seat, center-operator-seat), never one entry for the row; "
+             "a sofa or bench people share is one entry. A zone is one spot a person stands at, about 1 m across, not "
+             "a strip: an aisle or walkway where people stand at different places gets one zone per spot "
+             "(walkway-left-end, walkway-center); open floor people only cross may be one zone.")
+# an airliner of 30 rows as one seat per entry floods the plan; as one entry, the story's seats have no spot
+SEAT_ROWS_RULE = ("A cabin of many like rows (an airliner, a bus, a train carriage, a cinema): each seat the story "
+                  "puts someone in is its own object entry by row and place (row-12-window-seat, row-12-aisle-seat); "
+                  "every other row together is one object entry (economy-seat-block-aft), never one entry per "
+                  "seat of every row. The aisle gets a zone at each spot people stand.")
 _HANDLED = re.compile(r"\b(?:held|holds?|holding|carried|carries|carrying|thrown|throws?|tossed|dropped|handed"
                       r"|in (?:his|her|their|both|one|the \w+'s) hands?)\b", re.I)
 
@@ -70,6 +84,40 @@ def _impersonal_zones(base: str, vocabulary: list[dict], names: set[str]) -> lis
     pattern = re.compile(r'(?<![\w-])(' + '|'.join(map(re.escape, renames)) + r')(?![\w-])')
     return [{**p, 'id': renames.get(p['id'], p['id']),
              'description': pattern.sub(lambda m: renames[m[1]], p.get('description') or '')} for p in vocabulary]
+
+
+_ROW_SIDES = {2: (('left', 'left-wall'), ('right', 'right-wall')),
+              3: (('left', 'left-wall'), ('center', 'center'), ('right', 'right-wall'))}
+
+
+def _split_seat_rows(base: str, vocabulary: list[dict]) -> list[dict]:
+    """One object entry per seat (SPOT_RULE): the model still wrote 'operator-chairs' for three chairs, the plan gave it
+    one 3.2 m box and the sketch drew a bench (Lincor control room). Sofas and benches stay shared; a row whose count
+    the description does not say in words, or whose seat ids are taken, is kept."""
+    ids = {p['id'] for p in vocabulary}
+    splits: dict[str, list[str]] = {}
+    out = []
+    for p in vocabulary:
+        *head, noun = p['id'].split('-')
+        seat = '-'.join([*head, _singular(noun)])
+        n = (p.get('kind') == 'object' and seat != p['id'] and classify_object({'id': seat}) == 'chair'
+             and count_before(noun, p.get('description') or ''))
+        sides = _ROW_SIDES.get(n) or [(str(i), f'#{i} from the left wall') for i in range(1, n + 1)] if n else []
+        pieces = [f'{seat}-{suffix}' for suffix, _ in sides]
+        if not pieces or ids & set(pieces):
+            out.append(p)
+            continue
+        splits[p['id']] = pieces
+        ids |= set(pieces)
+        out += [{**p, 'id': piece, 'row': p['id'],
+                 'description': f"The {where} one of the {n} {' '.join([*head, noun])}, a separate seat. {p.get('description') or ''}"}
+                for piece, (_, where) in zip(pieces, sides)]
+    if not splits:
+        return vocabulary
+    logger.warning(f"  ⚠️  {base}: one entry per seat, split: {splits}")
+    pattern = re.compile(r'(?<![\w-])(' + '|'.join(map(re.escape, splits)) + r')(?![\w-])')
+    return [p if 'row' in p else {**p, 'description': pattern.sub(lambda m: ', '.join(splits[m[1]]), p.get('description') or '')}
+            for p in out]
 
 
 def _section(block: str) -> str:
@@ -120,6 +168,8 @@ def _build_vocabulary_prompt(base: str, text: str, views: dict, bible: str = '')
         "- kind: object (furniture, fixture, opening, prop), zone (a standing spot or open floor, never on "
         "  furniture) or room-wide (the room as a whole, its size, light or atmosphere). A thing the text says "
         "  is absent is no entry: write the bare wall into the room-wide description.\n"
+        f"- {SPOT_RULE}\n"
+        f"- {SEAT_ROWS_RULE}\n"
         "- description: furniture type + exact room location (entrance-side / far-side / "
         "  left-wall / right-wall + distance estimate) + orientation + full item list on/near it.\n"
         "  Example: 'amanda-desk: 3rd glossy white plastic desk from the entrance on the "
@@ -191,7 +241,8 @@ def _build_vocabulary_critique_prompt(base: str, text: str, entrance_desc: str,
         "7. Ids are kebab-case; keep existing ids unless the entry is removed.\n"
         f"8. Doors: {DOOR_HANDEDNESS} A door entry missing any of the three is a defect.\n"
         "9. Kind: an object has a footprint, a zone is free floor beside furniture, a room-wide entry is the "
-        "room itself, its size, light or atmosphere. An entry for something absent is removed.\n\n"
+        "room itself, its size, light or atmosphere. An entry for something absent is removed.\n"
+        f"10. Spots: {SPOT_RULE} {SEAT_ROWS_RULE}\n\n"
         "Return every defect in issues and the corrected named_positions. Typical set "
         "dressing the story does not contradict may stay; invented openings may not."
     )
@@ -281,15 +332,31 @@ def _build_vocabulary(llm: BaseLLM, base: str, text: str, views: dict, story_bib
         logger.warning(f"  ⚠️  {base}: vocabulary pass returned nothing — skipping")
         return []
     entrance_desc = views.get('View-From-Entrance', {}).get('visual_desc', '').strip()
-    vocabulary = _impersonal_zones(base, _drop_hand_props(base, _ascii_ids(base, _critique_vocabulary(
+    vocabulary = _split_seat_rows(base, _impersonal_zones(base, _drop_hand_props(base, _ascii_ids(base, _critique_vocabulary(
         llm, base, text, entrance_desc, vocab_result['named_positions'], bible
-    )), props), names)
+    )), props), names))
     logger.info(f"  📐 {base}: {len(vocabulary)} named positions established")
-    ids = {p['id'] for p in vocabulary}
+    ids = {p['id'] for p in vocabulary} | {p['row'] for p in vocabulary if 'row' in p}
     if lost := [ft['id'] for ft in (find_entity(story_bible, base) or {}).get('features') or []
                 if ft['id'] not in ids]:
         logger.warning(f"  ⚠️  {base}: story-bible features without a named position: {', '.join(lost)}")
     return vocabulary
+
+
+def _save_view(project: Project, name: str, **fields) -> bool:
+    """Write fields into a view's JSON; an existing PNG predates them and re-renders."""
+    sname = safe_name(name)
+    json_path = project.ref_dir / f"{sname}.json"
+    try:
+        char = json.loads(json_path.read_text(encoding='utf-8')) | fields
+        if 'visual_desc' in fields and (project.ref_dir / f"{sname}.png").exists():
+            char['needs_regenerate'] = True
+        atomic_write(json_path, json.dumps(char, indent=2, ensure_ascii=False))
+    except (OSError, ValueError) as e:
+        logger.warning(f"  ⚠️  Failed to save {name}: {e}")
+        return False
+    project.character_info[name] = char
+    return True
 
 
 def detail_room_refs(text: str, llm: BaseLLM, project: Project, force: bool = False):
@@ -343,6 +410,11 @@ def detail_room_refs(text: str, llm: BaseLLM, project: Project, force: bool = Fa
     story_bible = load_bible(project.bible_dir)
 
     for base, views, vocabulary, suffixes in targets:
+        if fixed := next(filter(None, map(vehicle_templates.vocabulary, views.values())), None):
+            # a template's layout is fixed and its views were cast against it: its vocabulary, no rewrite
+            saved = sum(_save_view(project, f"{base}-{s}", room_vocabulary=fixed, details_applied=True) for s in suffixes)
+            logger.info(f"  📋 {base}: vocabulary from template {views[suffixes[0]].get('template')} ({saved} views)")
+            continue
         if vocabulary:
             logger.info(f"  📋 {base}: {len(suffixes)} view(s) added after detailing — "
                         f"writing them from the saved vocabulary")
@@ -381,21 +453,9 @@ def detail_room_refs(text: str, llm: BaseLLM, project: Project, force: bool = Fa
                 logger.warning(f"  ⚠️  Unknown ref '{name}' — skipping")
                 continue
 
-            sname = safe_name(name)
-            json_path = project.ref_dir / f"{sname}.json"
-            try:
-                char = json.loads(json_path.read_text(encoding='utf-8'))
-                char['visual_desc'] = enriched
-                char['room_vocabulary'] = vocabulary
-                char['details_applied'] = True
-                if (project.ref_dir / f"{sname}.png").exists():
-                    char['needs_regenerate'] = True
-                atomic_write(json_path, json.dumps(char, indent=2, ensure_ascii=False))
-                project.character_info[name] = char
+            if _save_view(project, name, visual_desc=enriched, room_vocabulary=vocabulary, details_applied=True):
                 logger.info(f"  ✏️  {name}: visual_desc enriched ({len(enriched)} chars)")
                 updated += 1
-            except Exception as e:
-                logger.warning(f"  ⚠️  Failed to save {name}: {e}")
 
         logger.info(f"  ✅ {base}: {updated} views updated")
 

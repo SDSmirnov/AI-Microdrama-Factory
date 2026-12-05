@@ -30,11 +30,14 @@ def _make_material(name, rgb):
     return tuple(rgb)
 
 
+GLASS_OPACITY = 0.3  # window panes: the room beyond shows through (a panoramic window drew as a solid wall)
+
+
 def _link_mesh_object(name, verts, faces, location, material, yaw_degrees=0.0):
     a = math.radians(yaw_degrees)
     c, s = math.cos(a), math.sin(a)
     mesh = Mesh(name, [(location[0] + x * c - y * s, location[1] + x * s + y * c, location[2] + z) for x, y, z in verts],
-                [tuple(f) for f in faces], tuple(material))
+                [tuple(f) for f in faces], tuple(material[:3]), opacity=material[3] if len(material) > 3 else 1.0)
     _SINK.append(mesh)
     return mesh
 
@@ -384,7 +387,52 @@ def _table(obj, mats):
         _box(obj, f'apron-x-{dx}', mats, 'dark', dx * lx_off, 0, apron_z, apron_t, span_y, apron_h)
 
 
+def _tube(obj, name, mats, mat, p0, p1, r0, r1, segments=10):
+    verts, faces = _limb_geom(p0, p1, r0, r1, segments)
+    created = _link_mesh_object(f"{obj['id']}-{name}", verts, faces, obj['center_m'], mats[mat], obj['yaw_degrees'])
+    CREATED.setdefault(obj['id'], []).append(created)
+    return created
+
+
+SWIVEL_SEAT_M = 0.47  # seat top over the floor: a mannequin sits at 0.45 (room_blocking._mannequin)
+
+
+def _swivel_chair(obj, mats):
+    """Office chair: five-star castor base, gas column, seat, tall raked back and armrests inside the footprint."""
+    sx, sy, sz = obj['size_m']
+    z0 = -sz / 2
+    seat_top = z0 + min(SWIVEL_SEAT_M, sz * 0.45)
+    seat_t, seat_w, seat_d = 0.08, sx * 0.78, sy * 0.72
+    hub_z, reach = z0 + 0.09, min(sx, sy) * 0.46
+    for i in range(5):
+        a = math.radians(-90 + 72 * i)  # one spoke straight forward (-Y)
+        tip = (reach * math.cos(a), reach * math.sin(a))
+        _tube(obj, f'spoke-{i}', mats, 'dark', (0, 0, hub_z), (*tip, z0 + 0.06), 0.022, 0.015)
+        _sphere(obj, f'castor-{i}', mats, 'dark', *tip, z0 + 0.03, 0.03)
+    column_h = seat_top - seat_t - hub_z
+    _cyl(obj, 'column', mats, 'dark', 0, 0, hub_z + column_h / 2, 0.03, column_h)
+    _chamfer_box(obj, 'seat', mats, 'base', 0, -sy * 0.06, seat_top - seat_t / 2,
+                 seat_w, seat_d, seat_t, bevel=0.02)
+
+    back_t, back_y = 0.08, sy * 0.28
+    back_z0 = seat_top + 0.07
+    back_h = max(0.2, sz / 2 - back_z0)
+    _box(obj, 'spine', mats, 'dark', 0, back_y, (seat_top + back_z0) / 2, 0.06, 0.03, back_z0 - seat_top + 0.04)
+    _chamfer_box(obj, 'back', mats, 'light', 0, back_y, back_z0 + back_h / 2,
+                 seat_w * 0.92, back_t, back_h, bevel=0.025, pitch_x=-8.0)
+
+    if sx < 0.5:  # a task stool-chair: no arms
+        return
+    arm_x, arm_z = sx / 2 - 0.04, seat_top + 0.22
+    for dx in (-1, 1):
+        _box(obj, f'arm-post-{dx}', mats, 'dark', dx * arm_x, -sy * 0.02, (seat_top + arm_z) / 2, 0.035, 0.05, 0.22)
+        _chamfer_box(obj, f'arm-pad-{dx}', mats, 'base', dx * arm_x, -sy * 0.06, arm_z + 0.015,
+                     0.06, seat_d * 0.6, 0.03, bevel=0.008)
+
+
 def _chair(obj, mats):
+    if obj.get('swivel'):
+        return _swivel_chair(obj, mats)
     sx, sy, sz = obj['size_m']
     seat_top = -sz / 2 + sz * 0.45
     seat_t = max(0.028, sz * 0.06)
@@ -448,7 +496,7 @@ def _sofa(obj, mats):
     deck_z = -sz / 2 + leg_h + base_h / 2
     _box(obj, 'deck', mats, 'dark', 0, 0, deck_z, sx * 0.98, sy * 0.96, base_h)
 
-    n_cush = max(2, min(4, round(inner_w / 0.62)))
+    n_cush = max(1, min(4, round(inner_w / 0.62)))  # one cushion: an armchair
     gap = 0.012
     cush_w = max(0.03, (inner_w - gap * (n_cush - 1)) / n_cush)
     cush_h = max(0.05, sz * 0.17)
@@ -741,7 +789,7 @@ def _window(obj, mats):
 
     glass_w = max(0.02, inner_w - 2 * sash)
     glass_h = max(0.02, inner_h - 2 * sash)
-    _box(obj, 'glass', mats, 'light', 0, 0, win_z,
+    _box(obj, 'glass', mats, 'glass', 0, 0, win_z,
          glass_w, max(0.008, sy * 0.16), glass_h)
     _box(obj, 'mullion-v', mats, 'dark', 0, 0, win_z,
          max(0.015, frame * 0.45), sy * 0.45, glass_h)
@@ -1807,6 +1855,7 @@ def _build_objects(spec):
                 'dark': _make_material(f'{category}-dark', _shade(rgb, 0.56)),
                 'light': _make_material(f'{category}-light', _shade(rgb, 1.32)),
                 'accent': _make_material(f'{category}-accent', _shade(rgb, 0.36)),
+                'glass': (*_shade(rgb, 1.32), GLASS_OPACITY),
             }
     for obj in spec['objects']:
         BUILDERS.get(obj['category'], _generic)(obj, materials[obj['category']])
@@ -1842,19 +1891,37 @@ def _build_room(spec):
                  (door_width, wall, height - door_height), wall_mat)
 
 
-def contains(obj, point, pad=0.02):
-    """True when the camera sits inside this object's oriented box."""
-    dx = point[0] - obj['center_m'][0]
-    dy = point[1] - obj['center_m'][1]
-    dz = point[2] - obj['center_m'][2]
-    angle = math.radians(obj['yaw_degrees'])
-    cos_a, sin_a = math.cos(angle), math.sin(angle)
-    local_x = dx * cos_a + dy * sin_a
-    local_y = -dx * sin_a + dy * cos_a
-    sx, sy, sz = obj['size_m']
-    return (abs(local_x) <= sx / 2 + pad
-            and abs(local_y) <= sy / 2 + pad
-            and abs(dz) <= sz / 2 + pad)
+LENS_CLEAR_M = 0.5  # the camera's own space: its body and this much of its sight line hold no object
+_SUBJECT_GAP_M = 0.15  # the cleared line stops this short of the target: the table under a prop insert stays
+
+
+def blocks_lens(obj, position, target, pad=0.02):
+    """True when the object stands in the camera's own space: around the lens or across the first LENS_CLEAR_M of its
+    line to the target. The sketch drops it, as a crew strikes what the camera stands in (Doppelganger S3P4: a window
+    wall pressed to the far wall filled a close shot cut from behind that wall)."""
+    d = [t - p for p, t in zip(position, target)]
+    length = math.hypot(*d)
+    reach = min(LENS_CLEAR_M, max(0.0, length - _SUBJECT_GAP_M))
+    a = math.radians(obj['yaw_degrees'])
+    cos_a, sin_a = math.cos(a), math.sin(a)
+
+    def local(vx, vy, vz):
+        return vx * cos_a + vy * sin_a, -vx * sin_a + vy * cos_a, vz
+
+    start = local(*(p - c for p, c in zip(position, obj['center_m'])))
+    step = local(*(c * reach / length for c in d)) if length > 1e-9 else (0.0, 0.0, 0.0)
+    lo, hi = 0.0, 1.0  # slab test of the segment start → start + step against the padded box
+    for s0, ds, size in zip(start, step, obj['size_m']):
+        half = size / 2 + pad
+        if abs(ds) < 1e-12:
+            if abs(s0) > half:
+                return False
+            continue
+        t0, t1 = sorted(((-half - s0) / ds, (half - s0) / ds))
+        lo, hi = max(lo, t0), min(hi, t1)
+        if lo > hi:
+            return False
+    return True
 
 
 GREYS = {
@@ -1885,14 +1952,19 @@ def _car_cylinder(name, center, radius, depth, axis, mat, pitch=0.0):
     return _link_mesh_object(name, verts, faces, center, mat)
 
 
+C_PILLAR_RAKE_M = 0.45   # a sedan's C-pillar reaches the roof this far forward of the rear wall
+C_PILLAR_DEPTH_M = 0.22  # its thickness across the slant
+C_PILLAR_INSET_M = 0.03  # its centre inside the cabin side
+
+
 def _build_cabin(spec, mats):
     b = spec['body']
     hw = b['half_width'] + 0.06
     front = b['dash_y'] + 0.25           # windshield base / firewall
     ws_top = b['dash_y'] - 0.35          # windshield top edge on the roof
     rear = b['rear_wall_y']
-    sedan = b['trunk_len'] > 0
-    roof_end = rear + (0.45 if sedan else 0.05)
+    sedan = b['trunk_len'] > 0 and not b['open_bed']  # a pickup's cab ends in a vertical wall
+    roof_end = rear + (C_PILLAR_RAKE_M if sedan else 0.05)
     belt, roof, c = b['belt_z'], b['roof_z'], b['cushion_z']
 
     _car_box('floor', (0, (front + rear) / 2, -0.03), (2 * hw, front - rear, 0.06), mats['trim'])
@@ -1904,7 +1976,8 @@ def _build_cabin(spec, mats):
         for i, y in enumerate(pillars):
             _car_box(f'pillar-{i}-{side}', (x, y, (belt + roof) / 2), (0.07, 0.12, roof - belt), mats['shell'])
         if sedan:
-            _car_slanted(f'c-pillar-{side}', (rear, belt), (roof_end, roof), x - sign * 0.03, 0.07, 0.22, mats['shell'])
+            _car_slanted(f'c-pillar-{side}', (rear, belt), (roof_end, roof), x - sign * C_PILLAR_INSET_M, 0.07,
+                         C_PILLAR_DEPTH_M, mats['shell'])
         else:
             _car_box(f'd-pillar-{side}', (x - sign * 0.02, rear + 0.1, (belt + roof) / 2), (0.1, 0.2, roof - belt), mats['shell'])
     _car_box('roof', (0, (ws_top + roof_end) / 2, roof + 0.03), (2 * hw, ws_top - roof_end, 0.06), mats['shell'])
@@ -1920,12 +1993,12 @@ def _build_cabin(spec, mats):
     _car_cylinder('steering-hub', wheel_c, 0.06, 0.07, 'Y', mats['dash'], pitch=-25)
     _car_box('console', (0, (b['dash_y'] - 0.25) / 2, 0.28), (0.24, b['dash_y'] + 0.25, 0.5), mats['dash'])
 
-    for seat in ('driver', 'front-passenger'):
+    for seat in ('driver', 'front-passenger'):  # no headrests, as film crews take them off for in-car shots: they hid the
+        # mannequins; the sketch is a blueprint of camera and places, the render keeps the car's headrests
         x, y = spec['seats'][seat]
         _car_box(f'{seat}-pedestal', (x, y, (c - 0.12) / 2), (0.40, 0.42, c - 0.12), mats['trim'])
         _car_box(f'{seat}-cushion', (x, y + 0.02, c - 0.06), (0.52, 0.52, 0.12), mats['seat'])
         _car_box(f'{seat}-back', (x, y - 0.25, c + 0.30), (0.52, 0.13, 0.64), mats['seat'], pitch=14)
-        _car_box(f'{seat}-headrest', (x, y - 0.35, c + 0.74), (0.27, 0.11, 0.20), mats['seat'], pitch=10)
     for row, y in (('rear', b['rear_y']), ('third', b['third_y'])):
         if y is None:
             continue
@@ -1933,19 +2006,28 @@ def _build_cabin(spec, mats):
         _car_box(f'{row}-base', (0, y, (c - 0.12) / 2), (width, 0.48, c - 0.12), mats['trim'])
         _car_box(f'{row}-cushion', (0, y + 0.02, c - 0.06), (width, 0.52, 0.12), mats['seat'])
         _car_box(f'{row}-back', (0, y - 0.27, c + 0.30), (width, 0.13, 0.64), mats['seat'], pitch=14)
-        for lateral, x in (('left', -b['rear_x']), ('center', 0.0), ('right', b['rear_x'])):
-            _car_box(f'{row}-{lateral}-headrest', (x, y - 0.37, c + 0.74), (0.25, 0.10, 0.18), mats['seat'], pitch=10)
 
     hood = b['hood_len']
     _car_box('hood', (0, front + hood / 2, (belt + 0.02 - 0.05) / 2), (2 * hw, hood, belt + 0.07), mats['shell'])
+    tail = rear - b['trunk_len']
     if sedan:
         _car_box('trunk', (0, rear - b['trunk_len'] / 2, (belt - 0.05) / 2), (2 * hw, b['trunk_len'], belt + 0.05), mats['shell'])
-    tail = rear - b['trunk_len']
-    _car_box('skirt', (0, (front + hood + tail) / 2, -0.2), (2 * hw, front + hood - tail, 0.34), mats['shell'])
-    for y in (front + hood * 0.45, b['rear_y'] - 0.35):
+    elif b['open_bed']:  # bed floor, two side walls and the tailgate, open on top
+        mid, wall = (rear + tail) / 2, belt - 0.1
+        _car_box('bed-floor', (0, mid, 0.0), (2 * hw, b['trunk_len'], 0.06), mats['shell'])
         for sign in (-1, 1):
-            _car_cylinder(f'wheel-{y:.2f}-{sign}', (sign * (hw + 0.01), y, -0.28), 0.36, 0.26, 'X', mats['wheel'])
-    _car_box('road', (0, 0, -0.66), (40, 60, 0.02), mats['ground'], bevel=0)
+            _car_box(f'bed-side-{sign}', (sign * hw, mid, wall / 2), (0.06, b['trunk_len'], wall), mats['shell'])
+        _car_box('tailgate', (0, tail, wall / 2), (2 * hw, 0.06, wall), mats['shell'])
+    lift = b['floor_h']  # a truck cab stands higher above the road
+    _car_box('skirt', (0, (front + hood + tail) / 2, -0.2 - lift / 2), (2 * hw, front + hood - tail, 0.34 + lift), mats['shell'])
+    radius = 0.36 + lift / 2
+    rear_axle = (b['rear_y'] - 0.35 if b['rear_y'] is not None and not b['open_bed']
+                 else (rear + tail) / 2 if b['open_bed'] else rear - 0.5)
+    for y in (front + hood * 0.45, rear_axle):
+        for sign in (-1, 1):
+            _car_cylinder(f'wheel-{y:.2f}-{sign}', (sign * (hw + 0.01), y, radius - 0.64 - lift), radius, 0.26, 'X',
+                          mats['wheel'])
+    _car_box('road', (0, 0, -0.66 - lift), (40, 60, 0.02), mats['ground'], bevel=0)
 
 
 def _view(view: dict, clip: float | None) -> View:
@@ -1953,6 +2035,12 @@ def _view(view: dict, clip: float | None) -> View:
                                       view['position_m'][1] + view['forward'][1], view['position_m'][2]]
     return View(tuple(view['position_m']), tuple(target), view['hfov_degrees'], view['width_px'], view['height_px'], clip,
                 view.get('roll_degrees', 0.0))
+
+
+def lens_blockers(objects: list[dict], view: dict) -> set[str]:
+    """Ids of the objects in this spec view's camera space (blocks_lens)."""
+    pos, target = view['position_m'], _view(view, None).target
+    return {o['id'] for o in objects if blocks_lens(o, pos, target)}
 
 
 def room_scenes(spec: dict) -> list[Scene]:
@@ -1965,7 +2053,7 @@ def room_scenes(spec: dict) -> list[Scene]:
                 mesh.group = oid
     scenes = []
     for view in spec['views']:
-        hidden = set(view.get('culled_ids', ())) | {o['id'] for o in spec['objects'] if contains(o, view['position_m'])}
+        hidden = set(view.get('culled_ids', ())) | lens_blockers(spec['objects'], view)
         with _collect() as actors:
             for occ in view.get('mannequins', []):
                 build_mannequin(occ, occ.get('seat_z', 0.45))

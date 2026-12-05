@@ -243,7 +243,8 @@ def steady_voices(scenes: list) -> list:
                 panel['dialogue'] = _GENDER_TAG.sub(lambda m: f'({next(filter(None, m.groups())).lower()})',
                                                     panel['dialogue'])
             voice = panel.get('voiceover_settings') or {}
-            if actor := voice.get('actor'):
+            # the schema requires every field, so a panel without voiceover carries placeholders, not a voice
+            if (panel.get('voiceover') or '').strip() and (actor := voice.get('actor')):
                 voice.update(first.setdefault(actor, {k: voice[k] for k in ('gender', 'age') if voice.get(k)}))
     return scenes
 

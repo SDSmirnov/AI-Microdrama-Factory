@@ -152,6 +152,14 @@ class SpecTests(unittest.TestCase):
         self.assertEqual(obj['category'], 'generic')
         self.assertAlmostEqual(obj['size_m'][2], 0.6)
 
+    def test_office_armchair_is_a_swivel_chair_not_a_sofa(self):  # Doppelganger meeting room
+        from lib.studio.room_models import classify_object, is_swivel
+        for name in ('ceo-office-armchair', 'executive-armchair', 'swivel-chair', 'operator-chair'):
+            self.assertEqual(classify_object({'id': name}), 'chair', name)
+            self.assertTrue(is_swivel({'id': name}), name)
+        self.assertEqual(classify_object({'id': 'leather-armchair'}), 'sofa')
+        self.assertFalse(is_swivel({'id': 'dining-chair'}))
+
     def test_quadruped_keywords_scale_the_model(self):
         from lib.studio.room_models import classify_object, keyword_dims_m
         self.assertEqual(classify_object({'id': 'guard-dog'}), 'quadruped')
@@ -207,6 +215,9 @@ class SpecTests(unittest.TestCase):
             ('spacesuit-1', 'Spacesuit 1'): 'column',
             ('flower-wall', 'Flower Wall Backdrop'): 'panel',
             ('dining-booth', 'dining booth'): 'sofa',
+            # The head noun names it: 'light' is the sofa's colour, not a lamp (WWIMF sketched a floor lamp).
+            ('light-leather-sofa', 'Light Leather Sofa'): 'sofa',
+            ('light-post', 'Light post'): 'lamppost',
         }
         for (obj_id, label), category in cases.items():
             self.assertEqual(classify_object({'id': obj_id, 'label': label}), category, obj_id)
@@ -272,7 +283,7 @@ class SpecTests(unittest.TestCase):
         }), 'shelf')
         self.assertEqual(classify_object({
             'id': 'monitor-rack-bolted', 'label': 'Bolted monitor rack frame',
-        }), 'monitor')
+        }), 'shelf')  # the head noun: shelving whatever it holds
         self.assertEqual(classify_object({
             'id': 'bar-section', 'label': 'Bar Section',
         }), 'counter')
@@ -528,7 +539,7 @@ class CreateOnlyTests(unittest.TestCase):
             }))
             project = Project()
             project.ref_dir = ref_dir
-            artist.remake_room_refs({}, object(), project, create_only=True)
+            artist.remake_room_refs(object(), project)
             created = sorted(ref_dir.glob('test-room-view-*.json'))
             self.assertGreaterEqual(len(created), 6)
             self.assertEqual(list(ref_dir.glob('*.png')), [])
@@ -869,13 +880,12 @@ class WiringTests(unittest.TestCase):
         parser = argparse.ArgumentParser()
         sub = parser.add_subparsers()
         setup.register(sub)
-        refs = parser.parse_args(['refs', '--entrance-views-only'])
-        self.assertTrue(refs.entrance_views_only)
+        refs = parser.parse_args(['refs', '--no-rooms'])
+        self.assertTrue(refs.no_rooms)
         self.assertEqual(refs.func, setup.cmd_refs)
-        remake = parser.parse_args(['remake-room-refs', '--json-only'])
-        self.assertTrue(remake.create_only)
-        sketches = parser.parse_args(['room-sketches'])
-        self.assertEqual(sketches.func, setup.cmd_room_sketches)
+        for gone in ('remake-room-refs', 'room-anchors', 'room-sketches', 'extra-room-refs-qa'):
+            with self.assertRaises(SystemExit), mock.patch('sys.stderr'):
+                parser.parse_args([gone])
         views = parser.parse_args(['room-views', '--rooms', 'A,B', '--no-sketches'])
         self.assertEqual(views.func, setup.cmd_room_views)
         self.assertEqual(views.rooms, 'A,B')
@@ -884,12 +894,45 @@ class WiringTests(unittest.TestCase):
     def test_makefile_has_geometry_first_chain(self):
         makefile = (Path(__file__).resolve().parents[1] / 'Makefile').read_text()
         self.assertIn('draft-with-sketches:', makefile)
-        self.assertIn('$(MAKE) room-views\n', makefile)
+        self.assertIn('$(MAKE) room-views VIEWS=truth\n', makefile)
+        self.assertIn('$(MAKE) room-views VIEWS=used\n', makefile)
         self.assertIn('room-views:', makefile)
-        # The legacy low-level targets stay available for manual recovery.
-        self.assertIn('remake-room-refs:', makefile)
-        self.assertIn('refs --entrance-views-only', makefile)
+        for gone in ('remake-room-refs:', 'refs-entrance:', 'room-anchors:', 'room-sketches:',
+                     'extra-room-refs-qa:', '\ndraft:'):
+            self.assertNotIn(gone, makefile)
 
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class ChairRowTests(unittest.TestCase):
+    """Lincor control room: one 'operator-chairs' anchor, 3.2 m wide, was drawn as one stretched chair: a bench."""
+
+    def spec(self, **row):
+        anchors = {'room_m': [4.5, 5.0], 'objects': [{'id': 'operator-chairs', 'x': 0.5, 'y': 0.58, 'width_x': 0.72,
+                                                       'depth_y': 0.13, 'facing_degrees_y': 180, 'height_m': 1.05,
+                                                       **row}]}
+        return build_sketch_spec(anchors, [], {})['objects']
+
+    def test_counted_row_draws_one_chair_per_seat(self):
+        chairs = self.spec(notes='Three olive-drab padded vinyl swivel chairs bolted to floor tracks.')
+        self.assertEqual([round(o['center_m'][0], 2) for o in chairs], [1.17, 2.25, 3.33])
+        self.assertTrue(all(o['size_m'][0] == 0.7 and o['yaw_degrees'] == 180 for o in chairs))
+
+    def test_uncounted_or_sized_row_stays_one_object(self):
+        self.assertEqual(len(self.spec(notes='A row of 0.6 m wide chairs.')), 1)
+        self.assertEqual(len(self.spec(id='operator-chair', notes='Three chairs in all.')), 1)
+
+
+class SketchIndexTests(unittest.TestCase):
+    def test_one_scene_run_keeps_the_other_scenes(self):
+        """blocking-sketches 1 rewrote the index with scene 1 only: S2P2 lost its sketch entry."""
+        import json
+        from lib.studio.blocking_sketch import write_index
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            index = root / 'blocking_sketches.json'
+            index.write_text(json.dumps({'S001_P01': 'old1.png', 'S001_P02': 'gone.png', 'S002_P02': 's2.png'}))
+            write_index(index, [(1, 1, 'b')], {'b': root / 'new1.png'}, root)
+            self.assertEqual(json.loads(index.read_text()), {'S001_P01': 'new1.png', 'S002_P02': 's2.png'})

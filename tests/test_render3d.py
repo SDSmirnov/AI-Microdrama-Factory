@@ -8,6 +8,7 @@ from pathlib import Path
 from unittest import mock
 
 import pytest
+from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -41,7 +42,7 @@ class SceneTests(unittest.TestCase):
         heads = [m for m in scene.meshes if m.name.endswith('-head')]
         self.assertEqual(sorted(m.name for m in heads), ['rear-left-head', 'rear-right-head'])
         self.assertTrue(any(m.name == 'steering-wheel' for m in scene.meshes))
-        self.assertEqual((scene.view.width_px, scene.view.height_px, scene.view.clip_start), (576, 1024, 0.04))
+        self.assertEqual((scene.view.width_px, scene.view.height_px, scene.view.clip_start), (1152, 1024, 0.04))  # 9:16 frame band in a 2× cabin (vg.CAR_SKETCH_WIDTH)
         json.dumps(scene.to_dict())
 
     def test_pov_owner_gets_no_mannequin(self):
@@ -87,10 +88,10 @@ def _open_edges(faces):
     return sum(n == 1 for n in edges.values())
 
 
-def _furniture(category, size):
+def _furniture(category, size, **extra):
     """One object at the origin, facing the entrance: parts by name → (low, high) world bounds."""
     obj = {'id': 'o', 'category': category, 'color': (0.5, 0.5, 0.5), 'center_m': [0, 0, size[2] / 2],
-           'size_m': list(size), 'yaw_degrees': 0.0}
+           'size_m': list(size), 'yaw_degrees': 0.0, **extra}
     with shapes._collect() as sink:
         shapes._build_objects({'objects': [obj]})
     return {m.name.removeprefix('o-'): (tuple(map(min, zip(*m.verts))), tuple(map(max, zip(*m.verts)))) for m in sink}
@@ -114,6 +115,21 @@ class FurnitureTests(unittest.TestCase):
             ry1 = parts[f'stretcher-{side}'][1][1]
             self.assertLessEqual(sy0, ry1)           # the rung's rear end reaches into the stile's footprint
             self.assertLess(ry1 - sy0, sy1 - sy0)
+
+
+    def test_armchair_is_one_seat_a_sofa_several(self):  # Doppelganger: an armchair drew as a two-seat sofa
+        self.assertEqual(sum(k.startswith('seat-') for k in _furniture('sofa', (0.9, 0.9, 0.85))), 1)
+        self.assertEqual(sum(k.startswith('seat-') for k in _furniture('sofa', (2.0, 0.9, 0.85))), 3)
+
+    def test_swivel_chair_stands_on_five_castors_inside_its_footprint(self):
+        parts = _furniture('chair', (0.72, 0.6, 1.15), swivel=True)
+        self.assertEqual(sum(k.startswith('castor-') for k in parts), 5)
+        self.assertNotIn('stile-r-1', parts)
+        lows, highs = zip(*parts.values())
+        self.assertGreaterEqual(min(l[0] for l in lows), -0.36 - 1e-6)
+        self.assertLessEqual(max(h[1] for h in highs), 0.3 + 1e-6)
+        self.assertAlmostEqual(max(h[2] for h in highs), 1.15, delta=0.03)
+        self.assertAlmostEqual(parts['seat'][1][2], shapes.SWIVEL_SEAT_M, delta=1e-6)
 
 
 PROCEDURAL_BUILDERS = {
@@ -291,6 +307,78 @@ class MetaTests(unittest.TestCase):
         self.assertFalse(_view_meta(spec)['v']['dining-table']['in_front'])
 
 
+
+def _box(oid, centre, size, yaw=0.0):
+    return {'id': oid, 'center_m': list(centre), 'size_m': list(size), 'yaw_degrees': yaw}
+
+
+class LensClearanceTests(unittest.TestCase):
+    """The camera strikes what stands in its own space: around the lens and the first half-metre of its sight line."""
+
+    def test_camera_inside_or_pressed_against_an_object_strikes_it(self):
+        sofa = _box('sofa', (2, 2, 0.4), (2, 0.9, 0.8))
+        self.assertTrue(shapes.blocks_lens(sofa, (2, 2, 0.5), (2, 5, 1.5)))
+        window = _box('window-wall', (2.25, 5.94, 1.6), (4.5, 0.12, 3.2))  # Doppelganger S3P4
+        self.assertTrue(shapes.blocks_lens(window, (2.25, 6.19, 1.6), (2.25, 5.52, 1.6)))
+
+    def test_what_stands_farther_off_or_under_the_subject_stays(self):
+        self.assertFalse(shapes.blocks_lens(_box('table', (2, 3.5, 0.4), (1, 1, 0.8)), (2, 2, 1.5), (2, 5, 1.5)))
+        table = _box('table', (2, 2, 0.375), (1.2, 0.8, 0.75))  # an insert shot of a cup on it, from 0.3 m above
+        self.assertFalse(shapes.blocks_lens(table, (2, 1.9, 1.1), (2, 2.0, 0.8)))
+        self.assertFalse(shapes.blocks_lens(_box('rack', (1, 2, 1), (0.5, 0.5, 2)), (2, 2, 1.5), (2, 5, 1.5)))
+
+    def test_turned_box(self):
+        bar = _box('bar', (2, 2.3, 0.5), (2, 0.2, 1), yaw=90)  # runs along y after the turn
+        self.assertTrue(shapes.blocks_lens(bar, (2, 1.9, 0.5), (2, 5, 0.5)))
+        self.assertFalse(shapes.blocks_lens(bar, (2.5, 1.9, 0.5), (2.5, 5, 0.5)))
+
+    def test_room_scenes_drop_the_struck_object(self):
+        spec = build_sketch_spec(ANCHORS, [], {})
+        table = next(o for o in spec['objects'] if o['id'] == 'dining-table')
+        x, y, _ = table['center_m']
+        spec['views'] = [view([x, y - 0.1, 0.5], [x, 5, 0.5])]
+        groups = {m.group for m in shapes.room_scenes(spec)[0].meshes}
+        self.assertNotIn('dining-table', groups)
+        self.assertIn('tall-cabinet', groups)
+
+    def test_close_shot_cut_clears_the_wall_a_full_depth_ceiling_reaches(self):
+        from lib.studio.room_sketch import _cut
+        ceiling = _box('ceiling', (2.25, 3.0, 3.15), (4.5, 6.0, 0.1))  # front face at the far wall
+        cut = _cut([ceiling], [2.25, 6.19], (0, -1), 0.24, inset=0.05)
+        self.assertGreater(cut['clip_start_m'], 0.19 + 0.01)  # past the wall's inner face, 0.19 m off
+
+
+class GlassTests(unittest.TestCase):
+    def test_window_glass_is_translucent_and_its_frame_opaque(self):
+        obj = {'id': 'w', 'category': 'window', 'color': (0.5, 0.6, 0.7), 'center_m': [0, 0, 1],
+               'size_m': [2, 0.1, 2], 'yaw_degrees': 0.0}
+        with shapes._collect() as sink:
+            shapes._build_objects({'objects': [obj]})
+        opacity = {m.name: m.opacity for m in sink}
+        self.assertEqual(opacity['w-glass'], shapes.GLASS_OPACITY)
+        self.assertTrue(all(v == 1.0 for k, v in opacity.items() if k != 'w-glass'))
+
+    def test_glazed_walls_are_windows(self):
+        from lib.studio.room_models import classify_object
+        for name in ('window-wall', 'Panoramic Window Wall', 'glass-wall'):
+            self.assertEqual(classify_object({'id': name}), 'window', name)
+        self.assertEqual(classify_object({'id': 'server-partition-wall'}), 'panel')
+
+    def test_blender_glass_pass_is_laid_over_at_the_pane_opacity(self):
+        from lib.studio.render3d.engines.blender import _lay_glass
+        from lib.studio.render3d.scene import Mesh, Scene
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / 'v.sketch.png'
+            Image.new('RGB', (2, 1), (0, 0, 0)).save(out)
+            pane = Image.new('RGBA', (2, 1), (0, 0, 0, 0))
+            pane.putpixel((0, 0), (200, 200, 200, 255))  # glass in front; the other pixel: held out
+            pane.save(out.with_suffix('.glass.png'))
+            _lay_glass(Scene([Mesh('g', [], [], (1, 1, 1), opacity=0.5)]), out)
+            with Image.open(out) as img:
+                self.assertEqual(img.getpixel((0, 0)), (100, 100, 100))
+                self.assertEqual(img.getpixel((1, 0)), (0, 0, 0))
+            self.assertFalse(out.with_suffix('.glass.png').exists())
+
 class EngineTests(unittest.TestCase):
     def test_factory(self):
         self.assertEqual(get_engine().name, 'blender')
@@ -334,7 +422,6 @@ class PyVistaEngineTests(unittest.TestCase):
     @unittest.skipUnless(_has_pyvista(), 'pyvista not installed')
     @pytest.mark.pyvista
     def test_renders_headless_at_the_view_size(self):
-        from PIL import Image
 
         from lib.studio.render3d.engines.pyvista import PyVistaEngine
         scene = shapes.car_scene(car_job())

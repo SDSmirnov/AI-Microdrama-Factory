@@ -4,7 +4,7 @@ import logging
 
 from lib.core.utils import PANEL_COUNT_OPTIONS, detour
 from lib.llm.base import BaseLLM
-from lib.studio import ledger, panel_lint, room_blocking
+from lib.studio import ledger, panel_lint, room_blocking, vehicle_geometry
 from lib.studio.screenwriter import cast
 from lib.studio.screenwriter.enforce import (
     _enforce_ledger,
@@ -31,6 +31,7 @@ from lib.studio.screenwriter.passes import (
     _pass2_visual,
     _pass3_motion_audio,
     _resolve_effective_char_info,
+    pass2_frames,
 )
 
 logger = logging.getLogger(__name__)
@@ -63,14 +64,15 @@ def generate_scene_4pass(
     location_anchors = _get_location_anchors(scene_cast)
     if location_anchors:
         logger.debug(f"      📐 Anchors loaded: {list(location_anchors.keys())}")
-    else:
-        logger.warning("      ⚠️  No room anchor_points found — spatial positions may be inaccurate. Run room-anchors first.")
+    elif any(info.get('type') in ('Room', 'Outdoor') for info in scene_cast.values()):  # a car blocks by seats
+        logger.warning("      ⚠️  No room anchor_points found — spatial positions may be inaccurate. Run room-views first.")
 
-    p1 = _pass1_architecture(
-        scene_spec, episode_context, prompts, config, llm,
-        continuity_block, episode_type_block,
-        prev_episode_exit=prev_episode_exit, character_info=scene_cast,
-    )
+    def run_1(correction=''):
+        return _pass1_architecture(scene_spec, episode_context, prompts, config, llm, continuity_block,
+                                   episode_type_block, prev_episode_exit=prev_episode_exit, character_info=scene_cast,
+                                   correction=correction)
+
+    p1 = _enforce_lint(run_1(), run_1, lambda r: panel_lint.architecture_issues(r, scene_id), 'Pass 1')
     if not p1:
         return None
     canonical_focus(p1, character_info)
@@ -81,17 +83,21 @@ def generate_scene_4pass(
                                             episode_context=episode_context, prev_episode_exit=prev_episode_exit,
                                             correction=correction), character_info)
 
-    p1a = _enforce_lint(run_1a(), run_1a, lambda r: unknown_ref_issues(r, character_info), 'Pass 1A refs')
-    p1a = _enforce_ledger(p1a, run_1a, scene_spec, prev_episode_exit, ledger.vehicle_names(character_info))
+    p1a = _enforce_lint(run_1a(), run_1a, lambda r: unknown_ref_issues(r, character_info)
+                         + panel_lint.state_issues(r, scene_id), 'Pass 1A')
+    p1a = _enforce_ledger(p1a, run_1a, scene_spec, prev_episode_exit, ledger.vehicle_names(character_info),
+                          character_info.get)
     frame_focus_holders(p1, p1a)
+    if seated := [p.get('panel_index') for p in (p1a or {}).get('panels', [])
+                  if vehicle_geometry.seat_driver(p, scene_spec, character_info)]:
+        logger.info(f"      🚗 a driver at the free wheel in panel(s) {seated}")
     if p1a:
         logger.info(f"      ✅ Pass 1A done ({len(p1a.get('panels', []))} states)")
     else:
         logger.warning("      ⚠️  Pass 1A skipped — proceeding without state")
 
     def run_1b(correction=''):
-        return _pass1b_disposition(scene_spec, p1, p1a, prompts, llm, location_anchors, correction=correction,
-                                   available_refs=character_info)
+        return _pass1b_disposition(scene_spec, p1, p1a, prompts, llm, location_anchors, correction=correction)
 
     aspect = (config.get('image_generation') or {}).get('aspect_ratio', '9:16')
     p1b = _enforce_positions(p1a, run_1b(), run_1b, scene_spec, character_info, aspect, prev_episode_exit)
@@ -110,23 +116,27 @@ def generate_scene_4pass(
     p2 = run_2()
     if not p2:
         return None
-    p2 = _enforce_lint(p2, run_2, lambda r: panel_lint.visual_issues(r, p1a, scene_id), 'Pass 2')
+    frames, cars = pass2_frames(scene_spec, p1, p1a, p1b, character_info, config)
+    p2 = _enforce_lint(p2, run_2, lambda r: panel_lint.visual_issues(r, p1a, scene_id, frames, cars), 'Pass 2')
     logger.info(f"      ✅ Pass 2 done ({len(p2.get('panels', []))} visuals)")
 
     def run_3(correction=''):
         return _pass3_motion_audio(scene_spec, p1, p1a, p2, prompts, config, llm,
-                                   episode_context=episode_context, correction=correction)
+                                   episode_context=episode_context, correction=correction,
+                                   character_info=effective_char_info)
 
     p3 = run_3()
     if not p3:
         return None
     source = ' '.join((episode_context or {}).get(k) or '' for k in ('raw_narrative', 'rewritten_condensed_narrative'))
-    p3 = _enforce_lint(p3, run_3, lambda r: panel_lint.motion_issues(r, scene_id, source, p1a), 'Pass 3')
+    p3 = _enforce_lint(p3, run_3, lambda r: panel_lint.motion_issues(
+        r, scene_id, source, p1a, p1, lambda nick: cast.person(nick, character_info)), 'Pass 3')
     logger.info(f"      ✅ Pass 3 done ({len(p3.get('panels', []))} motion/audio entries)")
 
     merged = _merge_scene_passes(scene_spec, p1, p1a, p2, p3, p1b_result=p1b)
     canonical_panel_refs(merged, character_info)
-    room_blocking.annotate([merged], character_info.get, aspect)
+    for sid, pid, who, message in room_blocking.annotate([merged], character_info.get, aspect, character_info)['conflicts']:
+        logger.warning(f"      ⚠️  Conflict kept after the retry: S{sid} P{pid} {who} {message}")
     logger.info(f"      ✅ Merged: {len(merged.get('panels', []))} panels")
     return merged
 

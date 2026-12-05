@@ -9,6 +9,7 @@ from lib.core.project import Project
 from lib.core.schemas import ANCHOR_SCHEMA
 from lib.core.utils import safe_name
 from lib.llm.base import BaseLLM
+from lib.studio import vehicle_templates
 from lib.studio.artist.catalog import load_character_refs
 
 logger = logging.getLogger(__name__)
@@ -23,6 +24,9 @@ def _generate_room_anchors(ref: dict, llm: BaseLLM, png_path=None, png_path_reve
     Returns anchor dict on success, empty dict on failure.
     """
     name = ref.get('name', '?')
+    if fixed := vehicle_templates.anchors(ref):  # a carriage's plan is the template's, never a model's
+        logger.info(f"  📐 {name}: anchors from template {ref['template']}")
+        return fixed
     desc = ref.get('visual_desc', '').strip()
     images = [p for p in (png_path, png_path_reverse) if p and Path(p).exists()]
     has_image = bool(images)
@@ -315,7 +319,7 @@ def run_room_anchors(project: Project, llm: BaseLLM, room_filter: set[str] | Non
         try:
             current = json.loads(json_path.read_text(encoding='utf-8'))
             current['anchor_points'] = anchors
-            json_path.write_text(json.dumps(current, indent=2), encoding='utf-8')
+            json_path.write_text(json.dumps(current, indent=2, ensure_ascii=False), encoding='utf-8')
             project.character_info[name]['anchor_points'] = anchors
             n_zones = len(anchors.get('zones', []))
             n_obj = len(anchors.get('objects', []))
@@ -323,4 +327,4 @@ def run_room_anchors(project: Project, llm: BaseLLM, room_filter: set[str] | Non
         except Exception as e:
             logger.warning(f"  ⚠️  Failed to save anchors for {name}: {e}")
 
-    logger.info("  ✅ room-anchors done.")
+    logger.info("  ✅ Room anchors done.")

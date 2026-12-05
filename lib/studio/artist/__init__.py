@@ -47,6 +47,8 @@ from lib.studio.artist.render_utils import (
     _load_scenes,
     _ref_label,
     known_refs,
+    require_rendered_views,
+    unrendered_views,
 )
 from lib.studio.artist.catalog import (
     load_character_refs,
@@ -62,7 +64,6 @@ from lib.studio.artist.ref_render import (
     render_character_refs,
 )
 from lib.studio.artist.room_views import (
-    _qa_and_refine_room_view,
     derived_desc,
     remake_room_refs,
     _VIEW_DESC_SCHEMA,
@@ -76,12 +77,17 @@ from lib.studio.artist.room_anchors import (
 )
 from lib.studio.artist.room_detail import (
     HAND_PROP_RULE,
+    SEAT_ROWS_RULE,
+    SPOT_RULE,
     _HANDLED,
     _drop_hand_props,
     _prop_keys,
     _name_words,
     _names_person,
     _impersonal_zones,
+    _ROW_SIDES,
+    _split_seat_rows,
+    _save_view,
     _build_vocabulary_prompt,
     _build_view_prompt,
     _ARCHITECTURE_RULE,
@@ -106,6 +112,15 @@ from lib.studio.artist.grids import (
     slice_combined,
 )
 from lib.studio.artist.panels import (
+    PANEL_PROMPT_ENV,
+    LEAN_DROP,
+    LEAN_DROP_BLOCKED,
+    LEAN_DROP_LINES,
+    LEAN_DROP_LINES_BLOCKED,
+    _EVIDENCE,
+    _drop_lines,
+    _drop_sections,
+    lean_preamble,
     panel_anchor_block_enabled,
     _panel_camera_xy,
     _panel_anchor_context,
@@ -114,6 +129,7 @@ from lib.studio.artist.panels import (
     SKETCH_LABEL,
     _build_panel_prompt,
     _build_ref_contents,
+    _dutch,
     _panel_image_size,
     _panel_output_path,
     _render_single_panel,

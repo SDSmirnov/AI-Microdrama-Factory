@@ -20,9 +20,18 @@ def _video_aspect(config: dict) -> str:
     return os.getenv('AI_VIDEO_ASPECT') or config['image_generation'].get('aspect_ratio', '9:16')
 
 
+def _load_refs(project: Project) -> None:
+    """character_info with each ref's bible name and aliases: dialogue nicks ('Гендир') bind their voice to the
+    ref they name (voices._bind)."""
+    from lib.studio.archivist import load_bible
+    from lib.studio.artist import load_character_refs
+    from lib.studio.screenwriter import cast
+    load_character_refs(project)
+    cast.annotate(project.character_info, load_bible(project.bible_dir))
+
+
 def cmd_animation(args):
-    project = Project()
-    _, prompts, config = load_project(style=args.style)
+    project, prompts, config = load_project(style=args.style)
     video_ar = _video_aspect(config)
     panels_dir = project.panels_dir
     out_dir = project.output_dir / "clips"
@@ -111,8 +120,7 @@ def cmd_animation(args):
             sys.exit(1)
         scene_filter = int(args.scene) if getattr(args, 'scene', None) not in (None, 'all') else None
         panel_filter = int(args.panel) if getattr(args, 'panel', None) not in (None, 'all') else None
-        from lib.studio.artist import load_character_refs
-        load_character_refs(project)
+        _load_refs(project)
         animator = GrokOpenRouterAnimator(api_key=project.openrouter_api_key,
                                          project=project, prompts=prompts,
                                          aspect_ratio=video_ar)
@@ -132,7 +140,7 @@ def cmd_animation(args):
 def cmd_master_shot(args):
     """Item 8b: experimental 2s static reference clip of a scene's
     arrangement (skip-if-exists; DRY=1 dumps)."""
-    project = Project()
+    project, prompts, config = load_project(style=args.style)
     if not project.openrouter_api_key:
         logger.error("❌ OPENROUTER_API_KEY not set")
         sys.exit(1)
@@ -140,8 +148,7 @@ def cmd_master_shot(args):
     if not meta_file.exists():
         logger.error("❌ animation_metadata.json not found")
         sys.exit(1)
-    from lib.studio.artist import load_character_refs
-    load_character_refs(project)
+    _load_refs(project)
     metadata = json.loads(meta_file.read_text(encoding='utf-8'))
     scene = next((s for s in metadata.get('scenes', [])
                   if int(s['scene_id']) == int(args.scene)), None)
@@ -149,9 +156,8 @@ def cmd_master_shot(args):
         logger.error("❌ scene %s not found in animation_metadata.json",
                      args.scene)
         sys.exit(1)
-    animator = GrokOpenRouterAnimator(api_key=project.openrouter_api_key,
-                                      project=project,
-                                      aspect_ratio=_video_aspect(load_project(style=args.style)[2]))
+    animator = GrokOpenRouterAnimator(api_key=project.openrouter_api_key, project=project, prompts=prompts,
+                                      aspect_ratio=_video_aspect(config))
     out = animator.master_shot(scene, project.panels_dir,
                                project.output_dir / "clips")
     if out:
@@ -161,18 +167,17 @@ def cmd_master_shot(args):
 def cmd_stress_refs(args):
     """Item 9: identity stress test — N neutral-action clips of one
     character ref, then the vision-QA identity pass."""
-    project = Project()
+    project, prompts, config = load_project(style=args.style)
     if not project.openrouter_api_key:
         logger.error("❌ OPENROUTER_API_KEY not set")
         sys.exit(1)
-    from lib.studio.artist import load_character_refs
-    load_character_refs(project)
+    _load_refs(project)
     metadata = None
     meta_file = project.output_dir / "animation_metadata.json"
     if meta_file.exists():
         metadata = json.loads(meta_file.read_text(encoding='utf-8'))
-    animator = GrokOpenRouterAnimator(api_key=project.openrouter_api_key,
-                                      project=project)
+    animator = GrokOpenRouterAnimator(api_key=project.openrouter_api_key, project=project, prompts=prompts,
+                                      aspect_ratio=_video_aspect(config))
     out_dir = project.output_dir / "stress_tests"
     animator.stress_refs(args.name, args.gens, out_dir, metadata=metadata)
     if args.no_judge:
@@ -242,7 +247,6 @@ def register(sub):
     p.add_argument('name', help='Character ref name (e.g. "Private-Hu")')
     p.add_argument('--gens', type=int, default=None,
                    help='Number of generations (default: 5, action bank cycled)')
-    p.add_argument('--llm', default=None, help='Vision LLM override for the identity pass')
     p.add_argument('--no-judge', action='store_true',
                    help='Skip the vision identity pass (human review fallback)')
     p.set_defaults(func=cmd_stress_refs)

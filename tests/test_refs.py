@@ -108,6 +108,14 @@ class LocationTests(RefHarness):
         self.assertEqual(locs[0].tag, "<IMAGE_1>")
         self.assertIn("Mansion hall seen from the doors", locs[0].descriptor)
 
+    def test_location_descriptor_is_video_visual_desc_not_the_paragraph(self):
+        from lib.animation.refs import _descriptor_for
+        long_desc = "Wide shot of the hall. " + "Walnut panels line the walls. " * 150
+        room = {"type": "Room", "visual_desc": long_desc, "video_visual_desc": "Hall, walnut panels."}
+        self.assertEqual(_descriptor_for(room, "Hall-View-From-Entrance"), "Hall, walnut panels.")
+        self.assertEqual(_descriptor_for({**room, "video_visual_desc": ""}, "Hall-View-From-Entrance"),
+                         "Wide shot of the hall.")
+
     def test_unknown_location_dropped(self):
         self.panel["location_references"] = ["No-Such-Room-View-Primary"]
         bites = assemble_refs(self.panel, self.scene, self.panels_dir,
@@ -134,14 +142,20 @@ class StateActorTests(RefHarness):
         self.assertEqual([b.name for b in chars], ["Groom"])
         self.assertEqual(chars[0].tag, "<IMAGE_1>")  # after first frame; no location ref in this panel
 
-    def test_actor_descriptor_carries_ref_desc_and_state(self):
+    def test_off_frame_actor_the_motion_brings_in_gets_a_ref_after_the_framed(self):
+        # WWIMF S2P5: the motion walks him into frame; without his ref the video drew a stranger
+        self.panel["state"]["actors"].insert(0, {"name": "Reporter", "visual_ref": "Reporter", "in_frame": False})
+        self.panel["motion_prompt"] = "0s→1.6s: Reporter strides 2.5 m across [carpet] to Groom. OFF-FRAME: Extra is off-frame."
+        bites = assemble_refs(self.panel, self.scene, self.panels_dir, self.project, max_refs=5)
+        self.assertEqual([b.name for b in bites if b.role == "character"], ["Groom", "Reporter"])
+
+    def test_actor_descriptor_carries_the_ref_desc_not_pass1a_state(self):
+        """Pass 1A's pose contradicted ACTION TIMING's 0s line (Billionaire S1P2): START and the motion hold it."""
         bites = assemble_refs(self.panel, self.scene, self.panels_dir,
                               self.project, max_refs=5)
         desc = next(b for b in bites if b.name == "Groom").descriptor
         self.assertIn("Groom in black tuxedo", desc)
-        self.assertIn("standing at the doors", desc)
-        self.assertIn("top step of [stairs]", desc)
-        self.assertIn("Reporter", desc)  # gaze target
+        self.assertNotIn("standing at the doors", desc)
 
     def test_variant_without_png_falls_back_to_primary_png(self):
         self.panel["state"]["actors"] = [

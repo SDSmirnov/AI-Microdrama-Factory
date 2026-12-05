@@ -41,9 +41,9 @@ class ModelTableTests(unittest.TestCase):
         self.assertFalse(c.supports_input_references)
         self.assertTrue(c.supports_frame_images)
 
-    def test_seedance_is_the_only_one_with_last_frame(self):
+    def test_seedance_and_wan_take_a_last_frame(self):
         with_last = [c.slug for c in MODELS.values() if c.supports_last_frame]
-        self.assertEqual(with_last, ["bytedance/seedance-2.0"])
+        self.assertEqual(with_last, ["bytedance/seedance-2.0", "alibaba/wan-3.0"])
 
     def test_bare_id_resolves(self):
         self.assertEqual(caps_for("grok-imagine-video-1.5").slug,

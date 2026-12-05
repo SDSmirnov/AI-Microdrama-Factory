@@ -86,7 +86,7 @@ class RemakeTests(unittest.TestCase):
                     {'name': name, 'type': 'Outdoor', 'visual_desc': 'Street.'}))
             project = Project()
             project.ref_dir = ref_dir
-            remake_room_refs({}, None, project, create_only=True)
+            remake_room_refs(None, project)
             ortho = json.loads((ref_dir / 'cafe-view-ortho-primary.json').read_text())
             self.assertEqual(ortho['style_reference'], 'Cafe-View-Primary')
             self.assertIn('turned 90 degrees RIGHT', ortho['visual_desc'])
@@ -101,7 +101,7 @@ class RemakeTests(unittest.TestCase):
                 {'name': 'Shop-View-From-Entrance', 'type': 'Room', 'visual_desc': 'From the door toward the far wall.'}))
             project = Project()
             project.ref_dir = ref_dir
-            remake_room_refs({}, None, project, create_only=True)
+            remake_room_refs(None, project)
             desc = json.loads((ref_dir / 'shop-view-by-entrance.json').read_text())['visual_desc']
             self.assertTrue(desc.startswith('CAMERA FOR THIS VIEW (overrides'), desc[:80])
             self.assertIn('looking toward the entrance door', desc.split('\n\n')[0])
@@ -113,7 +113,7 @@ class RemakeTests(unittest.TestCase):
             (ref_dir / 'park.json').write_text(json.dumps({'name': 'Park', 'type': 'Outdoor', 'visual_desc': 'Park.'}))
             project = Project()
             project.ref_dir = ref_dir
-            remake_room_refs({}, None, project, create_only=True)
+            remake_room_refs(None, project)
             refs = {s: json.loads((ref_dir / f'park-view-{s}.json').read_text()).get('style_reference')
                     for s in ('primary', 'opposite', 'ortho-primary', 'ortho-opposite')}
             self.assertEqual(refs, {'primary': '', 'opposite': 'Park-View-Primary',

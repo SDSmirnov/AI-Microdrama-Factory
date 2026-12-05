@@ -100,27 +100,24 @@ def _whisper_word_timestamps(
     model = load_whisper()
     wav_path = str(cache.with_suffix(".tmp.wav"))
     logger.info("Extracting audio for Whisper alignment...")
-    _extract_audio_wav(video_path, wav_path)
-
-    logger.info("Running Whisper word alignment...")
-    segments_raw, _ = model.transcribe(
-        wav_path,
-        beam_size=10,
-        language=language,
-        word_timestamps=True,
-        vad_filter=True,
-    )
-    words = [
-        {"word": w.word.strip(), "start": w.start, "end": w.end}
-        for seg in segments_raw
-        for w in (seg.words or [])
-        if w.word.strip()
-    ]
-
     try:
+        _extract_audio_wav(video_path, wav_path)
+        logger.info("Running Whisper word alignment...")
+        segments_raw, _ = model.transcribe(
+            wav_path,
+            beam_size=10,
+            language=language,
+            word_timestamps=True,
+            vad_filter=True,
+        )
+        words = [
+            {"word": w.word.strip(), "start": w.start, "end": w.end}
+            for seg in segments_raw
+            for w in (seg.words or [])
+            if w.word.strip()
+        ]
+    finally:
         Path(wav_path).unlink(missing_ok=True)
-    except Exception:
-        pass
 
     cache.write_text(
         json.dumps({"video_hash": vid_hash, "words": words, "timestamp": time.time()},
@@ -282,9 +279,14 @@ def _probe_dimensions(video_path: str) -> tuple[int, int]:
         return 1080, 1920
 
 
+def _ass_filter(ass_path: str) -> str:
+    """The ass filter for a path, escaped for the option and again for the filtergraph."""
+    path = str(Path(ass_path).resolve()).replace('\\', '\\\\').replace(':', '\\:').replace("'", "\\'")
+    return 'ass=' + re.sub(r"([\\'\[\],;])", r'\\\1', path)
+
+
 def burn_subtitles(video_path: str, ass_path: str, output_path: str) -> None:
-    abs_ass = str(Path(ass_path).resolve())
-    cmd = ["ffmpeg", "-y", "-i", video_path, "-vf", f"ass={abs_ass}", "-c:a", "copy", output_path]
+    cmd = ["ffmpeg", "-y", "-i", video_path, "-vf", _ass_filter(ass_path), "-c:a", "copy", output_path]
     logger.info("ffmpeg: %s", " ".join(cmd))
     subprocess.run(cmd, check=True)
 
@@ -317,7 +319,6 @@ def render_subtitle_overlay(
       .webm → VP9 (yuva420p)             — open format, slightly lossy alpha
     Import the resulting file into Shotcut as a track above your video clip.
     """
-    abs_ass = str(Path(ass_path).resolve())
     out = Path(output_path)
     ext = out.suffix.lower()
 
@@ -331,11 +332,11 @@ def render_subtitle_overlay(
     # causing ass filter to composite onto opaque black.
     if ext == ".webm":
         pix_fmt = "yuva420p"
-        vf = f"format=rgba,geq=r=0:g=0:b=0:a=0,ass={abs_ass},format={pix_fmt}"
+        vf = f"format=rgba,geq=r=0:g=0:b=0:a=0,{_ass_filter(ass_path)},format={pix_fmt}"
         codec_args = ["-c:v", "libvpx-vp9", "-pix_fmt", pix_fmt, "-b:v", "0", "-crf", "18", "-an"]
     else:  # .mov — use qtrle (QuickTime RLE): lossless, argb, universally supported with alpha
         pix_fmt = "argb"
-        vf = f"format=rgba,geq=r=0:g=0:b=0:a=0,ass={abs_ass},format={pix_fmt}"
+        vf = f"format=rgba,geq=r=0:g=0:b=0:a=0,{_ass_filter(ass_path)},format={pix_fmt}"
         codec_args = ["-c:v", "qtrle", "-pix_fmt", pix_fmt, "-an"]
 
     cmd = [

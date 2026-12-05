@@ -92,21 +92,21 @@ def run_ducking(
 ) -> None:
     """
     Full ducking pipeline:
-      1. Extract original audio from MP4
-      2. Load dubbed MP3
+      1. Extract original audio from the video
+      2. Load dubbed audio
       3. Detect speech in dub
       4. Duck original audio
       5. Export result
     """
     logger.info(f"Extracting audio from video: {video_path}")
     try:
-        original = AudioSegment.from_file(video_path, format="mp4")
+        original = AudioSegment.from_file(video_path)
     except Exception as e:
         raise RuntimeError(f"Cannot read video {video_path}: {e}") from e
 
     logger.info(f"Loading dubbed audio: {dubbed_path}")
     try:
-        dubbed = AudioSegment.from_mp3(dubbed_path)
+        dubbed = AudioSegment.from_file(dubbed_path)
     except Exception as e:
         raise RuntimeError(f"Cannot read dubbed audio {dubbed_path}: {e}") from e
 

@@ -180,3 +180,37 @@ class ZoneNameTests(unittest.TestCase):
         renamed = _impersonal_zones('Loft', vocabulary[:3], names)
         self.assertEqual(renamed[0]['id'], 'mirror-zone')
         self.assertEqual(renamed[1]['description'], 'Behind mirror-zone.')
+
+
+class SeatRowTests(unittest.TestCase):
+    """Lincor control room: one 'operator-chairs' entry for three chairs became one 3.2 m box, drawn as a bench."""
+
+    def test_counted_chair_row_splits_into_seats(self):
+        from lib.studio.artist.room_detail import _split_seat_rows
+        vocabulary = [
+            {'id': 'operator-chairs', 'kind': 'object',
+             'description': 'Three heavy olive-drab padded vinyl swivel operator chairs, 1.6 m apart.'},
+            {'id': 'aft-floor', 'kind': 'zone', 'description': 'Behind the operator-chairs.'},
+            {'id': 'crew-sofa', 'kind': 'object', 'description': 'Two crewmen share this sofa.'},
+            {'id': 'bar-stools', 'kind': 'object', 'description': 'A row of 0.6 m wide bar stools.'},  # no count
+            {'id': 'pilot-seats', 'kind': 'object', 'description': 'Two pilot seats; three screens.'},
+            {'id': 'pilot-seat-left', 'kind': 'object', 'description': 'Taken.'}]
+        out = _split_seat_rows('Bridge', vocabulary)
+        self.assertEqual([p['id'] for p in out],
+                         ['operator-chair-left', 'operator-chair-center', 'operator-chair-right', 'aft-floor',
+                          'crew-sofa', 'bar-stools', 'pilot-seats', 'pilot-seat-left'])
+        self.assertTrue(out[0]['description'].startswith('The left-wall one of the 3 operator chairs'))
+        self.assertEqual({p.get('row') for p in out[:3]}, {'operator-chairs'})
+        self.assertEqual(out[3]['description'],
+                         'Behind the operator-chair-left, operator-chair-center, operator-chair-right.')
+        rest = vocabulary[2:]
+        self.assertIs(_split_seat_rows('Bridge', rest), rest)
+
+
+class CabinRowTests(unittest.TestCase):
+    def test_cabin_rows_rule_reaches_both_vocabulary_prompts(self):
+        """An airliner of 30 rows: the story's seats one by one, the other rows one block."""
+        from lib.studio.artist import room_detail as rd
+        for prompt in (rd._build_vocabulary_prompt('Boeing-777-Economy-Cabin', 'text', {}),
+                       rd._build_vocabulary_critique_prompt('Boeing-777-Economy-Cabin', 'text', 'desc', [])):
+            self.assertIn(rd.SEAT_ROWS_RULE, prompt)

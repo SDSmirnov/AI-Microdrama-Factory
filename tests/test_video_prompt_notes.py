@@ -29,6 +29,15 @@ class EditNoteTests(unittest.TestCase):
         panel = {'motion_prompt': MOTION, 'state': {'actors': [{'name': 'Reporter', 'in_frame': False}]}}
         self.assertEqual(off_screen(panel), ['Reporter'])
 
+    def test_an_end_frame_note_that_they_stay_out_does_not_let_them_in(self):
+        """WWIMF S2P9: 'CONTEXT: Man remains out of frame behind her' read as Man entering: no lock, his ref sent."""
+        panel = {'motion_prompt': '0s→2s: Evelin drops her chin 15 degrees.',
+                 'visual_end': 'Evelin: frame-CENTER FG\nCONTEXT: Man remains out of frame behind her; Evelin braces',
+                 'state': {'actors': [{'name': 'Man', 'in_frame': False}]}}
+        self.assertEqual(off_screen(panel), ['Man'])
+        panel['visual_end'] = 'Evelin: frame-CENTER FG\nMan: frame-LEFT MG, stepping in'
+        self.assertEqual(off_screen(panel), [])
+
 
 if __name__ == '__main__':
     unittest.main()

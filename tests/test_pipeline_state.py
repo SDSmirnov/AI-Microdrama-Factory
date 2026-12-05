@@ -1,4 +1,5 @@
 """screenplay --resume trusts pipeline_state.json only for the novel that wrote it."""
+import json
 import sys
 import tempfile
 import unittest
@@ -52,6 +53,32 @@ class ResumeBindingTests(unittest.TestCase):
         legacy.mark_episodes_done(1)
         self.assertTrue(self._screenplay('Глава 1'))
         self.assertFalse(self._screenplay('Глава 2'))
+
+
+class ScreenplayVoicesTests(unittest.TestCase):
+    setUp = ResumeBindingTests.setUp
+
+    def test_screenplay_keeps_one_voice_per_character(self):
+        """merge_scenes normalized voices; the screenplay command, which renumbers on its own, did not."""
+        novel = self.root / 'novel.txt'
+        novel.write_text('Глава 1', encoding='utf-8')
+        scenes = [{'scene_id': i, 'panels': [{'dialogue': 'Макс (муж.): Стой.', 'voiceover': 'Поздно.',
+                                              'voiceover_settings': {'actor': 'Max', 'gender': g, 'age': a}}]}
+                   for i, (g, a) in enumerate((('male', '40s'), ('female', '20s')), 1)]
+        args = SimpleNamespace(style='s', llm='debug', novel=str(novel), resume=False, episodes_only=False)
+        with mock.patch.object(screenplay, 'load_project', return_value=(self.project, {'screenplay': ''}, {})), \
+                mock.patch.object(screenplay, '_make_llm'), \
+                mock.patch.object(screenplay, 'load_character_refs'), \
+                mock.patch.object(screenplay, '_require_anchors'), \
+                mock.patch.object(screenplay, 'export_image_prompt'), \
+                mock.patch.object(screenplay, 'renumber', side_effect=lambda old, new, *_: new), \
+                mock.patch.object(screenplay, 'analyze_scenes_master', return_value={'scenes': scenes}):
+            screenplay.cmd_screenplay(args)
+        panels = [p for s in json.loads((self.project.output_dir / 'animation_metadata.json').read_text())['scenes']
+                  for p in s['panels']]
+        self.assertEqual({(p['voiceover_settings']['gender'], p['voiceover_settings']['age']) for p in panels},
+                         {('male', '40s')})
+        self.assertEqual({p['dialogue'] for p in panels}, {'Макс (м): Стой.'})
 
 
 if __name__ == '__main__':

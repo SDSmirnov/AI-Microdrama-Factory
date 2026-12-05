@@ -44,7 +44,7 @@ from lib.studio.ledger import area_of
 
 logger = logging.getLogger(__name__)
 
-VERSION = 6             # bump on any prompt/schema change: invalidates every cached call
+VERSION = 7             # bump on any prompt/schema change: invalidates every cached call
 CHUNK_CHARS = 20_000    # ~6k tokens of Russian prose: a split-book chapter is one call
 GLEANINGS = 2           # "what did you miss" re-reads per chunk; stop early when nothing new
 TIMELINE_WINDOW = 60    # chunks per timeline call; the periods found so far are carried over
@@ -55,7 +55,7 @@ ENRICH_BATCH = 8        # entities described per call when each fits ENRICH_BUDG
 SETUP_BATCH = 4         # setup notes read per call, together within chunk_chars
 GROUNDED = 0.5          # a story chunk's reply with fewer of its quotes in the text is a loop or copied examples
 GROUNDED_MIN = 30       # ... judged only from this many facts: a short reply may paraphrase
-MENTIONS = 5            # a character named this often gets a ref even when the text barely describes them
+MENTIONS = {'Character': 2, 'Object': 5}  # named this often, it gets a ref even when the text barely describes it
 
 
 def _unaccent(text: str) -> str:
@@ -259,7 +259,7 @@ _RULES = """RULES
 3. A fact that compares entities belongs to each: "an A the colour of his B" gives the A that colour and the man a B of that colour.
 X, Y, Z, W, A, B stand for whatever the fragment names: rules 2-3 show the form of a fact, never a fact of this text.
 4. quote: the shortest verbatim span of the fragment, in its original language, that the fact rests on. Copy it once and move on: code locates every quote, do not re-check them. explicit=false when the fact is deduced rather than read.
-5. A place is the room or area where action happens, named by function and owner (Detective-Office, Mansion-Living-Room, Mansion-Driveway); a house the text walks through gives one entity per room. Never a camera view.
+5. A place is the room or area where action happens, named by function and owner (Detective-Office, Mansion-Living-Room, Mansion-Driveway); a house the text walks through gives one entity per room. Never a camera view. A vehicle people move about inside (an airliner, a ship, a train, a bus) is a Vehicle entity for its outside, and every compartment where action happens is its own Room entity named with the vehicle's ref_name first (Boeing-777-Cockpit, Boeing-777-Business-Cabin, Elektrichka-Carriage); a car's or taxi's seats are the Vehicle itself.
 6. ref_name: Title-Case-Kebab, letters, digits, hyphens. Proper names (people, families, temples, towns, ships) are copied in the text's own script and spelling, in the nominative, never transliterated or translated; code romanizes them. Everything else is English: Торюмон-Рэйден, Хонган-дзи-Ruins, Торюмон-House-Garden. A character by the name the text uses most; a named first-person narrator by that name, never Narrator. A place a named person or family owns starts with that name. Minor figures count (a waiter, a guard), and so does every object a character handles.
 7. Only what a camera could film in this fragment's scenes, a detour included: a memory, a foresight or a vision told as events (a boy running across a courtyard, a messenger reading a decree at a gate) shows its people, places and objects like any scene. Not an entity: a place only named (a province, a far-off city), a being only mentioned or prayed to, the sky or weather, an abstraction, an illustration marker such as [Картинка: …].
 8. No fact the text neither states nor implies.
@@ -1266,6 +1266,8 @@ def build_bible(chapter_paths: list[Path], llm: BaseLLM, bible_dir: Path, worker
                                    lambda e: _entity_status(e, rank)), biggest)))
     _settings(entities, {k: s.first for k, s in subjects.items()}, periods)
     _drop_shared_aliases(entities)
+    for e in entities.values():
+        e['chapters'] = e['chapters'] or mentioned_chapters(e, texts, order)
 
     bible = {
         'version': VERSION,
@@ -1412,21 +1414,36 @@ def chapter_texts(bible: dict) -> dict[str, str]:
     return out
 
 
+def _alias_pattern(entity: dict) -> re.Pattern | None:
+    if not entity['aliases']:
+        return None
+    names = '|'.join(map(re.escape, sorted(entity['aliases'], key=len, reverse=True)))
+    return re.compile(rf'(?<!\w)(?:{names})(?!\w)', re.IGNORECASE)
+
+
+def mentioned_chapters(entity: dict, texts: dict[str, str], order: list[str]) -> list[str]:
+    """The chapters whose text names the entity: those of one the extraction named but gave no fact ('Водитель
+    Михаил', who only nods), whose chapters, taken from its facts, were none, so casting and the screenplay never saw
+    him and every car in Billionaire drove itself."""
+    pattern = _alias_pattern(entity)
+    return [ch for ch in order if pattern and pattern.search(texts.get(ch, ''))]
+
+
 def mentions(entity: dict, texts: dict[str, str]) -> int:
     """Whole-word occurrences of the entity's aliases (inflected forms included) in its chapters' texts."""
-    if not entity['aliases']:
+    if not (pattern := _alias_pattern(entity)):
         return 0
-    names = '|'.join(map(re.escape, sorted(entity['aliases'], key=len, reverse=True)))
-    pattern = re.compile(rf'(?<!\w)(?:{names})(?!\w)', re.IGNORECASE)
     return sum(len(pattern.findall(texts.get(ch, ''))) for ch in entity['chapters'])
 
 
 def needs_ref(entity: dict, texts: dict[str, str] | None = None) -> bool:
-    """Anything the book shows more than in passing: 3+ references or 2+ chapters, or a character named
-    MENTIONS+ times (a lead the text barely describes still needs a face). A one-off extra (a messenger,
-    a corridor) gets no ref; the screenplay stages it as background."""
+    """Anything the book shows more than in passing: 3+ references or 2+ chapters, or a character
+    or object named MENTIONS times (a lead the text barely describes still needs a face: Doppelganger's Kolya, named
+    twice in a short chapter, is half of every two-shot on the train; Evelin's cane, named six times with two facts,
+    is in every panel of hers). A one-off extra (a messenger, a corridor) gets no ref; the
+    screenplay stages it as background."""
     return (len(entity['refs']) >= 3 or len(entity['chapters']) >= 2
-            or entity['type'] == 'Character' and mentions(entity, texts or {}) >= MENTIONS)
+            or entity['type'] in MENTIONS and mentions(entity, texts or {}) >= MENTIONS[entity['type']])
 
 
 def place_block(bible: dict | None, base: str) -> str:

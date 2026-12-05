@@ -180,9 +180,9 @@ class RefineFallbackTests(unittest.TestCase):
                  'state': {'actors': [{'name': 'Ann', 'visual_ref': 'Ann-Bride', 'in_frame': True}]}}
         with mock.patch('lib.studio.artist._panel_image_size', return_value='1K'):
             editor._regenerate_t2i(llm, scene, panel, 'static', [], '9:16', anchor_context='ROOM BLOCKING\n- Ann',
-                                   correction='move Ann left')
+                                   brief='MUST: …\n- Ann stands frame-left.')
         prompt = llm.make_image.call_args.args[0]
-        for part in ('Moscow, 1985', 'Ann-Bride:', 'CORRECTION TO APPLY (mandatory): move Ann left'):
+        for part in ('Moscow, 1985', 'Ann-Bride:', '- Ann stands frame-left.'):
             self.assertIn(part, prompt)
         self.assertNotIn('Disposition:', prompt)
 

@@ -15,6 +15,7 @@ numbering is a one-line edit here.)
 """
 import logging
 import os
+import re
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -95,17 +96,12 @@ def _png_only(catalog: _RefCatalog, slug: str) -> Path | None:
     return png
 
 
-def _first_line(text: str) -> str:
-    return (text or "").strip().splitlines()[0] if (text or "").strip() else ""
-
-
 def _descriptor_for(info: dict | None, slug: str) -> str:
-    """One-line minimal anchors: characters/props -> video_visual_desc;
-    rooms -> first line of visual_desc (plan-specified sources)."""
+    """video_visual_desc; a location without one: the first sentence of its (4–5k) visual_desc."""
     if not info:
         return ""
     if (info.get('type', '') or '').lower() in _LOCATION_TYPES:
-        return _first_line(info.get('visual_desc', '')) or info.get('video_visual_desc', '')
+        return info.get('video_visual_desc') or re.split(r'(?<=[.!?])\s', (info.get('visual_desc') or '').strip())[0]
     return info.get('video_visual_desc', '')
 
 
@@ -129,14 +125,17 @@ def _location_bites(catalog: _RefCatalog, panel: dict, next_tag) -> tuple[list, 
 def _character_region_slugs(state: dict | None, panel: dict,
                             known_locations: set) -> list:
     """Ordered (slug, actor_entry | None, role) candidates for the character
-    region. With state: state.actors in_frame only (an actor listed but
-    off-frame must not enter the call), respecting visual_ref variants.
+    region. With state: state.actors in_frame, then the out-of-frame ones the
+    prompt lets enter (not off_screen), respecting visual_ref variants.
     Without state: panel.references (chars + props, minus location slugs)."""
     if state and state.get('actors') is not None:
+        from lib.animation.prompt_builder import off_screen  # prompt_builder imports this module
+        away = set(off_screen(panel))
         return [
             (a.get('visual_ref') or a.get('name', ''), a, "character")
-            for a in state['actors']
-            if a.get('in_frame') and (a.get('visual_ref') or a.get('name'))
+            for a in sorted(state['actors'], key=lambda a: not a.get('in_frame'))
+            if (a.get('in_frame') or a.get('in_frame') is False and a.get('name') not in away)
+            and (a.get('visual_ref') or a.get('name'))
         ]
     out = []
     for slug in panel.get('references') or []:
@@ -184,16 +183,6 @@ def _region_bites(catalog: _RefCatalog, candidates: list, next_tag,
             elif not t:
                 role = "prop"
         descriptor = _descriptor_for(info, slug)
-        if actor:  # current state anchors: pose / position / gaze
-            pose = actor.get('pose', '')
-            pos = actor.get('position', '')
-            gaze = actor.get('gaze_target') or ''
-            state_line = " | ".join(
-                p for p in (f"pose: {pose}" if pose else "",
-                            f"position: {pos}" if pos else "",
-                            f"gaze: {gaze}" if gaze else "") if p)
-            if state_line:
-                descriptor = f"{descriptor} — {state_line}" if descriptor else state_line
         bites.append(RefBite(tag=next_tag(), png=png, role=role,
                              name=display_name, descriptor=descriptor))
     return bites

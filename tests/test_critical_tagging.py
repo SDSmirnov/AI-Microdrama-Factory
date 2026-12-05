@@ -40,6 +40,16 @@ class CriticalTaggingTests(unittest.TestCase):
     def test_the_built_in_fallback_gets_it_too(self):
         self.assertIn(CRITICAL_TAGGING, _judge_prompt(None))
 
+    def test_a_near_miss_close_shot_is_minor_and_anatomy_is_critical(self):
+        """Lincor S2P8: a tight close-up for an ECU failed as [CRITICAL]; S1P2: an arm out of its body passed."""
+        from lib.studio.qa_gate import NEAR_SCALE, SCORE_SCALE
+        self.assertIn(f'Not this class: {NEAR_SCALE}', CRITICAL_TAGGING)
+        self.assertIn('a close shot one step looser than asked', SCORE_SCALE.split('major')[0])
+        self.assertIn('ANATOMY / POSE: ask whether the pose is one a human body can hold in this place.', CRITICAL_TAGGING)
+        for check in ('trace every visible arm and hand back to its own shoulder', 'head, shoulders, hips and legs must '
+                      'chain together', 'a hand or leg passing through a console'):
+            self.assertIn(check, ' '.join(CRITICAL_TAGGING.split()))
+
 
 if __name__ == '__main__':
     unittest.main()

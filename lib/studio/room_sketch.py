@@ -14,7 +14,7 @@ from pathlib import Path
 from lib.core.utils import atomic_write, safe_name
 from lib.studio.blocking import Camera, basis
 from lib.studio.render3d.factory import commit_sidecar, get_engine
-from lib.studio.render3d.shapes import contains, room_scenes
+from lib.studio.render3d.shapes import blocks_lens, lens_blockers, room_scenes
 from lib.studio.artist import _ROOM_VIEWS, _VIEW_CAMERA, _is_wall_camera, _view_aspect_ratio, _view_rig
 from lib.studio.artist.view_geometry import view_camera
 from lib.studio.artist.view_catalog import _OUTDOOR_VIEW_SUFFIXES
@@ -32,6 +32,8 @@ from lib.studio.room_models import (
     WALL_MOUNTED,
     ZERO_FOOTPRINT,
     classify_object,
+    is_swivel,
+    row_count,
     keyword_dims_m,
     srgb_hex_to_linear,
 )
@@ -87,13 +89,18 @@ def _hinge_sign(hinge_side, along_x: bool) -> int:
 
 
 def _cut(objects: list[dict], position: list[float], forward: tuple[float, float],
-         back: float) -> dict:
-    """Section cut `back` metres ahead of the camera, at WALL_INSET_M into the room.
+         back: float, lens: tuple | None = None, inset: float = WALL_INSET_M) -> dict:
+    """Section cut `back` metres ahead of the camera, `inset` metres into the room (a close shot's: just past the wall).
 
     Objects centred before the cut are hidden whole, as the anchor block lists
     them hidden. The clip plane stops at the nearest kept object's front face so
-    none is sliced, and never falls short of the wall's inner face.
+    none is sliced, and never falls short of the wall's inner face: a ceiling or partition running the room's depth
+    reaches that face, and a close shot's clip snapped onto it (Doppelganger S3P4 drew the far wall). lens: (camera,
+    target) in metres; objects in the camera's own space (blocks_lens) are struck, not clipped against.
     """
+    if lens:
+        objects = [o for o in objects if not blocks_lens(o, *lens)]
+
     def depth(obj):
         return sum((c - p) * f for c, p, f in zip(obj['center_m'], position, forward))
 
@@ -103,12 +110,30 @@ def _cut(objects: list[dict], position: list[float], forward: tuple[float, float
 
     culled = [o['id'] for o in objects if depth(o) < back]
     kept_front = [depth(o) - half_extent(o) for o in objects if depth(o) >= back]
-    clip = (max(back - WALL_INSET_M + 0.02, min([back, *kept_front])) if back > 0 else None)
+    clip = (max(back - inset + 0.02, min([back, *kept_front])) if back > 0 else None)
     return {'culled_ids': culled, 'clip_start_m': clip}
 
 
 _FACADE = re.compile(r'\b(facades?|façades?|buildings?|storefronts?|shopfronts?)\b')
 OUTDOOR_HEIGHT_M = 18.0  # a five-storey street front; anchors' room_height_m wins
+
+
+_ROW_SEAT_M = 0.7  # widest single chair a counted row is cut into
+_ROW_SEAT_FILL = 0.8  # of each seat's share of the row: the rest is the gap between chairs
+
+
+def _row_seats(obj: dict, x: float, y: float, sx: float, sy: float) -> list[tuple[float, float, float, float]]:
+    """(centre x, y, size x, y) per chair of a counted chair row given as one anchor, evenly along its long side:
+    'operator-chairs' ('Three ... chairs', 3.2 m) was drawn as one stretched chair, a bench (Lincor control room).
+    The anchor itself unchanged when it is not one; positions seats people on the same centres (row_count)."""
+    n = row_count(obj)
+    if n < 2:
+        return [(x, y, sx, sy)]
+    along_x = sx >= sy
+    length = max(sx, sy)
+    seat = min(_ROW_SEAT_FILL * length / n, _ROW_SEAT_M)
+    offsets = [(i + 0.5) * length / n - length / 2 for i in range(n)]
+    return [(x + o, y, seat, sy) if along_x else (x, y + o, sx, seat) for o in offsets]
 
 
 def build_sketch_spec(anchor_points: dict, view_names: list[str], config: dict,
@@ -247,31 +272,33 @@ def build_sketch_spec(anchor_points: dict, view_names: list[str], config: dict,
             center_x = min(max(center_x, reach_x), width_m - reach_x)
             center_y = min(max(center_y, reach_y), depth_m - reach_y)
 
-        # width_x/depth_y are world-axis extents. Rotating a long row (server
-        # racks, counters) would turn its footprint across the room, so only
-        # near-square props follow the declared facing. Local +Y is the back
-        # of the procedural models, so yaw = facing points the front along the
-        # schema direction (0 = toward entrance, 90 = toward x=1).
-        squareish = abs(size_x - size_y) <= 0.25 * max(size_x, size_y)
-        yaw = (float(facing) if (squareish or local_footprint)
-               and isinstance(facing, (int, float)) and facing >= 0 else 0.0)
-        door, along_x = {}, size_x >= size_y
-        if category == 'door':  # wall-aligned; the model needs which way the room is
-            wall = min((center_x, 'left'), (width_m - center_x, 'right'),
-                       (center_y, 'entrance'), (depth_m - center_y, 'far'))[1]
-            yaw, along_x = 0.0, wall in ('entrance', 'far')
-            door = {'inward': {'left': [1, 0], 'right': [-1, 0], 'entrance': [0, 1], 'far': [0, -1]}[wall],
-                    'opens': obj.get('opens') or '', 'leaf_state': obj.get('leaf_state') or ''}
-        objects.append({
-            'id': obj.get('id') or obj.get('label', f'object-{len(objects)}'),
-            'category': category,
-            'color': srgb_hex_to_linear(CATEGORY_HEX[category]),
-            'center_m': [center_x, center_y, center_z],
-            'size_m': [size_x, size_y, size_z],
-            'yaw_degrees': yaw,
-            'hinge_sign': _hinge_sign(obj.get('hinge_side'), along_x),
-            **door,
-        })
+        for center_x, center_y, size_x, size_y in _row_seats(obj, center_x, center_y, size_x, size_y):
+            # width_x/depth_y are world-axis extents. Rotating a long row (server
+            # racks, counters) would turn its footprint across the room, so only
+            # near-square props follow the declared facing. Local +Y is the back
+            # of the procedural models, so yaw = facing points the front along the
+            # schema direction (0 = toward entrance, 90 = toward x=1).
+            squareish = abs(size_x - size_y) <= 0.25 * max(size_x, size_y)
+            yaw = (float(facing) if (squareish or local_footprint)
+                   and isinstance(facing, (int, float)) and facing >= 0 else 0.0)
+            door, along_x = {}, size_x >= size_y
+            if category == 'door':  # wall-aligned; the model needs which way the room is
+                wall = min((center_x, 'left'), (width_m - center_x, 'right'),
+                           (center_y, 'entrance'), (depth_m - center_y, 'far'))[1]
+                yaw, along_x = 0.0, wall in ('entrance', 'far')
+                door = {'inward': {'left': [1, 0], 'right': [-1, 0], 'entrance': [0, 1], 'far': [0, -1]}[wall],
+                        'opens': obj.get('opens') or '', 'leaf_state': obj.get('leaf_state') or ''}
+            objects.append({
+                'id': obj.get('id') or obj.get('label', f'object-{len(objects)}'),
+                'category': category,
+                'color': srgb_hex_to_linear(CATEGORY_HEX[category]),
+                'center_m': [center_x, center_y, center_z],
+                'size_m': [size_x, size_y, size_z],
+                'yaw_degrees': yaw,
+                'hinge_sign': _hinge_sign(obj.get('hinge_side'), along_x),
+                **door,
+                **({'swivel': True} if category == 'chair' and is_swivel(obj) else {}),
+            })
 
     views = []
     for name in view_names:
@@ -322,7 +349,7 @@ def _view_meta(spec: dict) -> dict:
         cam = Camera(tuple(pos), tuple(target), view['hfov_degrees'],
                      math.degrees(2 * math.atan(tan_h * view['height_px'] / view['width_px'])))
         f, r, u = basis(cam)
-        culled = set(view.get('culled_ids', ())) | {o['id'] for o in spec['objects'] if contains(o, pos)}
+        culled = set(view.get('culled_ids', ())) | lens_blockers(spec['objects'], view)
         meta[view['name']] = {}
         for obj in spec['objects']:
             d = [c - p for c, p in zip(obj['center_m'], pos)]
@@ -339,7 +366,7 @@ def _view_meta(spec: dict) -> dict:
 def _render_views(spec_path: Path, meta_path: Path, blender_cmd: str) -> None:
     spec = json.loads(spec_path.read_text(encoding='utf-8'))
     get_engine(blender_cmd=blender_cmd).render(list(zip(room_scenes(spec), map(Path, spec['outputs']))))
-    meta_path.write_text(json.dumps(_view_meta(spec)), encoding='utf-8')
+    meta_path.write_text(json.dumps(_view_meta(spec), ensure_ascii=False), encoding='utf-8')
 
 
 def render_sketches(project, config: dict, blender_cmd: str = 'blender',
@@ -398,7 +425,7 @@ def render_sketches(project, config: dict, blender_cmd: str = 'blender',
             meta_path = tmp_dir / f'{safe_name(base)}.meta.json'
             outputs = [str(tmp_dir / f'{safe_name(name)}.sketch.png') for name in view_names]
             spec['outputs'] = outputs
-            spec_path.write_text(json.dumps(spec, indent=2), encoding='utf-8')
+            spec_path.write_text(json.dumps(spec, indent=2, ensure_ascii=False), encoding='utf-8')
             try:
                 _render_views(spec_path, meta_path, blender_cmd)
             except RuntimeError as exc:
@@ -461,7 +488,7 @@ def render_sketches(project, config: dict, blender_cmd: str = 'blender',
         if data.get('needs_regenerate'):
             continue
         data['needs_regenerate'] = True
-        atomic_write(json_path, json.dumps(data, indent=2))
+        atomic_write(json_path, json.dumps(data, indent=2, ensure_ascii=False))
         project.character_info[name] = data
     logger.info(f'  Rendered {len(rendered)} sketch(es); marked {len(changed)} view(s) stale')
     return rendered

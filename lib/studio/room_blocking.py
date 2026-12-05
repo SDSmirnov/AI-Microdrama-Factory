@@ -1,5 +1,6 @@
 """Room and outdoor blocking: panel camera from its view, actor positions → frame side, depth, facing."""
 import functools
+import json
 import logging
 import math
 import re
@@ -10,25 +11,31 @@ from lib.core.prompts import MANNEQUIN_LEGEND
 from lib.core.utils import VIEW_CANONICAL
 from lib.studio.artist.view_catalog import _OUTDOOR_VIEW_SUFFIXES, _VIEW_CAMERA_PHRASES
 from lib.studio.artist.view_geometry import _VIEW_CAMERA, _is_wall_camera, _view_rig, view_camera
+from lib.studio import blocking
 from lib.studio.blocking import (
-    BLOCKING_OVERRIDES, ROOM_BLOCKING_TITLE, eyeline, SCALE_FRAME_M, Camera, equivalent_focal_mm, facing, feet_shot,
-    frame_fovs, is_aerial, parse_aspect, placement, project, scale_of, screen_device, screen_line, shot_size_line, sun_line,
+    BLOCKING_OVERRIDES, ROOM_BLOCKING_TITLE, _LEVEL_DEG, basis, below_frame_props, eyeline, on_frame, scale_frame_m, Camera, equivalent_focal_mm, facing, feet_shot,
+    bottom_edge_line, frame_band_line, frame_fovs, is_aerial, parse_aspect, placement, project, scale_of, screen_device, screen_line, shot_size_line, sun_line,
 )
+from lib.studio import room_plan
 from lib.studio.render3d import shapes
 from lib.studio.positions import (
-    IN_VEHICLE, Pose, location_anchors, match_anchor, names_person, prop_holder, resolve, holder_of, screen_viewer, solids,
+    IN_VEHICLE, Pose, _footprint, location_anchors, match_anchor, names_person, prop_holder, resolve, holder_of, screen_viewer, solids,
 )
 from lib.studio.room_geometry import CAMERA_HEIGHT_M, WALL_INSET_M, WALL_NAMES, camera_z_scale_m, resolve_room_height_m
-from lib.studio.room_models import FLOOR_STANDING, classify_object, srgb_hex_to_linear, walkable_floor_m
+from lib.studio.room_models import FLOOR_STANDING, WALKABLE_CATEGORIES, classify_object, srgb_hex_to_linear, walkable_floor_m
 from lib.studio.room_sketch import _cut, build_sketch_spec
+from lib.studio import vehicle_geometry
 from lib.studio.vehicle_geometry import MANNEQUIN_COLORS
 
-_CONSISTENT = 0.35   # max normalized distance of an LLM camera_x/y from its view's camera
+# camera_angle → height on the camera_z ladder (camera_z_scale_m); eye level is CAMERA_HEIGHT_M
+_ANGLE_Z = {"Worm's-eye": 0.18, 'Low-angle': 0.3, 'High-angle': 0.8, "Bird's-eye": 0.95}
 _WIDE_HFOV_MAX = 70  # a room view's fit-the-wall lens is too wide for a panel frame
 _DEPTH_BANDS = (1.5, 4.0)
 _ON_WALL_M = 0.8
 _NEAR_AXIS_M = 1.5
-# Short-side lens per tight scale (≈ 35/45/50/70 mm full-frame); the camera dollies to fit SCALE_FRAME_M.
+_MIN_SHORT_FOV = 8.0  # the longest lens a tight shot gets (≈ 170 mm full-frame on the short side)
+_CUT_PAST_WALL_M = 0.05  # a close shot's camera behind a wall clips this far past the wall's inner face
+# Short-side lens per tight scale (≈ 35/45/50/70 mm full-frame); the camera dollies to fit scale_frame_m.
 _TIGHT_SHORT_FOV = {'MS': 37.0, 'MCU': 30.0, 'CU': 27.0, 'ECU': 19.5}
 _TOWARD_VIEW = math.cos(math.radians(60))  # a named camera or a partner counts only within 60° of the view axis
 _DIALOGUE_VIEW = -math.cos(math.radians(45))  # a dialogue close shot sees the face within 45° of frontal
@@ -37,6 +44,7 @@ _PROFILE = re.compile(r'\bprofile\b', re.I)  # camera_position asking for a prof
 _REAR = re.compile(r'\b(?:from behind|behind (?:him|her|them)|(?:his|her|their) back|back to (?:the )?(?:camera|lens)|rear (?:shot|view|angle))\b', re.I)
 _OTS_REACH_M = 1.3  # a partner this close to the subject, on the camera side, frames an over-the-shoulder
 _OTS_GAZE_REACH_M = 2.2  # ... and the person the subject looks at, this close (social distance, across a table)
+_OTS_SHOULDER_DROP_M = 0.15  # an over-the-shoulder lens stands this far below the partner's eyes
 _NAMED_STEP_M = 0.5  # a named camera steps this far off its anchor toward the subject
 _NECK_PITCH = 35  # max mannequin head tilt, degrees; the eyes do the rest
 _OVERHEAD_M = 3.0  # outdoors, an anchor whose underside is higher is not background
@@ -79,7 +87,7 @@ class RoomBlocking:
     room_m: tuple[float, float]
     room_h: float
     anchors: dict
-    note: str | None   # LLM camera contradicting the view, replaced by the view camera
+    note: str | None   # vehicle blockings explain a replaced camera here; a room camera is computed, never replaced
     aspect: tuple[int, int]
     cut_back: float    # wall views: camera distance behind the section cut, as in the room-view sketches
     ots: str | None = None  # partner framed as the out-of-focus foreground shoulder
@@ -92,13 +100,21 @@ class RoomBlocking:
     sun: str = ''
     roll: float = 0.0  # dutch tilt, degrees
     props: tuple = ()  # ((prop, anchor id), ...) lying at an anchor, held by nobody
+    low_props: tuple = ()  # props resting below a close shot's bottom edge: not drawn
+    cast: tuple = ()  # everyone in the scene: one mannequin colour each for the whole scene
+    view_aspect: float = 0.0  # location view PNG width / height
+    framed: frozenset = frozenset()  # derived in_frame: whom this camera shows, minus must_hide
+    actions: tuple = ()  # ((name, parallel_action), ...) of drawn people who are not the focus
+    prop_actions: tuple = ()  # ... and of props in frame that are not the focus (a screen, a vehicle)
+    unseen: frozenset = frozenset()  # must_hide: never drawn, a conflict when the camera shows them
+    asked: str = ''  # the requested view `turned` left: the panel's stored view is already the turned one
 
     def __hash__(self):
         return hash((self.location, self.suffix, self.camera, tuple(self.poses.items()), self.aspect, self.hidden,
                      self.doors))
 
     def colors(self) -> dict[str, str]:
-        return {name: color for name, (color, _) in palette(self.poses).items()}
+        return {name: color for name, (color, _) in palette(self.cast or self.poses).items()}
 
 
 _DISTINCT = [c for c in MANNEQUIN_COLORS if c[0] in ('red', 'blue', 'yellow', 'magenta')]  # no furniture green
@@ -109,7 +125,7 @@ DUTCH_DEG = 10.0
 
 
 def palette(names) -> dict[str, tuple[str, str]]:
-    """Name → (colour, hex) hashed from the name, the same in every panel unless another name there hashes to it."""
+    """Name → (colour, hex) hashed from the name; one set of names (a scene's cast) gives every panel the same colours."""
     out = {}
     for name in sorted(names):
         start = zlib.crc32(name.encode()) % len(_DISTINCT)
@@ -133,11 +149,17 @@ def outsized(info: dict | None) -> bool:
 
 
 def _subject(panel: dict, poses: dict[str, Pose]) -> str | None:
-    """The framed actor the primary focus target names, or who holds it; else the first framed."""
+    """The framed actor the primary focus target names, or who holds it unless its position names the secondary
+    target ("at Evelin's shoulder"); else the first framed."""
     focus = (panel.get('drama_requirements') or {}).get('focus_priority') or {}
     primary = focus.get('primary_target') or '' if isinstance(focus, dict) else str(focus)
-    framed = [a.get('name') for a in panel.get('state', {}).get('actors', []) if a.get('in_frame') and a.get('name') in poses]
-    if (holder := prop_holder(panel.get('state') or {}, primary)) in framed:
+    state = panel.get('state') or {}
+    framed = [a.get('name') for a in state.get('actors', []) if a.get('in_frame') and a.get('name') in poses]
+    if (holder := prop_holder(state, primary)) in framed:
+        other = focus.get('secondary_target') if isinstance(focus, dict) else None
+        at = next((str(p.get('position') or '') for p in state.get('props') or [] if p.get('name') == primary), '')
+        if other in framed and other != holder and names_person(other, at.lower()):
+            return other
         return holder
     target = primary.lower()
     return next((n for n in framed if n.lower() in target or target in n.lower() and target), framed[0] if framed else None)
@@ -158,12 +180,13 @@ def _tight(panel: dict, poses: dict[str, Pose], scale: str, subject: str | None,
     return bool(scale != 'WS' and subject and not (scale == 'MS' and len(_group(panel, poses, subject, room_m)) >= 2))
 
 
-def facing_view(panel: dict, suffix: str, poses: dict[str, Pose], base: str, lookup, anchors: dict | None) -> str:
+def facing_view(panel: dict, suffix: str, poses: dict[str, Pose], base: str, lookup, anchors: dict | None,
+                aspect: tuple[int, int] = (9, 16)) -> str:
     """The view of a close shot. A subject looking at a landmark the panel wants in the shot (_wants_landmark) keeps
     it ahead of the lens, behind them: of the views that do (the panel's own, then the usable ones), the one that
     sees the most of the face. Otherwise the
     panel's own view, unless its camera would see the subject's back (within 60°), or, in dialogue (they look at
-    someone, or an over-the-shoulder is asked) and no profile is asked, their profile (beyond 45° of frontal:
+    someone or a mirror, or an over-the-shoulder is asked) and no profile is asked, their profile (beyond 45° of frontal:
     shot/reverse coverage sees both faces); then the place's existing view looking most straight at their face (a
     tight camera dollies along its axis)."""
     scale, subject = scale_of(panel), _subject(panel, poses)
@@ -182,7 +205,7 @@ def facing_view(panel: dict, suffix: str, poses: dict[str, Pose], base: str, loo
     rad = math.radians(poses[subject].facing_deg)
     face = (math.sin(rad), -math.cos(rad))
     sx, sy = poses[subject].metres((w, d))
-    back = SCALE_FRAME_M[scale] / 2 / math.tan(math.radians(_TIGHT_SHORT_FOV[scale]) / 2)
+    back = scale_frame_m(scale, aspect) / 2 / math.tan(math.radians(_TIGHT_SHORT_FOV[scale]) / 2)
 
     def along(s: str) -> float:  # 1 = the camera looks the way the subject faces: their back
         _, _, fdx, fdy = view_camera(s, anchors)
@@ -202,7 +225,9 @@ def facing_view(panel: dict, suffix: str, poses: dict[str, Pose], base: str, loo
 
         if views := [s for s in (suffix, *usable_views(base, suffix, lookup)) if keeps(s)]:
             return min(views, key=key)
-    talk = (gaze_target(subject, poses, (w, d))
+    gaze = next((str(a.get('gaze_target') or '') for a in panel.get('state', {}).get('actors', [])
+                 if a.get('name') == subject), '')
+    talk = (gaze_target(subject, poses, (w, d)) or re.search(r'mirror|reflection', gaze, re.I)
             or (panel.get('drama_requirements') or {}).get('composition_style') == 'Over-the-shoulder')
     if along(suffix) <= (_DIALOGUE_VIEW if talk and not _PROFILE.search(panel.get('camera_position') or '')
                          else _TOWARD_VIEW):
@@ -236,17 +261,67 @@ def _wants_landmark(panel: dict, pose: Pose, anchors: dict) -> bool:
     return False
 
 
+def requested_view(panel: dict, suffix: str, poses: dict[str, Pose], base: str, lookup, anchors: dict) -> str | None:
+    """The view camera_position asks for: of the place's views, the one looking most straight from the anchor it
+    names toward the shot's subject (the play says where the camera stands; code picks the view, position and lens).
+    None when it names no anchor, or one at the subject's own spot."""
+    if not (subject := _subject(panel, poses)):
+        return None
+    w, d = anchors['room_m']
+    sx, sy = poses[subject].metres((w, d))
+    for token in re.findall(r'[a-z0-9]+(?:-[a-z0-9]+)+', (panel.get('camera_position') or '').lower()):
+        if item := match_anchor(token, anchors, strict=True):
+            ux, uy = sx - float(item.get('x', 0.5)) * w, sy - float(item.get('y', 0.5)) * d
+            if (n := math.hypot(ux, uy)) < _NAMED_STEP_M:
+                return None
+
+            def along(s: str) -> tuple:
+                _, _, fdx, fdy = view_camera(s, anchors)
+                return round((fdx * ux + fdy * uy) / n, 2), s == suffix
+
+            return max((suffix, *usable_views(base, suffix, lookup)), key=along)
+    return None
+
+
+SIDE_VIEWS = ('View-From-Left-Wall', 'View-From-Right-Wall')
+_AXIAL_RATIO = 2.0  # a place this many times deeper than wide, entered at an end, is filmed along its length
+
+
+def axial(base: str, lookup) -> bool:
+    """A cabin filmed along its length: a vehicle template (bus, carriage, tram: the entrance is an end) or a place at
+    least _AXIAL_RATIO times deeper than wide. Films shoot a carriage or an airliner from one end to the other, so two
+    people side by side on one bench keep one view and their sides; a camera on a side wall, across the aisle, is rare
+    (Doppelganger S2 cut between the two side walls)."""
+    info = lookup(f'{base}-View-From-Entrance') or {}
+    w, d = (info.get('anchor_points') or {}).get('room_m') or (1, 1)
+    return bool(info.get('template')) or d >= _AXIAL_RATIO * w
+
+
 def usable_views(base: str, suffix: str, lookup) -> list[str]:
-    """The views of the place a panel may switch to: the ref exists and is not stale, and, once the truth chain
-    has QA'd the place (its canonical view carries a `qa` record), it passed QA."""
+    """The views of the place a panel may switch to: its ref JSON exists, and in an `axial` cabin it looks along its
+    length. Neither QA, PNG nor `needs_regenerate` gates it: the camera comes from the anchors, and the view's PNG is
+    (re-)rendered by `room-views`, so a screenplay written while rooms are still being detailed and rendered turns the
+    same way (WWIMF: six failed views left every panel on the entrance axis, the mirror close-ups in profile)."""
     family = VIEW_CANONICAL.get(suffix, suffix)
-    checked = bool((lookup(f'{base}-{family}') or {}).get('qa'))
+    side = SIDE_VIEWS if axial(base, lookup) else ()
+    return [s for s in _VIEW_CAMERA if VIEW_CANONICAL.get(s, s) == family and s not in side and lookup(f'{base}-{s}')]
 
-    def ok(info: dict | None) -> bool:
-        return bool(info) and not info.get('needs_regenerate') and (
-            not checked or (info.get('qa') or {}).get('status') == 'passed')
 
-    return [s for s in _VIEW_CAMERA if VIEW_CANONICAL.get(s, s) == family and ok(lookup(f'{base}-{s}'))]
+def _end_view(panel: dict, poses: dict[str, Pose], base: str, lookup, anchors: dict) -> str:
+    """An axial cabin's view for a panel that asked for a side wall: the one along the length seeing the most faces
+    of the panel's people, then the nearest to its subject."""
+    w, d = anchors['room_m']
+    framed = [p for a in panel.get('state', {}).get('actors', []) if a.get('in_frame') and (p := poses.get(a.get('name')))]
+    subject = poses.get(_subject(panel, poses) or '')
+
+    def score(s: str) -> tuple:
+        cx, cy, fdx, fdy = view_camera(s, anchors)
+        faces = sum(math.sin(math.radians(p.facing_deg)) * fdx - math.cos(math.radians(p.facing_deg)) * fdy < 0
+                    for p in framed)
+        sx, sy = subject.metres((w, d)) if subject else (w / 2, d / 2)
+        return -faces, math.hypot(cx * w - sx, cy * d - sy)
+
+    return min(usable_views(base, 'View-From-Entrance', lookup) or ['View-From-Entrance'], key=score)
 
 
 def _stand_off(pos, forward, framed: list[Pose], room_m, hfov: float, vfov: float, inside: bool):
@@ -316,7 +391,7 @@ def _clear_view(x: float, y: float, z: float, forward: tuple[float, float], pose
                     break
                 if not _in_solid(nx, ny, z, blocks):
                     return nx, ny, z
-        logger.warning(f'    ⚠️  camera at ({x:.1f}, {y:.1f}) stands inside furniture; the sketch will show it')
+        logger.warning(f'    ⚠️  camera at ({x:.1f}, {y:.1f}) stands inside furniture; the sketch drops it')
     return x, y, z
 
 
@@ -480,8 +555,13 @@ def _screen_camera(panel: dict, device: str, viewer: str, poses: dict[str, Pose]
     pos = (min(room_m[0] - 0.1, max(0.1, hx - ux * _SCREEN_BACK_M + uy * _SCREEN_SIDE_M)),
            min(room_m[1] - 0.1, max(0.1, hy - uy * _SCREEN_BACK_M - ux * _SCREEN_SIDE_M)), hz + 0.08)
     pos = _unblock(pos, target, poses, room_m, room_h, viewer)
-    fit = math.degrees(2 * math.atan(SCALE_FRAME_M[scale_of(panel)] * 1.4 / 2 / max(0.2, math.dist(pos, target))))
+    fit = math.degrees(2 * math.atan(scale_frame_m(scale_of(panel), aspect) * 1.4 / 2 / max(0.2, math.dist(pos, target))))
     return Camera(pos, target, *frame_fovs(max(8.0, fit), aspect, 'short'))
+
+
+def _focus_depth(panel: dict) -> str:
+    focus = (panel.get('drama_requirements') or {}).get('focus_priority') or {}
+    return str(focus.get('focus_depth') or '') if isinstance(focus, dict) else ''
 
 
 def _deep_partners(panel: dict, poses: dict[str, Pose], subject: str) -> frozenset:
@@ -510,7 +590,9 @@ def _line_side(a: str, b: str, poses: dict[str, Pose], room_m) -> tuple[float, f
 
 def panel_camera(panel: dict, suffix: str, poses: dict[str, Pose], room_m, room_h: float,
                  aspect: tuple[int, int], anchors: dict | None = None) -> tuple[Camera, str | None, float, str | None]:
-    """(camera, contradiction note, wall-cut distance — 0 unless the view camera stands behind a wall, OTS partner)."""
+    """(camera, None, wall-cut distance — 0 unless the view camera stands behind a wall, OTS partner). The camera is
+    computed from the view, the intent and camera_position; the panel's camera_x/y/z are this function's output
+    (annotate), never its input. Height comes from camera_angle (_ANGLE_Z)."""
     w, d = room_m
     cx, cy, fdx, fdy = view_camera(suffix, anchors)
     hfov, back = _view_rig(suffix, list(room_m), room_h)
@@ -519,14 +601,8 @@ def panel_camera(panel: dict, suffix: str, poses: dict[str, Pose], room_m, room_
     note, cut = None, back if step else 0.0
     scale, subject = scale_of(panel), _subject(panel, poses)
     tight = _tight(panel, poses, scale, subject, room_m)
-    lx, ly = panel.get('camera_x'), panel.get('camera_y')
-    if not tight and all(isinstance(v, (int, float)) and 0 <= v <= 1 for v in (lx, ly)):
-        if math.hypot(lx - cx, ly - cy) <= _CONSISTENT:
-            x, y, cut = lx * w, ly * d, 0.0
-        else:
-            note = f'camera_x/y ({lx:.2f}, {ly:.2f}) contradict {suffix}; the view camera is used'
-    lz = panel.get('camera_z')
-    z = lz * camera_z_scale_m(room_h) if isinstance(lz, (int, float)) and 0 < lz <= 1 else CAMERA_HEIGHT_M
+    angle = (panel.get('drama_requirements') or {}).get('camera_angle')
+    z = _ANGLE_Z[angle] * camera_z_scale_m(room_h) if angle in _ANGLE_Z else CAMERA_HEIGHT_M
     pos, ots = (x, y, z), None
     framed_poses = [poses[a['name']] for a in panel.get('state', {}).get('actors', [])
                     if a.get('in_frame') and a.get('name') in poses]
@@ -547,7 +623,7 @@ def panel_camera(panel: dict, suffix: str, poses: dict[str, Pose], room_m, room_
     named = _named_camera(panel, anchors, room_m, aim, (fdx, fdy)) if anchors else None
     if named:
         # the story's camera: stand where camera_position says, aim at the subject, lens from the framing and distance
-        width = SCALE_FRAME_M[scale] if tight else group_width
+        width = scale_frame_m(scale, aspect) if tight else group_width
         if width is None:  # a wide shot named at someone's own spot backs off until they fit
             named = _stand_off(named, (fdx, fdy), framed_poses, room_m,
                                *frame_fovs(min(hfov, _WIDE_HFOV_MAX), aspect, 'h'), inside=True)
@@ -555,11 +631,12 @@ def panel_camera(panel: dict, suffix: str, poses: dict[str, Pose], room_m, room_
         if tight:
             pos = _unblock(pos, aim, poses, room_m, room_h, subject)
         if width is None:
-            camera = Camera(pos, aim, *frame_fovs(min(hfov, _WIDE_HFOV_MAX), aspect, 'h'))
-        else:
-            camera = Camera(pos, aim, *frame_fovs(math.degrees(2 * math.atan(width / 2 / max(0.3, math.dist(pos, aim)))),
-                                                  aspect, 'short'))
-        if width is None or equivalent_focal_mm(camera) <= _MAX_NAMED_LENS_MM:
+            return Camera(pos, aim, *frame_fovs(min(hfov, _WIDE_HFOV_MAX), aspect, 'h')), None, 0.0, None
+        fov = math.degrees(2 * math.atan(width / 2 / max(0.3, math.dist(pos, aim))))
+        camera = Camera(pos, aim, *frame_fovs(fov, aspect, 'short'))
+        # no wider than the scale's own lens, as the dolly below: nearer, a close-up distorts the face (Lincor S1P6:
+        # 0.35 m from Yason, 113°)
+        if fov <= _TIGHT_SHORT_FOV[scale if tight else 'MS'] and equivalent_focal_mm(camera) <= _MAX_NAMED_LENS_MM:
             return camera, None, 0.0, None
     deep = _deep_partners(panel, poses, subject) if tight else frozenset()
     framed_names = {a.get('name') for a in panel.get('state', {}).get('actors', []) if a.get('in_frame')}
@@ -572,15 +649,24 @@ def panel_camera(panel: dict, suffix: str, poses: dict[str, Pose], room_m, room_
         n = math.hypot(sx - px, sy - py)
         ux, uy = (sx - px) / n, (sy - py) / n
         ox, oy = _line_side(subject, ots, poses, room_m)
-        pos = (min(w - 0.1, max(0.1, px - ux * 0.55 + ox * 0.25)), min(d - 0.1, max(0.1, py - uy * 0.55 + oy * 0.25)),
-               min(pz, aim[2] + 0.1))
+        rad = math.radians(poses[ots].facing_deg)
+        # a partner facing the lens: their face, not a shoulder, so nearer the centre
+        side = 0.15 if math.cos(rad) * uy - math.sin(rad) * ux > 0.5 else 0.25
+        # no lower than a taller partner's shoulder: below it the lens looks through their torso
+        pos = (min(w - 0.1, max(0.1, px - ux * 0.55 + ox * side)), min(d - 0.1, max(0.1, py - uy * 0.55 + oy * side)),
+               min(pz, max(aim[2] + 0.1, pz - _OTS_SHOULDER_DROP_M)))
         pos = _unblock(pos, aim, poses, room_m, room_h, subject)
         short = _TIGHT_SHORT_FOV[scale]
-        fit = math.degrees(2 * math.atan(SCALE_FRAME_M[scale] * 1.4 / 2 / math.dist(pos, aim)))
-        if ots in deep and n > _OTS_GAZE_REACH_M:
+        fit = math.degrees(2 * math.atan(scale_frame_m(scale, aspect) * 1.4 / 2 / math.dist(pos, aim)))
+        if ots in deep and n > _OTS_GAZE_REACH_M and _focus_depth(panel) == 'Deep':
             fit = short * 1.4  # deep focus: the lens of the scale, the far subject small behind the shoulder
-        hfov, vfov = frame_fovs(max(8.0, min(short * 1.4, fit)), aspect, 'short')  # room for the shoulder
-        return Camera(pos, aim, hfov, vfov), None, 0.0, ots
+        # otherwise a long lens keeps the scale: a CU over a shoulder 4 m off is still a close-up (S2P5 rendered the
+        # Groom full height with the scale's 35 mm and failed QA as 'wrong shot scale')
+        hfov, vfov = frame_fovs(max(_MIN_SHORT_FOV, min(short * 1.4, fit)), aspect, 'short')  # room for the shoulder
+        camera = Camera(pos, aim, hfov, vfov)
+        if _seen(camera, poses, [ots], room_m) or _edge_of_frame(camera, poses[ots], room_m):
+            return camera, None, 0.0, ots
+        logger.info(f'    {ots}: the over-the-shoulder camera on {subject} loses their shoulder; framing {subject} alone')
     if group_width:
         # a group MS frames the people, not the whole room: dolly in until they fill the frame width
         short = _TIGHT_SHORT_FOV['MS']
@@ -594,13 +680,21 @@ def panel_camera(panel: dict, suffix: str, poses: dict[str, Pose], room_m, room_
         sx, sy = pose.metres(room_m)
         target = (sx, sy, pose.head_z - _aim_drop(panel, pose, scale))
         short = _TIGHT_SHORT_FOV[scale]
-        back = SCALE_FRAME_M[scale] / 2 / math.tan(math.radians(short) / 2)
+        back = scale_frame_m(scale, aspect) / 2 / math.tan(math.radians(short) / 2)
         from_above = feet_shot(panel) or pose.posture == 'lying' and not pose.carried_by
         cz = target[2] + (0.6 if from_above else 0.0)
-        start = (min(w - 0.1, max(0.1, sx - fdx * back)), min(d - 0.1, max(0.1, sy - fdy * back)))
-        pos, cut = _clear_view(*start, cz, (fdx, fdy), poses, room_m, subject, inside=True, anchors=anchors), 0.0
+        bx, by = sx - fdx * back, sy - fdy * back
+        # a subject at a wall or in a doorway: the camera keeps its distance behind the wall, which a section cut
+        # removes, as in the wall views; clamped inside it stood 0.1 m from the face (S2P5)
+        out = max(-bx, bx - w, -by, by - d, 0.0)  # how far behind the wall's inner face
+        start = (bx, by) if out else (min(w - 0.1, max(0.1, bx)), min(d - 0.1, max(0.1, by)))
+        pos = _clear_view(*start, cz, (fdx, fdy), poses, room_m, subject, inside=not out, anchors=anchors)
+        cut = out + _CUT_PAST_WALL_M if out else 0.0  # clip just past the wall, never into the subject
         pos = _unblock(pos, target, poses, room_m, room_h, subject)
-        hfov, vfov = frame_fovs(short, aspect, 'short')
+        # the lens fits the scale at the distance the camera ended at: stepped back past someone in front, the
+        # scale's own lens framed an ECU as a CU (WWIMF S1P7, failed QA as 'CU instead of ECU')
+        fit = math.degrees(2 * math.atan(scale_frame_m(scale, aspect) / 2 / max(0.2, math.dist(pos, target))))
+        hfov, vfov = frame_fovs(max(_MIN_SHORT_FOV, min(short, fit)), aspect, 'short')
     else:
         inside = 0 <= x <= w and 0 <= y <= d
         hfov, vfov = frame_fovs(min(hfov, _WIDE_HFOV_MAX), aspect, 'h')
@@ -651,7 +745,9 @@ def resting_props(state: dict, anchors: dict) -> tuple:
     out, zones = [], {z.get('id') for z in anchors.get('zones', [])}
     for prop in state.get('props') or []:
         name, text = prop.get('name'), prop.get('position') or ''
-        if not name or not _RESTING.search(text) or prop_holder(state, name):
+        # the verb, not an anchor id: '[fallen-green-dress-zone]' is no 'fallen'
+        if not name or not _RESTING.search(re.sub(r'\[[a-z0-9-]+\]', '[', text)) or prop_holder(state, name) \
+                or prop_holder(state, name, 'prop_change'):
             continue
         ids = re.findall(r'\[([a-z0-9-]+)\]', text)
         if item := next((match_anchor(i, anchors, strict=True) for i in sorted(ids, key=lambda i: i not in zones)), None):
@@ -661,13 +757,18 @@ def resting_props(state: dict, anchors: dict) -> tuple:
 
 def prop_lines(b: 'RoomBlocking') -> list[str]:
     w, d = b.room_m
-    lines = []
+    lines, acts = [], dict(b.prop_actions)
     for name, anchor in b.props:
+        if name in b.low_props:  # dropped from the refs too: one instruction, not both
+            continue
         item = next(o for o in [*b.anchors.get('objects', []), *b.anchors.get('zones', [])] if o.get('id') == anchor)
         u, v, z = project(b.camera, (float(item.get('x', 0.5)) * w, float(item.get('y', 0.5)) * d, 0.0))
         if z > 0 and 0 <= u <= 1 and 0 <= v <= 1:
-            lines.append(f"- {name}: lies at [{anchor}], {'frame-left' if u < 0.5 else 'frame-right'}, in frame: draw it.")
-    return lines
+            doing = f'; meanwhile: {act}' if (act := acts.pop(name, None)) else ''
+            lines.append(f"- {name}: lies at [{anchor}], {'frame-left' if u < 0.5 else 'frame-right'}, in frame: "
+                         f"draw it{doing}.")
+    return lines + [f"- {name}: rests below this {b.scale}'s bottom edge: do not draw it, and do not raise it into the "
+                    "frame." for name in b.low_props] + [f'- {name}, in frame, meanwhile: {act}.' for name, act in acts.items()]
 
 
 def door_lines(states: dict[str, str]) -> list[str]:
@@ -689,9 +790,18 @@ def _light(panel: dict, scene: dict | None) -> str:
     return f"{(scene or {}).get('lighting_master') or ''} {panel.get('lights_and_camera') or ''}"
 
 
+def panel_view(panel: dict, scene: dict | None, lookup) -> str:
+    """The panel's view ref: its first location_references, else the scene's location; a bare place name (Pass 1B
+    writes no view since the camera is code's) gives its truth view."""
+    ref = (panel.get('location_references') or [(scene or {}).get('location', '')])[0]
+    if view_suffix(ref):
+        return ref
+    return next((v for s in ('View-From-Entrance', 'View-Primary') if lookup(v := f'{ref}-{s}')), ref)
+
+
 def place_block(panel: dict, scene: dict | None, lookup) -> str:
     """Door and sun lines for a panel without room blocking."""
-    ref = (panel.get('location_references') or [(scene or {}).get('location', '')])[0]
+    ref = panel_view(panel, scene, lookup)
     suffix = view_suffix(ref)
     anchors = location_anchors(ref, lookup) if suffix else None
     if not anchors:
@@ -700,9 +810,53 @@ def place_block(panel: dict, scene: dict | None, lookup) -> str:
                                    view_sun_line(anchors, suffix, _light(panel, scene))]))
 
 
+def _intent(panel: dict) -> tuple[frozenset, frozenset]:
+    """(whom the camera is built on, whom it keeps unseen): the people the primary and secondary focus targets name or
+    whose prop they name, plus must_show; without must_show (an older Pass 1A answer or metadata), or when that names
+    nobody (a close shot on a prop nobody holds), the authored in_frame flags. must_hide wins over all."""
+    state = panel.get('state') or {}
+    names = {a['name'] for a in state.get('actors') or [] if a.get('name')}
+    hide = frozenset(state.get('must_hide') or ()) & names
+    show = set(state['must_show']) if 'must_show' in state else {
+        a['name'] for a in state.get('actors') or [] if a.get('in_frame') and a.get('name')}
+    focus = (panel.get('drama_requirements') or {}).get('focus_priority') or {}
+    for target in (focus.get('primary_target'), focus.get('secondary_target')) if isinstance(focus, dict) else ():
+        text = str(target or '')
+        show |= {n for n in [prop_holder(state, text)] if n} | {n for n in names if names_person(n, text.lower())}
+    # Doppelganger S1P2: a CU on the tablet lying on the table, must_show []: no camera, nobody placed
+    show = (show & names) or {a['name'] for a in state.get('actors') or [] if a.get('in_frame') and a.get('name')}
+    return frozenset(show & names) - hide, hide
+
+
+def _camera_input(panel: dict, show: frozenset) -> dict:
+    """The panel with in_frame = the camera's input set: _subject, _group, the over-the-shoulder and the wide-shot fit
+    choose from these people only."""
+    actors = panel.get('state', {}).get('actors', [])
+    return {**panel, 'state': {**panel.get('state', {}),
+                               'actors': [{**a, 'in_frame': a.get('name') in show} for a in actors]}}
+
+
+def _derived_framing(panel: dict, shot: tuple, poses: dict[str, Pose], room_m, show: frozenset,
+                     hide: frozenset) -> frozenset:
+    """Who is in frame: the intended people the camera shows (all of them when it shows none: then the view is
+    wrong, not the intent) and anyone else it shows by head, chest or a body at the frame edge — not the
+    over-the-shoulder partner nor whom camera_position names (a POV) — never a must_hide person. An aerial shot is
+    rendered from its text camera: its intent stands."""
+    intent = show & set(poses)
+    if is_aerial(panel):
+        return intent
+    shown = {n for n in poses if _shown(shot, poses, [n], room_m)}
+    named = (panel.get('camera_position') or '').lower()
+    return frozenset(((intent & shown) or intent)
+                     | {n for n in shown - intent if n != shot[3] and n.lower() not in named}) - hide
+
+
 def panel_blocking(panel: dict, scene: dict | None, lookup, aspect: str = '9:16') -> RoomBlocking | None:
-    """None outside anchored rooms/outdoor locations or when no in-frame actor resolves."""
-    ref = (panel.get('location_references') or [(scene or {}).get('location', '')])[0]
+    """None outside anchored rooms/outdoor locations or when no intended actor resolves. The camera is built on the
+    intent (_intent); who is drawn is derived from it (_derived_framing)."""
+    show, hide = _intent(panel)
+    panel = _camera_input(panel, show)
+    ref = panel_view(panel, scene, lookup)
     suffix = view_suffix(ref)
     anchors = location_anchors(ref, lookup) if suffix else None
     if not anchors:
@@ -715,13 +869,15 @@ def panel_blocking(panel: dict, scene: dict | None, lookup, aspect: str = '9:16'
     poses = {n: p for n, p in poses.items() if n not in unplaced}
     if not any(a.get('in_frame') and a.get('name') in poses for a in actors):
         return None
-    hidden = frozenset(a['name'] for a in actors if not a.get('in_frame') and a.get('name') in poses)
     room_m = tuple(anchors['room_m'])
     room_h, _ = resolve_room_height_m(anchors)
     ratio = parse_aspect(aspect)
-    base, own = ref.rsplit(f'-{suffix}', 1)[0], suffix
+    base = ref.rsplit(f'-{suffix}', 1)[0]
+    if suffix in SIDE_VIEWS and axial(base, lookup):
+        suffix = _end_view(panel, poses, base, lookup, anchors)
+    own = suffix = requested_view(panel, suffix, poses, base, lookup, anchors) or suffix
     framed = [a['name'] for a in actors if a.get('in_frame') and a.get('name') in poses]
-    suffix = facing_view(panel, suffix, poses, base, lookup, anchors)
+    suffix = facing_view(panel, suffix, poses, base, lookup, anchors, ratio)
     shot = panel_camera(panel, suffix, poses, room_m, room_h, ratio, anchors)
     screen = _screen(panel, poses)
     if suffix != own and not screen and scale_of(panel) not in ('CU', 'ECU'):
@@ -759,14 +915,54 @@ def panel_blocking(panel: dict, scene: dict | None, lookup, aspect: str = '9:16'
         if best and clear(best[1]) > clear(shot):
             suffix, shot = best
             turned = f"hides {covered} of {', '.join(framed)} behind another"
+    if seen := sorted(n for n in hide & set(poses) if _shown(shot, poses, [n], room_m)):
+        # a reveal: the view that keeps every must_hide person out and shows the most of the intended
+        clear_of = [(s, c) for s in usable_views(base, suffix, lookup) if s != suffix
+                    for c in [panel_camera(panel, s, poses, room_m, room_h, ratio, anchors)]
+                    if not any(_shown(c, poses, [n], room_m) for n in hide & set(poses))
+                    and _shown(c, poses, framed, room_m) >= _shown(shot, poses, framed, room_m)]
+        if clear_of:
+            suffix, shot = max(clear_of, key=lambda t: _shown(t[1], poses, framed, room_m))
+            turned = f"shows {', '.join(seen)}, whom the story keeps unseen"
     camera, note, cut, ots = shot
+    drawn = _derived_framing(panel, shot, poses, room_m, show, hide)
     forward = camera.target[0] - camera.position[0], camera.target[1] - camera.position[1]
     sun = sun_line(forward, _light(panel, scene), anchors.get('sun')) if suffix in _OUTDOOR_VIEW_SUFFIXES else ''
     return RoomBlocking(base, suffix, camera, poses, room_m, room_h, anchors, note, ratio, cut, ots,
                         'FEET' if feet_shot(panel) else scale_of(panel),
-                        hidden - {ots}, unplaced, turned if suffix != own else None, screen, tuple(doors.items()), sun,
+                        frozenset(poses) - drawn - {ots}, unplaced, turned if suffix != own else None, screen, tuple(doors.items()), sun,
                         DUTCH_DEG if (panel.get('drama_requirements') or {}).get('camera_angle') == 'Dutch-angle' else 0.0,
-                        resting_props(panel.get('state', {}), anchors))
+                        resting_props(panel.get('state', {}), anchors), tuple(below_frame_props(panel)),
+                        tuple(sorted({n for p in (scene or {}).get('panels', [panel])
+                                      for a in p.get('state', {}).get('actors', []) if (n := a.get('name'))} | set(poses))),
+                        framed=drawn, unseen=hide, asked=own,
+                        **_parallel_actions(panel, camera, poses, drawn, anchors, room_h))
+
+
+def _parallel_actions(panel: dict, camera: Camera, poses: dict[str, Pose], drawn: frozenset, anchors: dict,
+                      room_h: float) -> dict:
+    """RoomBlocking actions and prop_actions: (name, parallel_action) for each drawn person who is not the focus,
+    and each prop with one (a screen, a vehicle) that is not the focus and is in frame: held by someone drawn, or
+    resting at or named after an anchor on the frame. Without it an entity the camera catches has no action."""
+    state = panel.get('state') or {}
+    focus = _focus_person(panel, poses)
+    focus_prop = str(((panel.get('drama_requirements') or {}).get('focus_priority') or {}).get('primary_target') or '')
+    w, d = anchors['room_m']
+    resting = dict(resting_props(state, anchors))
+
+    def in_frame(prop: str) -> bool:
+        if prop_holder(state, prop) in drawn:
+            return True
+        item = match_anchor(resting.get(prop) or prop, anchors, strict=True)
+        u, v, z = project(camera, (float(item.get('x', 0.5)) * w, float(item.get('y', 0.5)) * d,
+                                   float(item.get('z') or 0.0) * room_h)) if item else (-1, -1, -1)
+        return z > 0 and 0 <= u <= 1 and 0 <= v <= 1
+
+    people = [(a['name'], act) for a in state.get('actors') or [] if a.get('name') in drawn and a['name'] != focus
+              and (act := (a.get('parallel_action') or '').strip())]
+    things = [(p['name'], act) for p in state.get('props') or [] if p.get('name') and p['name'] != focus_prop
+              and (act := (p.get('parallel_action') or '').strip()) and in_frame(p['name'])]
+    return {'actions': tuple(people), 'prop_actions': tuple(things)}
 
 
 def _hidden(camera: Camera, poses: dict[str, Pose], names: list[str], room_m, ots: str | None = None) -> int:
@@ -823,24 +1019,82 @@ def _edge_of_frame(cam: Camera, pose: Pose, room_m) -> str | None:
     return 'frame-left' if moment / area < 0.5 else 'frame-right'
 
 
+def _framing(b: RoomBlocking, pose: Pose) -> tuple[str, bool, bool, tuple]:
+    """(placement text, visible, head on frame, head point) of one person in the panel camera."""
+    sx, sy = pose.metres(b.room_m)
+    feet = b.scale == 'FEET'
+    head_z = pose.floor_m + _FEET_Z_M if feet else pose.head_z
+    head, chest = (sx, sy, head_z), (sx, sy, head_z if feet else max(0.3, head_z - 0.45))
+    return *placement(b.camera, head, chest, _DEPTH_BANDS), head
+
+
+def _turn(b: RoomBlocking, pose: Pose, head: tuple) -> str:
+    rad = math.radians(pose.facing_deg)
+    return facing(b.camera, head, (math.sin(rad), -math.cos(rad)))
+
+
+def frame_facings(panel: dict, b: RoomBlocking) -> dict[str, str]:
+    """Name → how each drawn face turns in this camera ('in profile, facing frame-left'), as its block line says."""
+    return {name: _turn(b, pose, head) for name, pose in b.poses.items() if name not in b.hidden and b.scale != 'FEET'
+            for _, visible, head_on, head in [_framing(b, pose)] if visible and head_on}
+
+
+# nearer the lens than this share of the subject's depth: foreground, out of focus. The Director at 0.69 of the
+# Manager's depth, behind the table's near edge, read 'foreground edge, back or shoulder' and was drawn at the near
+# long side facing him, not at the table's head (Doppelganger S1P6)
+_NEAR_SHARE = 0.5
+_SAME_DEPTH = 0.85  # this share of the subject's depth or more: 'as far as' the subject
+
+
+def _edge_text(b: RoomBlocking, name: str, head: tuple, edge: str) -> str:
+    """Someone the frame edge cuts: the over-the-shoulder partner and a passer-by near the lens are foreground; a
+    neighbour as far as the subject is cut at the subject's size (Lincor S1P3: 'foreground edge, out of focus' drew
+    Meta, seated beside Kerk, twice his size in front of him, and the judge passed it)."""
+    if name == b.ots:
+        return f'over-the-shoulder foreground at {edge}: part of the back or shoulder, out of focus'
+    depth = project(b.camera, head)[2]
+    # the subject is whom the frame shows by the head, never the cut person: the Director, 1 cm nearer the aim
+    # point than the Manager, was measured against himself (Doppelganger S1P6)
+    framed = {n: p for n, p in b.poses.items() if n != name and n not in b.hidden and all(_framing(b, p)[1:3])}
+    near = min(framed, key=lambda n: math.dist(framed[n].metres(b.room_m), b.camera.target[:2]), default=None)
+    ref = near and project(b.camera, _head(framed[near], b.room_m))[2]
+    if not near or depth < _NEAR_SHARE * ref:
+        return f'foreground edge at {edge}, {depth:.1f} m from the lens: part of the back or shoulder, out of focus'
+    how = (f'as far as {near}: drawn at {near}\'s size, no larger and no nearer' if depth >= _SAME_DEPTH * ref else
+           f'{ref - depth:.1f} m nearer than {near}: a little larger than {near}, no nearer')
+    return (f'cut by the {edge} edge, {depth:.1f} m from the lens, {how}; only the side toward the frame centre, a '
+            f'shoulder and arm, is in frame')
+
+
+_STACK_U = 0.12  # heads this near across the frame ...
+_STACK_DEPTH_M = 0.6  # ... and this much deeper: one stands behind the other
+
+
+def _in_front_of(b: RoomBlocking, name: str, head: tuple) -> str | None:
+    """Whom this person stands right behind in the frame: Yason 1.6 m behind Meta read 'frame-center' to her
+    'frame-left' (0.39 to 0.29 across), and the render moved her to the next chair (Lincor S1P9)."""
+    u, _, z = project(b.camera, head)
+    near = [(abs(u - v), other) for other, pose in b.poses.items() if other != name and other not in b.hidden
+            for v, w, d in [project(b.camera, _head(pose, b.room_m))]
+            if d > 0 and 0 <= v <= 1 and 0 <= w <= 1 and z - d >= _STACK_DEPTH_M and abs(u - v) <= _STACK_U]
+    return min(near)[1] if near else None
+
+
 def actor_lines(b: RoomBlocking, with_sketch: bool = False, colors: dict[str, str] | None = None) -> list[str]:
     lines = []
     for name, pose in b.poses.items():
-        sx, sy = pose.metres(b.room_m)
         feet = b.scale == 'FEET'
-        head_z = pose.floor_m + _FEET_Z_M if feet else pose.head_z
-        head, chest = (sx, sy, head_z), (sx, sy, head_z if feet else max(0.3, head_z - 0.45))
-        text, visible, head_on = placement(b.camera, head, chest, _DEPTH_BANDS)
+        text, visible, head_on, head = _framing(b, pose)
         where = f"{_stance(pose)}{f', at [{pose.anchor}]' if pose.anchor else ''}"
         if name in b.hidden:
             lines.append(f'- {name} ({where}): out of frame in this shot — do not draw this person.')
             continue
         edge = None if visible else _edge_of_frame(b.camera, pose, b.room_m)
         tag = f' [{colors[name]} mannequin]' if with_sketch and (visible or edge) and colors and name in colors else ''
+        act = dict(b.actions).get(name)
         if edge:  # head and chest off frame, body in it: the near shoulder of an over-the-shoulder, or a passer-by
-            role = 'over-the-shoulder foreground' if name == b.ots else 'foreground edge'
-            lines.append(f'- {name}{tag} ({where}): {role} at {edge}: part of the back or shoulder, out of focus; '
-                         'the face is not visible.')
+            doing = f'; only what the part in frame shows of: {act}' if act else ''
+            lines.append(f'- {name}{tag} ({where}): {_edge_text(b, name, head, edge)}; the face is not visible{doing}.')
             continue
         if not visible:
             lines.append(f'- {name} ({where}): {text} — do not draw this person.')
@@ -848,14 +1102,142 @@ def actor_lines(b: RoomBlocking, with_sketch: bool = False, colors: dict[str, st
         if feet:
             lines.append(f'- {name}{tag} ({where}): {text}; only the feet and shoes.')
             continue
-        rad = math.radians(pose.facing_deg)
-        turn = f'; {facing(b.camera, head, (math.sin(rad), -math.cos(rad)))}' if head_on else ''
+        turn = f'; {_turn(b, pose, head)}' if head_on else ''
+        if head_on and (front := _in_front_of(b, name, head)):  # on the frame side of whom they stand behind
+            text = _framing(b, b.poses[front])[0].split(',')[0] + text[text.index(','):]
+            turn += f'; directly behind {front}, deeper in the frame: in line with {front}, not beside them'
         if head_on and (other := gaze_target(name, b.poses, b.room_m)):
             turn += f'; {eyeline(b.camera, head, _head(b.poses[other], b.room_m), head_pitch(name, b.poses, b.room_m), other)}'
-        if name == b.ots:
-            turn += '; over-the-shoulder foreground: their back and shoulder, out of focus'
+        if name == b.ots:  # a deep-focus partner walking out toward the lens shows the face (WWIMF S2P4 drew his back)
+            seen = 'face' if 'toward the camera' in _turn(b, pose, head) else 'back'
+            turn += f'; over-the-shoulder foreground: their {seen} and shoulder, out of focus'
+        if act:
+            turn += f'; meanwhile: {act}'
         lines.append(f'- {name}{tag} ({where}): {text}{turn}.')
     return lines
+
+
+_SEAT_Z_M = 0.45  # seat height a chair is seen at
+_SEAT_TAKEN_M = 0.45  # a seated person this near a chair's centre sits in it
+
+
+def _frame_side(u: float) -> str:
+    return ('at the frame-left edge' if u < 0.08 else 'frame-left' if u < 1 / 3 else 'frame-center' if u < 2 / 3
+            else 'frame-right' if u < 0.92 else 'at the frame-right edge')
+
+
+# objects standing in a frame, listed one by one: stairs, platforms, curbs and sidewalks are ground, not objects
+_INVENTORIED = FLOOR_STANDING - WALKABLE_CATEGORIES
+
+
+def _inventory(b: RoomBlocking) -> list[tuple[float, float, str, bool]]:
+    """(frame u, metres from the lens, anchor id, empty chair) of each standing object on the frame, one per seat of
+    a chair row, by its seat or top, not a footprint corner: a corner named a chair the frame does not show, and the
+    render sat Meta in it (Lincor S1P9)."""
+    if b.screen or b.scale == 'FEET':
+        return []
+    seated = [p.metres(b.room_m) for p in b.poses.values() if p.posture == 'seated']
+    found = []
+    for o in build_sketch_spec(b.anchors, [], {})['objects']:
+        (cx, cy, _), (sx, sy, sz) = o['center_m'], o['size_m']
+        if (o['category'] not in _INVENTORIED or sx >= 0.9 * b.room_m[0] and sy >= 0.9 * b.room_m[1]
+                or shapes.blocks_lens(o, b.camera.position, b.camera.target)):  # struck from the sketch
+            continue
+        seen = [(u, z) for pz in (min(_SEAT_Z_M, sz), sz) for u, v, z in [project(b.camera, (cx, cy, pz))]
+                if z > 0 and 0 <= u <= 1 and 0 <= v <= 1]
+        if seen:
+            empty = o['category'] == 'chair' and all(math.dist((cx, cy), q) > _SEAT_TAKEN_M for q in seated)
+            found.append((sum(u for u, _ in seen) / len(seen), sum(z for _, z in seen) / len(seen), o['id'], empty))
+    return sorted(found)
+
+
+def inventory_line(b: RoomBlocking) -> str | None:
+    """Every person and standing object this frame holds: the location reference shows them, a crop drops or moves
+    them, and a seat a character left reads as a continuity break when it vanishes (Lincor S1P6 lost Yason's empty
+    chair at the frame edge). The panel QA judge fails a frame that adds, drops or moves one."""
+    items = _inventory(b)
+    if not items:
+        return None
+    people = len(b.framed - b.hidden) if b.framed else 0
+    who = f"{people} {'person' if people == 1 else 'people'} (the lines below)" if people else 'nobody'
+    things = '; '.join(f"[{i}] {_frame_side(u)}, {z:.1f} m{', empty' if empty else ''}" for u, z, i, empty in items)
+    return (f'Frame inventory: {who}, and these standing objects, left to right, one entry each (a row of seats seat '
+            f'by seat): {things}. Draw each one where it stands, nobody in an empty seat; add no other seat.')
+
+
+_AT_TABLE_M = 0.8  # a seated person this near a table's edge sits at it
+_TABLES = frozenset({'table', 'counter'})
+
+
+def _table_place(b: RoomBlocking, o: dict, point: tuple[float, float]) -> tuple[str, tuple] | None:
+    """('end' | 'side', (local axis, sign)) of the table edge a seated person sits at, or None when not at it."""
+    (cx, cy, _), (sx, sy, _) = o['center_m'], o['size_m']
+    a = math.radians(o.get('yaw_degrees') or 0)
+    dx, dy = point[0] - cx, point[1] - cy
+    lx, ly = dx * math.cos(a) + dy * math.sin(a), -dx * math.sin(a) + dy * math.cos(a)
+    if max(abs(lx) - sx / 2, abs(ly) - sy / 2) > _AT_TABLE_M:
+        return None
+    on_x = abs(lx) / sx > abs(ly) / sy  # nearer an edge across local x than across local y
+    return ('end' if on_x == (sx >= sy) else 'side'), (on_x, 1 if (lx if on_x else ly) > 0 else -1)
+
+
+def _edge_point(o: dict, key: tuple, z: float) -> tuple[float, float, float]:
+    (cx, cy, _), (sx, sy, _), a = o['center_m'], o['size_m'], math.radians(o.get('yaw_degrees') or 0)
+    on_x, sign = key
+    half = sign * (sx if on_x else sy) / 2
+    ux, uy = (math.cos(a), math.sin(a)) if on_x else (-math.sin(a), math.cos(a))
+    return cx + half * ux, cy + half * uy, z
+
+
+def _cam_side(cam: Camera, point, centre) -> str:
+    """Where a point lies from the table centre in this frame: left or right across it, near or far in depth."""
+    (x, z), (tx, tz) = _cam_xz(cam, point), _cam_xz(cam, centre)
+    return ('frame-right' if x > tx else 'frame-left') if abs(x - tx) >= abs(z - tz) else ('far' if z > tz else 'near')
+
+
+_TABLE_RELATION = {
+    ('end', 'side'): 'at right angles across a corner, not facing each other across it',
+    ('side', 'side'): 'facing each other across its width',
+    ('end', 'end'): 'facing each other down its length',
+}
+
+
+def table_line(b: RoomBlocking) -> str | None:
+    """How the table two drawn people sit at lies in frame and which edge each sits at: the sketch's corner seating
+    read as two men facing across the width, and the render sat General-Director in Chief-Accountant's place
+    (Doppelganger S1P5). The table's centre may be off the frame, so the frame inventory need not list it."""
+    seated = {n: p.metres(b.room_m) for n, p in b.poses.items() if p.posture == 'seated' and n not in b.hidden}
+    for o in build_sketch_spec(b.anchors, [], {})['objects'] if len(seated) > 1 else ():
+        at = {n: place for n, q in seated.items() if o['category'] in _TABLES and (place := _table_place(b, o, q))}
+        if len(at) < 2:
+            continue
+        (cx, cy, cz), (sx, sy, sz) = o['center_m'], o['size_m']
+        top, long_key = cz + sz / 2, (sx >= sy, 1)
+        run = _cam_side(b.camera, _edge_point(o, long_key, top), (cx, cy, top))
+        runs = 'across the frame, frame-left to frame-right' if run.startswith('frame') else 'away from the lens, into depth'
+        where = [f"{n} at its {_cam_side(b.camera, _edge_point(o, key, top), (cx, cy, top))} "
+                 f"{'end' if edge == 'end' else 'long side'}" for n, (edge, key) in at.items()]
+        relation = ''
+        if len(at) == 2:
+            (e1, k1), (e2, k2) = at.values()
+            relation = ('side by side along one edge' if k1 == k2 else
+                        _TABLE_RELATION[tuple(sorted((e1, e2)))] if e1 != e2 or k1[1] != k2[1] else '')
+        return (f"Table: [{o['id']}] runs {runs}; {', '.join(where)}" + (f" — {relation}" if relation else '') +
+                '. Seat each person at that edge, as in the sketch.')
+    return None
+
+
+def order_line(b: RoomBlocking) -> str | None:
+    """The faces in frame, left to right: two people in one third both read 'frame-right', and an image model
+    then picks their order itself (S1P8: Groom and Evelin swapped)."""
+    heads = []
+    for name, pose in b.poses.items():
+        if name in b.hidden or b.scale == 'FEET':
+            continue
+        sx, sy = pose.metres(b.room_m)
+        if (p := project(b.camera, (sx, sy, pose.head_z)))[2] > 0 and 0 <= p[0] <= 1 and 0 <= p[1] <= 1:
+            heads.append((p[0], name))
+    return f"Left to right in frame: {', '.join(n for _, n in sorted(heads))}." if len(heads) > 1 else None
 
 
 def _crossed(anchors: dict, start, end, w: float, d: float, standing_only: bool = True) -> list[tuple[float, str]]:
@@ -897,8 +1279,9 @@ def _outdoor_background(b: RoomBlocking, end: tuple[float, float]) -> str | None
                     and z * b.room_h - h / 2 > _OVERHEAD_M)
         return under or overhead
 
+    listed = {i for *_, i, _ in _inventory(b)}
     behind = [i for _, i in sorted(_crossed(b.anchors, (tx, ty), end, w, d, standing_only=False))
-              if not (i in objects and out_of_line(objects[i]))]
+              if i not in listed and not (i in objects and out_of_line(objects[i]))]
     if not behind:
         return None
     shown = [*behind[:3], *behind[-1:]] if len(behind) > 3 else behind
@@ -930,10 +1313,11 @@ def background_line(b: RoomBlocking) -> str | None:
         to_wall = {'x0': ox, 'x1': w - ox, 'y0': oy, 'y1': d - oy}[wall]
         return to_wall, math.hypot(ox - hx, oy - hy)
 
-    near = sorted((g[1], o.get('id') or o.get('label', '')) for o in b.anchors.get('objects', [])
-                  if (g := gaps(o))[0] <= _ON_WALL_M and g[1] <= _NEAR_AXIS_M)
+    listed = {i for *_, i, _ in _inventory(b)}  # the inventory line places them: one line per object
+    near = sorted((g[1], i) for o in b.anchors.get('objects', []) if (i := o.get('id') or o.get('label', '')) not in listed
+                  and (g := gaps(o))[0] <= _ON_WALL_M and g[1] <= _NEAR_AXIS_M)
     objects = f" — on it near the camera axis: {', '.join(f'[{i}]' for _, i in near[:3])}" if near else ''
-    between = [f'[{i}]' for _, i in sorted(_crossed(b.anchors, (tx, ty), (hx, hy), w, d))[:2]]
+    between = [f'[{i}]' for _, i in sorted(_crossed(b.anchors, (tx, ty), (hx, hy), w, d)) if i not in listed][:2]
     far = f'the {WALL_NAMES[wall]}, {math.hypot(hx - tx, hy - ty):.0f} m behind the subject'
     return f"Background behind the subject: {', then '.join([*between, far])}{objects}."
 
@@ -961,12 +1345,24 @@ def overhead_line(b: RoomBlocking) -> str | None:
 
 
 def _framed_scale(b: RoomBlocking) -> str:
-    """A side-by-side MS widens to fit the people across a portrait frame: name where its bottom edge falls."""
-    if b.scale != 'MS':
+    """A side-by-side MS widens to fit the people across a portrait frame: name where its bottom edge falls. One
+    person in frame, or one and a shoulder at the edge, is no two-shot (Lincor S1P3 read 'the people side by side'
+    over Kerk alone)."""
+    if b.scale != 'MS' or _seen(b.camera, b.poses, sorted(set(b.poses) - b.hidden), b.room_m) < 2:
         return b.scale
     c = b.camera
     bottom = c.target[2] - math.dist(c.position, c.target) * math.tan(math.radians(c.vfov) / 2)
     return 'MS-FULL' if bottom <= 0.1 else 'MS-KNEES' if bottom <= 0.5 else 'MS'
+
+
+def _bottom_edge(b: RoomBlocking) -> str | None:
+    """A close shot's bottom edge on its subject's body (the person the camera aims at), from the camera."""
+    if b.screen or b.scale not in ('ECU', 'CU', 'MCU') or not b.poses:
+        return None
+    c = b.camera
+    name, pose = min(b.poses.items(), key=lambda kv: math.dist(kv[1].metres(b.room_m), c.target[:2]))
+    bottom = c.target[2] - math.dist(c.position, c.target) * math.tan(math.radians(c.vfov) / 2)
+    return bottom_edge_line(name, pose.head_z - bottom, b.aspect)
 
 
 def blocking_block(b: RoomBlocking, with_sketch: bool = False, colors: dict[str, str] | None = None) -> str:
@@ -974,13 +1370,16 @@ def blocking_block(b: RoomBlocking, with_sketch: bool = False, colors: dict[str,
         f'{ROOM_BLOCKING_TITLE} — AUTHORITATIVE (positions resolved from the location anchors; {BLOCKING_OVERRIDES}):',
         f"Camera: {b.location}, {_VIEW_CAMERA_PHRASES.get(b.suffix, b.suffix)}; lens ≈ {equivalent_focal_mm(b.camera)} mm full-frame equivalent.",
         screen_line(b.screen[1], b.screen[0], b.scale) if b.screen else shot_size_line(_framed_scale(b)),
+        *filter(None, [_bottom_edge(b)]),
         *filter(None, [background_line(b), overhead_line(b)]),
         *door_lines(dict(b.doors)),
         *filter(None, [b.sun]),
         *([f'Camera roll: dutch tilt {b.roll:g}°, the horizon and verticals lean as in the sketch; keep the tilt.']
           if b.roll else []),
+        *filter(None, [order_line(b), table_line(b)]),
         *actor_lines(b, with_sketch, colors),
         *prop_lines(b),
+        *filter(None, [inventory_line(b)]),
         *([f"- {', '.join(b.unplaced)}: not one human figure (a crowd, a giant, airborne) — not in the blocking; the panel text places "
            "them."] if b.unplaced else []),
     ]
@@ -988,6 +1387,8 @@ def blocking_block(b: RoomBlocking, with_sketch: bool = False, colors: dict[str,
         lines.append('IMAGE 1 is a 3D blocking sketch of this exact camera: copy its camera position, lens, perspective, '
                      f'furniture layout and each coloured mannequin\'s place, posture and head direction. {MANNEQUIN_LEGEND} '
                      'Grey shapes take the location reference\'s materials.')
+        if sketch_width(b) > 1:
+            lines.append(frame_band_line('room'))
     return '\n'.join(lines)
 
 
@@ -1023,8 +1424,14 @@ def world_disposition(b: RoomBlocking, actors: list[dict]) -> str:
             near = min(((math.hypot(px - x, py - y), i) for i, px, py in places), default=None)
             where = f' near [{near[1]}]' if near else ''
         clauses = [f'{name} {_stance(pose)}{where}']
-        person = ahead(others)
+        gazed = gaze_target(name, b.poses, b.room_m) if pose.looks_at is not None else None
+        person = next(((math.hypot(px - x, py - y), n) for n, px, py in others if n == gazed), None) or (
+            None if pose.looks_at == '' else ahead(others))  # whom they look at; a stated gaze at no one: no one
         thing = None if person else ahead([o for o in objects if o[0] != pose.anchor])
+        if not person and pose.landmark:  # the landmark their gaze names, however far ('Evelin' into the mirror)
+            lx, ly = pose.landmark[0] * w, pose.landmark[1] * d
+            mark = min(((math.hypot(px - lx, py - ly), i) for i, px, py in objects), default=None)
+            thing = (0.0, mark[1]) if mark and mark[0] < 0.5 else thing
         if person:
             clauses.append(f'facing {person[1]}')
         elif thing and thing[0] <= _FACING_REACH_M:
@@ -1059,6 +1466,71 @@ def gaze_target(name: str, poses: dict, room_m) -> str | None:
     return min(hits)[1] if hits else None
 
 
+_PAST_LENS_M = 0.5  # nearer along the lens axis: beside or behind the camera
+_MOVED_M = 0.5  # a smaller shift to the next panel's spot is a step in place, not a walk
+_DEEPER_M = 1.0  # depth change that reads as into the background or the foreground
+_ENTER = {'past': 'the {} foreground, past the camera', 'deeper': 'off-screen {}, deeper in the background',
+          'nearer': 'off-screen {}, in the foreground', 'level': 'off-screen {}'}
+_EXIT = {'past': 'past the camera on the {}', 'deeper': 'deeper into the background and off-screen {}',
+         'nearer': 'toward the {} foreground and off-screen', 'level': 'off-screen {}'}
+
+
+def _cam_xz(cam: Camera, point) -> tuple[float, float]:
+    """Camera-space right and depth: sides from x, so a point behind the lens keeps its side."""
+    f, r, _ = basis(cam)
+    d = [p - c for p, c in zip(point, cam.position)]
+    return sum(a * b for a, b in zip(d, r)), sum(a * b for a, b in zip(d, f))
+
+
+def _off_frame(cam: Camera, point, inside) -> tuple[str, str]:
+    """(depth kind, side) of an off-frame point, depth against an in-frame one."""
+    x, z = _cam_xz(cam, point)
+    side = 'right' if x > 0 else 'left'
+    if z < _PAST_LENS_M:
+        return 'past', side
+    dz = z - _cam_xz(cam, inside)[1]
+    return ('deeper' if dz > _DEEPER_M else 'nearer' if dz < -_DEEPER_M else 'level'), side
+
+
+def _frame_third(cam: Camera, point) -> str:
+    u = project(cam, point)[0]
+    return 'the left of the frame' if u < 1 / 3 else 'the right of the frame' if u > 2 / 3 else 'the center of the frame'
+
+
+def screen_directions(panel: dict, b: RoomBlocking, nxt: 'RoomBlocking | None') -> list[str]:
+    """For the video model, which sees only the first frame: where each walk to the actor's spot in the next panel
+    crosses the frame edge, and where a look at something off-frame goes, as screen side and depth."""
+    lines = []
+    for name, pose in b.poses.items():
+        if nxt and (end := nxt.poses.get(name)) and math.dist(pose.metres(b.room_m), end.metres(b.room_m)) > _MOVED_M:
+            a, e = _head(pose, b.room_m), _head(end, b.room_m)
+            path = [tuple(p + (q - p) * i / 10 for p, q in zip(a, e)) for i in range(11)]
+            # head or chest: a camera tilted down to seated people cut a standing walker's head off the top, and
+            # Yason's walk into S1P6 got no entrance line (Lincor)
+            seen = [i for i, (x, y, z) in enumerate(path)
+                    if on_frame(project(b.camera, (x, y, z))) or on_frame(project(b.camera, (x, y, max(0.3, z - 0.45))))]
+            if seen and seen[0]:
+                kind, side = _off_frame(b.camera, a, path[seen[0]])
+                lines.append(f'{name} enters from {_ENTER[kind].format(side)} and moves toward '
+                             f'{_frame_third(b.camera, path[seen[-1]])}.')
+            if seen and seen[-1] < 10:
+                kind, side = _off_frame(b.camera, e, path[seen[-1]])
+                lines.append(f'{name} walks out of frame {_EXIT[kind].format(side)}; the camera holds and does not follow.')
+        _, _, head_on, head = _framing(b, pose)
+        other = gaze_target(name, b.poses, b.room_m)
+        target = (_head(b.poses[other], b.room_m) if other else
+                  (pose.landmark[0] * b.room_m[0], pose.landmark[1] * b.room_m[1], head[2]) if pose.landmark else None)
+        if name in b.hidden or not head_on or target is None or on_frame(project(b.camera, target)):
+            continue
+        x, depth = _cam_xz(b.camera, target)
+        side, pitch = 'right' if x > 0 else 'left', head_pitch(name, b.poses, b.room_m)
+        lines.append(f'{name} looks toward the {side} foreground, just past the camera.' if depth < _PAST_LENS_M else
+                     f'{name} looks down and off-screen to the lower {side}.' if pitch < -_LEVEL_DEG else
+                     f'{name} looks up and off-screen to the upper {side}.' if pitch > _LEVEL_DEG else
+                     f'{name} looks off-screen to the {side}.')
+    return lines
+
+
 def head_pitch(name: str, poses: dict, room_m) -> float:
     """Degrees, > 0 up: toward the head of the person this actor looks at (gaze_target), else level."""
     if (other := gaze_target(name, poses, room_m)) is None:
@@ -1079,6 +1551,11 @@ def _mannequin(name: str, pose: Pose, poses: dict[str, Pose], room_m, color=(0.5
             'body_yaw': yaw, 'posture': pose.posture, 'seat_z': 0.45, 'floor_z': pose.floor_m}
 
 
+def sketch_width(b: RoomBlocking) -> float:
+    """Sketch width over frame width: blocking.sketch_width for this panel's camera and location view."""
+    return blocking.sketch_width(b.aspect, b.camera.hfov, b.view_aspect)
+
+
 def sketch_spec(b: RoomBlocking, max_px: int = 1024) -> dict:
     """One-view sketch spec (render3d.shapes.room_scenes): the room's objects, this panel's camera and a mannequin per actor."""
     spec = build_sketch_spec(b.anchors, [], {})
@@ -1088,68 +1565,273 @@ def sketch_spec(b: RoomBlocking, max_px: int = 1024) -> dict:
     forward = (fx / n, fy / n)
     w, h = b.aspect
     scale = max_px / max(w, h)
-    colors = palette(b.poses)
+    k = sketch_width(b)
+    hfov = cam.hfov if k == 1 else math.degrees(2 * math.atan(math.tan(math.radians(cam.hfov) / 2) * k))
+    band = {'frame_width_px': max(1, round(w * scale))} if k > 1 else {}  # unwidened specs keep their cache keys
+    colors = palette(b.cast or b.poses)
     mannequins = [_mannequin(name, pose, b.poses, b.room_m, srgb_hex_to_linear(colors[name][1]))
                   for name, pose in b.poses.items() if name not in b.hidden]
     view = {'name': f'{b.location}-panel', 'suffix': b.suffix, 'position_m': list(cam.position),
-            'target_m': list(cam.target), 'forward': list(forward), 'hfov_degrees': cam.hfov, 'roll_degrees': b.roll,
-            'width_px': max(1, round(w * scale)), 'height_px': max(1, round(h * scale)), 'mannequins': mannequins,
-            **(_cut(spec['objects'], list(cam.position[:2]), forward, b.cut_back) if b.cut_back else {})}
+            'target_m': list(cam.target), 'forward': list(forward), 'hfov_degrees': hfov, 'roll_degrees': b.roll,
+            'width_px': max(1, round(w * scale * k)), 'height_px': max(1, round(h * scale)), **band,
+            'mannequins': mannequins,
+            **(_cut(spec['objects'], list(cam.position[:2]), forward, b.cut_back, (cam.position, cam.target),
+                    _CUT_PAST_WALL_M)
+               if b.cut_back else {})}
     return {'room_m': spec['room_m'], 'objects': spec['objects'], 'outdoor': b.suffix in _OUTDOOR_VIEW_SUFFIXES,
             'views': [view]}
 
 
-def _frame_out(panel: dict, b: RoomBlocking) -> None:
-    """In-frame actors the computed camera misses go out of frame (no ref image, no video lock), unless it misses
-    everyone: then the view is wrong, not the flags."""
-    if is_aerial(panel):
-        return
+def subject(panel: dict, b: RoomBlocking) -> str | None:
+    """Whom the computed camera frames the shot on."""
+    return _subject(panel, b.poses)
+
+
+def _focus_person(panel: dict, poses: dict[str, Pose]) -> str | None:
+    """The placed person the primary focus target names, or who holds the prop it names."""
+    focus = (panel.get('drama_requirements') or {}).get('focus_priority') or {}
+    primary = str((focus.get('primary_target') if isinstance(focus, dict) else focus) or '')
+    if (holder := prop_holder(panel.get('state') or {}, primary)) in poses:
+        return holder
+    return next((n for n in poses if names_person(n, primary.lower())), None)
+
+
+@functools.lru_cache(maxsize=64)
+def _floor_cells(anchors_key: str) -> tuple[set, float, float] | None:
+    """Floor cells a person reaches from inside the entrance door (room_plan's walk check), with the room size."""
+    anchors = json.loads(anchors_key)
+    spec = build_sketch_spec(anchors, [], {})
+    w, d = anchors['room_m']
+    door = next((o for o in spec['objects'] if o['category'] == 'door'
+                 and room_plan._on_wall(*o['center_m'][:2], w, d)[0] == 'entrance'), None)
+    if not door:
+        return None
+    obstacles = room_plan._obstacles(spec)
+    return room_plan._reachable(obstacles, w, d, room_plan._inside_point(*door['center_m'][:2], w, d)), w, d
+
+
+def _unreachable(anchors: dict, item: dict) -> bool:
+    """No floor cell within reach of the anchor's footprint connects to the entrance."""
+    floor = _floor_cells(json.dumps(anchors, sort_keys=True))
+    if not floor or not floor[0]:
+        return False
+    cells, w, d = floor
+    x, y = float(item.get('x', 0.5)) * w, float(item.get('y', 0.5)) * d
+    hx, hy = (s / 2 for s in _footprint(item, (w, d)))
+    reach = room_plan.REACH_M + room_plan.BODY_M
+    return not any(max(0.0, abs((i + 0.5) * room_plan.CELL_M - x) - hx) ** 2
+                   + max(0.0, abs((j + 0.5) * room_plan.CELL_M - y) - hy) ** 2 <= reach ** 2 for i, j in cells)
+
+
+def conflicts(panel: dict, b: RoomBlocking) -> list[tuple[str, str]]:
+    """(person, message) for each intent this camera cannot honour: the focus or a must_show person not frameable,
+    the focus covered by another body, a must_hide person every view shows, a move to an anchor nobody can walk to.
+    Pass 1B, which places them and requests the view, retries with these."""
+    out = []
     shot = (b.camera, b.note, b.cut_back, b.ots)
-    framed = [a for a in panel['state']['actors'] if a.get('in_frame') and a.get('name') in b.poses]
-    missed = [a for a in framed if not _shown(shot, b.poses, [a['name']], b.room_m)]
-    if len(missed) < len(framed):
-        for a in missed:
-            a.update(in_frame=False, out_of_shot=True)
+    who = _focus_person(panel, b.poses)
+    for name in ([who] if who and who not in b.unseen else []) + [
+            n for n in (panel.get('state') or {}).get('must_show') or [] if n in b.poses and n != who]:
+        if not _shown(shot, b.poses, [name], b.room_m):
+            out.append((name, f"is {'the focus' if name == who else 'in must_show'} but no camera on "
+                              f'{b.location}-{b.suffix} frames them: place them where the view sees them, or name '
+                              'another view in camera_position'))
+    if who and who not in b.unseen and _shown(shot, b.poses, [who], b.room_m):
+        if blockers := _blocked_by(b.camera.position, _head(b.poses[who], b.room_m),
+                                     {n: p for n, p in b.poses.items() if n not in b.hidden and n != b.ots},
+                                     b.room_m, who):
+            out.append((who, f"is the focus but {', '.join(blockers)} covers their head from every camera tried: "
+                             'move one of them or name another view in camera_position'))
+    out += [(n, 'is in must_hide but every view of the place that frames the shot shows them: place them out of '
+                'its sight or behind someone') for n in sorted(b.unseen & set(b.poses))
+            if not is_aerial(panel) and _shown(shot, b.poses, [n], b.room_m)]
+    if VIEW_CANONICAL.get(b.suffix, b.suffix) == 'View-From-Entrance':
+        for a in (panel.get('state') or {}).get('actors') or []:
+            for anchor in re.findall(r'\[([a-z0-9]+(?:-[a-z0-9]+)+)\]', a.get('motion_action') or ''):
+                if (item := match_anchor(anchor, b.anchors, strict=True)) and _unreachable(b.anchors, item):
+                    out.append((a.get('name', ''), f'moves to [{anchor}], which no walkable floor reaches'))
+    return out
 
 
-def annotate(scenes: list[dict], lookup, aspect: str = '9:16') -> dict:
+_CAMERA_ANCHOR_M = 2.5  # an anchor farther than this from the computed camera is not where it stands
+
+
+def _anchor_gaps(b: RoomBlocking) -> dict[str, float]:
+    """Anchor id → metres from the computed camera to its footprint."""
+    (x, y, _), (w, d) = b.camera.position, b.room_m
+    gap = {}
+    for item in (*b.anchors.get('objects', []), *b.anchors.get('zones', [])):
+        if item.get('id'):
+            fx, fy = _footprint(item, b.room_m)
+            gap[item['id']] = math.hypot(max(0.0, abs(x - float(item.get('x', 0.5)) * w) - fx / 2),
+                                         max(0.0, abs(y - float(item.get('y', 0.5)) * d) - fy / 2))
+    return gap
+
+
+def repoint_camera(panel: dict, b: RoomBlocking) -> None:
+    """camera_position names the anchor nearest the computed camera, in place, where it named one far from it: a
+    turned view kept 'near right-wall-steel-column' with the camera at the left wall (WWIMF S2P7), and the anchor
+    block put the lens on a column 5.8 m ahead of it."""
+    if not (gap := _anchor_gaps(b)):
+        return
+    near = min(gap, key=gap.get)
+    far = {i for i, g in gap.items() if g > _CAMERA_ANCHOR_M}
+    text = panel.get('camera_position') or ''
+    named = [i for i in gap if i in text.lower().replace(' ', '-')]
+    if named and set(named) <= far:
+        for i in named:
+            text = re.sub(re.escape(i).replace('\\-', '[- ]'), near, text, flags=re.I)
+        panel['camera_position'] = text
+    elif not named and b.turned:
+        panel['camera_position'] = f'near {near}'
+
+
+_ANGLE_TOKEN = {'Low-angle': 'low-angle', 'High-angle': 'high-angle', 'Dutch-angle': 'dutch-tilt',
+                "Bird's-eye": 'overhead', "Worm's-eye": 'low-angle'}
+# a header line Pass 2 wrote, placeholder brackets and all ('[MS] [53]mm [low-angle] cam@near exit-door')
+_HEADER_LINE = re.compile(r'^(?:\[SCALE\]\s*)?\[?(?:ECU|CU|MCU|MS|MWS|WS|XWS|Macro)\]?\s+\[?\d{1,3}\]?\s*mm\b|cam@', re.I)
+
+
+def camera_header(panel: dict, b: RoomBlocking) -> str:
+    """The visual_start/end first line from the computed camera: scale, lens, angle and the anchor it stands at.
+    Pass 2 writes no geometry on blocked panels; the video prompt reads its lens from this line."""
+    drama = panel.get('drama_requirements') or {}
+    scale = {'Macro': 'ECU', 'FEET': 'CU'}.get(s := drama.get('shot_scale') or b.scale, s)
+    gap = _anchor_gaps(b)
+    at = f' cam@{min(gap, key=gap.get)}' if gap else ''
+    return f"{scale} {equivalent_focal_mm(b.camera)}mm {_ANGLE_TOKEN.get(drama.get('camera_angle'), 'eye-level')}{at}"
+
+
+def with_header(text: str, header: str) -> str:
+    """The text with its first line the header: Pass 2's own header replaced, else the header prepended."""
+    lines = text.strip().splitlines()
+    return '\n'.join([header, *(lines[1:] if lines and _HEADER_LINE.search(lines[0]) else lines)])
+
+
+def _car_shot(panel: dict, scene: dict, lookup, aspect: str, cast: dict | None = None) -> None:
+    """A car panel follows its seat camera (vehicle_geometry.panel_blocking), as a room panel follows its view:
+    - the interior view is the one the camera looks along; only an Interior reference is replaced, an Exterior one is
+      Pass 2's choice for a camera outside (interiors became the mirror-back and behind-the-rear-seat views);
+    - a seated person the block says not to draw is out of frame, out of `references`, and their ACTOR lines leave
+      visual_start/visual_end: an older block drew the over-the-shoulder owner as a 'foreground shoulder' the lens
+      never shows, and the render drew him and widened a CU to an MS to fit him (Billionaire-fresh S2P4);
+    - given the cast, a driver sits at a free wheel of a car that drives (vehicle_geometry.seat_driver), in
+      `references` when drawn."""
+    if cast is not None:
+        vehicle_geometry.seat_driver(panel, scene, cast)
+    if not (b := vehicle_geometry.panel_blocking(panel, scene, lookup, aspect)):
+        return
+    refs = panel.get('location_references') or []
+    if refs and '-Interior-' in refs[0] and refs[0] != b.view:
+        panel['location_references'] = [b.view, *refs[1:]]
+    seated, hidden, gone = {o.name for o in b.occupants}, set(b.hidden), set()
+    tokens, heads = vehicle_geometry.profile_tokens(b), {}
+    for actor in panel.get('state', {}).get('actors', []):
+        if (key := actor.get('visual_ref') or actor.get('name')) in seated:
+            actor['in_frame'] = key not in hidden
+            names = {n for n in (actor.get('name'), actor.get('visual_ref')) if n}
+            if key in hidden:
+                gone |= names
+            elif key in tokens:
+                heads.update(dict.fromkeys(names, tokens[key]))
+            if actor.get('implied_driver') and key not in hidden and actor.get('visual_ref') \
+                    and key not in (refs := panel.setdefault('references', [])):
+                refs.append(key)
+    if gone:
+        panel['references'] = [r for r in panel.get('references') or [] if r not in gone]
+    for field in ('visual_start', 'visual_end', 'visual_start_explicit'):
+        if text := panel.get(field):
+            panel[field] = '\n'.join(_seated_line(line, heads) for line in text.splitlines()
+                                     if line.split(':', 1)[0].strip() not in gone)
+
+
+_PROFILE_TOKEN = re.compile(r'\b(?:FRONTAL|3Q-FRONT|SIDE|3Q-REAR|BACK)(?=\s*→)')
+_CHEST = re.compile(r'chest->\[?[^,\]]*\]?')
+
+
+def _seated_line(line: str, heads: dict[str, str]) -> str:
+    """An ACTOR line of a seated occupant with the block's PROFILE token and the chest square to the hood: a seat faces
+    it (prompts.CAR_SEATED); Pass 2 wrote '3Q-REAR, chest->rear-left-seat' for a head the block had in profile."""
+    if (token := heads.get(line.split(':', 1)[0].strip())) is None:
+        return line
+    return _CHEST.sub('chest->windshield', _PROFILE_TOKEN.sub(token, line, count=1), count=1)
+
+
+def annotate(scenes: list[dict], lookup, aspect: str = '9:16', cast: dict | None = None) -> dict:
     """Write resolved actor `pos`, the derived camera and the computed visual_disposition onto anchored panels, in place.
 
     Camera fields: camera_x/y/z (normalized, corrected when they contradicted the view), camera_look_x/y/z,
-    camera_hfov. Returns {'panels', 'placed', 'in_frame', 'camera_fixed': [(scene, panel, note)]}.
+    camera_hfov. Returns {'panels', 'placed', 'in_frame', 'camera_fixed': [(scene, panel, turn)],
+    'conflicts': [(scene, panel, person, message)]} (see conflicts()).
     """
-    stats = {'panels': 0, 'placed': 0, 'in_frame': 0, 'camera_fixed': []}
+    stats = {'panels': 0, 'placed': 0, 'in_frame': 0, 'camera_fixed': [], 'conflicts': []}
     for scene in scenes:
-        for panel in scene.get('panels', []):
+        panels = scene.get('panels', [])
+        for panel in panels:
+            panel.pop('screen_directions', None)
             for actor in panel.get('state', {}).get('actors', []):
                 actor.pop('pos', None)
-                if actor.pop('out_of_shot', False):  # this function's own earlier call, not the story's choice
+                if actor.pop('out_of_shot', False):  # flags older annotate runs flipped: the story's own back
                     actor['in_frame'] = True
-            b = panel_blocking(panel, scene, lookup, aspect)
+                if actor.pop('into_shot', False):
+                    actor['in_frame'] = False
+        shots = [panel_blocking(p, scene, lookup, aspect) for p in panels]
+        for panel, b, nxt in zip(panels, shots, [*shots[1:], None]):
             if not b:
+                _car_shot(panel, scene, lookup, aspect, cast)
                 continue
+            state = panel['state']
+            # the authored flags become the intent once, so in_frame can be derived and a re-run frames the same
+            state.setdefault('must_show', sorted(a['name'] for a in state['actors'] if a.get('in_frame') and a.get('name')))
             stats['panels'] += 1
             refs = panel.get('location_references') or [scene.get('location', '')]
             if b.turned:  # a close shot turned to the subject's face, or a shot turned to whoever it frames
                 stats['camera_fixed'].append((scene.get('scene_id'), panel.get('panel_index'),
-                                              f'{refs[0]} {b.turned} → {b.suffix}'))
-                panel['location_references'] = [f'{b.location}-{b.suffix}', *refs[1:]]
+                                              f'{b.location}-{b.asked} {b.turned} → {b.suffix}'))
+            if refs[0] != (view := f'{b.location}-{b.suffix}'):  # the requested or turned view is code's
+                panel['location_references'] = [view, *refs[1:]]
             w, d = b.room_m
-            actors = panel['state']['actors']
-            panel['visual_disposition'] = world_disposition(b, actors)
-            _frame_out(panel, b)
+            actors = state['actors']
             for actor in actors:
+                if actor.get('name') in b.poses:
+                    actor['in_frame'] = actor['name'] in b.framed
+            shown = {n for n, _ in b.prop_actions}
+            for prop in state.get('props') or []:
+                if prop.get('parallel_action'):
+                    prop['in_frame'] = prop.get('name') in shown  # the video prompt's BACKGROUND MOTION reads it
+            panel['visual_disposition'] = world_disposition(b, actors)
+            state['anchor_refs'] = sorted({*(p.anchor for p in b.poses.values() if p.anchor), *(a for _, a in b.props),
+                                           *(i for i in re.findall(r'\[([a-z0-9-]+)\]', state.get('complete_disposition') or '')
+                                             if match_anchor(i, b.anchors, strict=True))})
+            turns = {} if is_aerial(panel) else frame_facings(panel, b)
+            for actor in actors:
+                actor.pop('frame_facing', None)
+                if turn := turns.get(actor.get('name')):
+                    actor['frame_facing'] = turn  # spells Pass 2's PROFILE token in render prompts
                 stats['in_frame'] += bool(actor.get('in_frame'))
                 if pose := b.poses.get(actor.get('name')):
                     actor['pos'] = pose.as_dict(b.room_m)
                     stats['placed'] += bool(actor.get('in_frame'))
             if is_aerial(panel):
                 continue  # rendered from the text camera, so the eye-level view camera must not overwrite it
+            stats['conflicts'] += [(scene.get('scene_id', scene.get('scene_local_id')), panel.get('panel_index'), *c)
+                                   for c in conflicts(panel, b)]
+            if not panel.get('is_reversed') and (lines := screen_directions(panel, b, nxt)):
+                panel['screen_directions'] = lines
             (x, y, z), (tx, ty, tz) = b.camera.position, b.camera.target
             zs = camera_z_scale_m(b.room_h)
             panel.update(camera_x=round(x / w, 3), camera_y=round(y / d, 3), camera_z=round(min(1.0, z / zs), 3),
                          camera_look_x=round(tx / w, 3), camera_look_y=round(ty / d, 3),
                          camera_look_z=round(min(1.0, tz / zs), 3), camera_hfov=round(b.camera.hfov, 1))
-            if b.note:
-                stats['camera_fixed'].append((scene.get('scene_id'), panel.get('panel_index'), b.note))
+            repoint_camera(panel, b)
+            header = camera_header(panel, b)
+            for field in ('visual_start', 'visual_end', 'visual_start_explicit'):
+                if panel.get(field):
+                    panel[field] = with_header(panel[field], header)
+            # refs follow the framing: the image model drew a framed-out actor whose ref it was given (WWIMF S2P9)
+            framed = [v for a in actors if a.get('in_frame') and (v := a.get('visual_ref')) and lookup(v)]
+            dropped = {*b.low_props, *(v for a in actors if a.get('name') in b.poses and not a.get('in_frame')
+                                       and (v := a.get('visual_ref')) not in framed)}
+            panel['references'] = [r for r in dict.fromkeys([*(panel.get('references') or []), *framed])
+                                   if r not in dropped]
     return stats

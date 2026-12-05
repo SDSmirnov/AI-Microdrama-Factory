@@ -167,15 +167,21 @@ class ChunkTests(unittest.TestCase):
         self.assertTrue(needs_ref({'refs': refs * 3, 'chapters': ['c1'], 'type': 'Character', 'aliases': ['гонец']}))
 
     def test_a_lead_named_often_gets_a_ref_without_description(self):
+        """A person named twice is no extra (Doppelganger: Kolya, two mentions, half of every two-shot); a thing needs
+        more (Evelin's cane, six)."""
         from lib.studio.archivist import MENTIONS, mentions, needs_ref
         groom = {'refs': [1], 'chapters': ['c1'], 'type': 'Character', 'aliases': ['Жених', 'Жениха']}
-        texts = {'c1': 'Жених вошёл. Невеста ждала жениха. Женихов не было. ' * 2}
-        self.assertEqual(mentions(groom, texts), 4)  # «Женихов» is another word
+        texts = {'c1': 'Жених вошёл. Женихов не было.'}
+        self.assertEqual(mentions(groom, texts), 1)  # «Женихов» is another word
         self.assertFalse(needs_ref(groom, texts))
-        texts['c1'] += 'Жених. ' * (MENTIONS - 4)
+        texts['c1'] += ' Невеста ждала жениха.'
+        self.assertEqual(MENTIONS['Character'], mentions(groom, texts))
         self.assertTrue(needs_ref(groom, texts))
+        cane = {**groom, 'type': 'Object'}
+        self.assertFalse(needs_ref(cane, texts))
+        texts['c1'] += ' Жених.' * (MENTIONS['Object'] - 2)
+        self.assertTrue(needs_ref(cane, texts))
         self.assertFalse(needs_ref({**groom, 'type': 'Room'}, texts))
-
 
 class BibleTests(unittest.TestCase):
     def setUp(self):
@@ -1048,6 +1054,118 @@ class CastLLM:
         return out + [{'name': 'Bogus-Extra', 'visual_desc': 'x'}]
 
 
+class VehicleViewTests(unittest.TestCase):
+    def test_a_vehicle_with_rooms_of_its_own_gets_only_its_exterior(self):
+        # Lincor: Pirrus-Odin had a car-cabin interior beside its Control-Room, and EP2 seated the crew as in a car
+        from lib.studio.bible_casting import plan
+        entities = {k: {'key': k, 'ref_name': name, 'type': t} for k, name, t in (
+            ('ship', 'Pirrus-Odin', 'Vehicle'), ('bridge', 'Pirrus-Odin-Control-Room', 'Room'),
+            ('taxi', 'Yellow-Taxi', 'Vehicle'), ('rank', 'Yellow-Taxi-Rank', 'Outdoor'))}
+        bible = {'entities': entities}
+        self.assertEqual([s.name for s in plan(bible, entities['ship'], None)], ['Pirrus-Odin-Exterior'])
+        self.assertEqual(len(plan(bible, entities['taxi'], None)), 3)  # a taxi rank outside is no room inside
+
+    def test_vehicle_compartments_are_rooms_cast_as_sections(self):
+        """An airliner: the bible names its cockpit and cabin as Rooms under its name; casting gives the plane its
+        Exterior only and sizes each compartment as the section where the action is, not the whole hull."""
+        from lib.studio.archivist import _RULES
+        from lib.studio.bible_casting import entry_prompt, plan, vehicle_interior
+        self.assertIn('Boeing-777-Business-Cabin', _RULES)
+        plane = {'key': 'plane', 'ref_name': 'Boeing-777', 'type': 'Vehicle', 'role': 'airliner',
+                 'visual_desc': 'a wide-body passenger airliner'}
+        cabin = {'key': 'cabin', 'ref_name': 'Boeing-777-Business-Cabin', 'type': 'Room', 'role': 'business class'}
+        office = {'key': 'office', 'ref_name': 'Boeing-Office', 'type': 'Room', 'role': 'an office'}
+        bible = {'entities': {e['key']: {**e, 'chapters': []} for e in (plane, cabin, office)}}
+        plane, cabin, office = (bible['entities'][k] for k in ('plane', 'cabin', 'office'))
+        self.assertEqual([s.name for s in plan(bible, plane, None)], ['Boeing-777-Exterior'])
+        self.assertEqual(len(plan(bible, cabin, None)), len(_ROOM_VIEWS))
+        self.assertEqual([vehicle_interior(bible, e) for e in (plane, cabin, office)], [True, True, False])
+        with mock.patch('lib.studio.bible_casting.entity_block', return_value=''):
+            self.assertIn('not the whole hull', entry_prompt(bible, cabin, plan(bible, cabin, None), {}, []))
+            self.assertNotIn('not the whole hull', entry_prompt(bible, office, plan(bible, office, None), {}, []))
+
+    def test_a_walk_in_vehicle_is_its_exterior_and_a_room(self):
+        # Doppelganger: a commuter train carriage got car-cabin views, and its passengers were seated as in a sedan
+        from lib.studio.bible_casting import _forced, _slot_line, plan
+        from lib.studio.screenwriter.cast import units
+        train = {'key': 'train', 'ref_name': 'Suburban-Train', 'type': 'Vehicle', 'role': 'commuter train',
+                 'visual_desc': 'A suburban electric train with a passenger compartment of bench seats.'}
+        bus = {'key': 'bus', 'ref_name': 'Night-Run', 'type': 'Vehicle', 'visual_desc': 'a battered city bus'}
+        car = {'key': 'car', 'ref_name': 'Black-Volga', 'type': 'Vehicle', 'visual_desc': 'a black sedan by a bus stop'}
+        bible = {'entities': {e['key']: e for e in (train, bus, car)}}
+        slots = plan(bible, train, None)
+        self.assertEqual([s.name for s in slots], ['Suburban-Train-Exterior', *(f'Suburban-Train-{v}' for v, _ in _ROOM_VIEWS)])
+        self.assertEqual([s.type for s in slots], ['Vehicle', *['Room'] * len(_ROOM_VIEWS)])
+        self.assertEqual(len(plan(bible, bus, None)), 1 + len(_ROOM_VIEWS))
+        self.assertEqual([s.view for s in plan(bible, car, None)],
+                         ['Exterior', 'Interior-From-Entrance', 'Interior-To-Entrance'])
+        refs = {s.name: _forced(train, s, slots, {}, {}, 'h', {}) for s in slots}
+        self.assertEqual(refs['Suburban-Train-View-To-Entrance']['type'], 'Room')
+        self.assertEqual(refs['Suburban-Train-View-To-Entrance']['style_reference'], 'Suburban-Train-View-From-Entrance')
+        self.assertEqual(refs['Suburban-Train-View-From-Entrance']['style_reference'], '')
+        self.assertEqual(refs['Suburban-Train-Exterior']['style_reference'], '')
+        self.assertIn('passenger cabin as a room', _slot_line(train, slots[1]))
+        self.assertNotIn('passenger cabin', _slot_line(train, slots[0]))
+        # one place, its room's truth view first: the scene location 'Suburban-Train' resolves to it
+        self.assertEqual(units(refs)['Suburban-Train'][0], 'Suburban-Train-View-From-Entrance')
+
+
+    def test_a_passenger_saloon_takes_its_vehicle_template(self):
+        """A carriage's plan is the template's: casting names it on the room views and gives the model its layout."""
+        from lib.studio.bible_casting import _forced, _slot_line, plan, template_for
+        train = {'key': 'train', 'ref_name': 'Elektrichka', 'type': 'Vehicle', 'aliases': ['электричка'],
+                 'visual_desc': 'A green suburban electric train.'}
+        metro = {'key': 'metro', 'ref_name': 'Night-Metro', 'type': 'Vehicle', 'role': 'a night train', 'visual_desc': 'a metro train car'}
+        bus = {'key': 'bus', 'ref_name': 'Night-Run', 'type': 'Vehicle', 'visual_desc': 'a battered city bus'}
+        ship = {'key': 'ship', 'ref_name': 'Aurora', 'type': 'Vehicle', 'visual_desc': 'a cruiser'}
+        saloon = {'key': 's', 'ref_name': 'Elektrichka-Carriage', 'type': 'Room', 'visual_desc': 'bench rows'}
+        vestibule = {'key': 'v', 'ref_name': 'Elektrichka-Vestibule', 'type': 'Room', 'visual_desc': 'a suburban train vestibule'}
+        cabin = {'key': 'c', 'ref_name': 'Aurora-Cabin', 'type': 'Room', 'visual_desc': 'an officer cabin'}
+        loose = {'key': 'l', 'ref_name': 'Suburban-Train-Carriage', 'type': 'Room', 'visual_desc': 'a passenger cabin',
+                 'aliases': ['Вагон пригородной электрички']}  # Doppelganger's bible v6: not named under its vehicle
+        hall = {'key': 'h', 'ref_name': 'Metro-Station-Hall', 'type': 'Room', 'visual_desc': 'a metro station hall'}
+        entities = (train, metro, bus, ship, saloon, vestibule, cabin, loose, hall)
+        bible = {'entities': {e['key']: e for e in entities}}
+        self.assertEqual([template_for(bible, e) for e in entities],
+                         ['commuter-carriage', 'subway-carriage', 'city-bus', '', 'commuter-carriage', '', '', 'commuter-carriage', ''])
+        slots = plan(bible, metro, None)
+        self.assertEqual([s.template for s in slots], ['', *['subway-carriage'] * len(_ROOM_VIEWS)])
+        self.assertIn('LAYOUT (fixed', _slot_line(metro, slots[1]))
+        self.assertNotIn('LAYOUT', _slot_line(metro, slots[0]))
+        refs = {s.name: _forced(metro, s, slots, {}, {}, 'h', {}) for s in slots}
+        self.assertEqual(refs['Night-Metro-View-From-Entrance']['template'], 'subway-carriage')
+        self.assertNotIn('template', refs['Night-Metro-Exterior'])
+
+
+    def test_a_saloon_named_apart_from_its_vehicle_is_its_inside(self):
+        """Doppelganger (bible v6): 'Elektrichka' got its own room views beside 'Suburban-Train-Carriage', one carriage
+        as two places. A saloon is linked by the vehicle its text names, else by the one vehicle of its kind."""
+        from lib.studio.bible_casting import plan, vehicle_of
+        train = {'key': 'train', 'ref_name': 'Elektrichka', 'type': 'Vehicle', 'role': 'train',
+                 'aliases': ['пригородной электрички'], 'visual_desc': 'A suburban electric commuter train.'}
+        express = {'key': 'express', 'ref_name': 'Red-Arrow', 'type': 'Vehicle', 'role': 'train',
+                   'visual_desc': 'a long-distance sleeper train'}
+        metro = {'key': 'metro', 'ref_name': 'Metro', 'type': 'Vehicle', 'role': 'metro', 'visual_desc': 'a metro train'}
+        carriage = {'key': 'c', 'ref_name': 'Suburban-Train-Carriage', 'type': 'Room', 'role': 'carriage',
+                    'aliases': ['Вагон пригородной электрички'], 'visual_desc': 'a passenger cabin'}
+        unnamed = {'key': 'u', 'ref_name': 'Subway-Car', 'type': 'Room', 'role': 'car', 'visual_desc': 'a subway car'}
+        compartment = {'key': 'k', 'ref_name': 'Sleeper-Coupe', 'type': 'Room', 'role': 'coupe',
+                       'visual_desc': 'a four-berth sleeper compartment'}
+        platform = {'key': 'p', 'ref_name': 'Train-Platform', 'type': 'Room', 'role': 'platform',
+                    'aliases': ['платформа электрички'], 'visual_desc': 'a station platform'}
+        night = {'key': 'night', 'ref_name': 'Night-Train', 'type': 'Vehicle', 'role': 'train',
+                 'visual_desc': 'another suburban commuter train'}  # two of a kind: only the name tells them apart
+        plane = {'key': 'plane', 'ref_name': 'Boeing-777', 'type': 'Vehicle', 'role': 'plane', 'visual_desc': 'an airliner'}
+        business = {'key': 'b', 'ref_name': 'Business-Cabin', 'type': 'Room', 'role': 'cabin',
+                    'aliases': ['салон Boeing 777'], 'visual_desc': 'wide leather seats'}  # no template: by name only
+        entities = (train, express, metro, carriage, unnamed, compartment, platform, night, plane, business)
+        bible = {'entities': {e['key']: e for e in entities}}
+        self.assertEqual([(vehicle_of(bible, e) or {}).get('key') for e in entities],
+                         [None, None, None, 'train', 'metro', None, None, None, None, 'plane'])
+        self.assertEqual([s.name for s in plan(bible, train, None)], ['Elektrichka-Exterior'])
+        self.assertEqual(len(plan(bible, express, None)), 1 + len(_ROOM_VIEWS))  # nothing names it: its own inside
+
+
 class BibleCastingTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -1068,6 +1186,18 @@ class BibleCastingTests(unittest.TestCase):
 
     def write_ref(self, ref_name, **data):
         (self.project.ref_dir / f'{ref_name.lower()}.json').write_text(json.dumps({'name': ref_name, **data}))
+
+    def test_a_new_template_rewrites_a_current_place(self):
+        """A template added after casting makes the room's refs stale: their old anchors were a model's."""
+        self.cast(None)
+        name = 'Detective-Office-View-From-Entrance'
+        self.assertNotIn('template', self.ref(name))
+        with mock.patch('lib.studio.bible_casting.template_for',
+                        side_effect=lambda b, e: 'subway-carriage' if e['key'] == 'detective-office' else ''):
+            result, _ = self.cast(None)
+            self.assertIn(name, result['written'])
+            self.assertEqual('subway-carriage', self.ref(name)['template'])
+            self.assertNotIn(name, self.cast(None)[0]['written'])
 
     def test_plan_views_and_variants_by_story_time(self):
         from lib.studio.bible_casting import plan
@@ -1171,6 +1301,41 @@ class BibleCastingTests(unittest.TestCase):
         summary, _ = self.cast('s01e001')
         self.assertEqual(summary['orphans'], ['Gone-Man'])
 
+    def test_characters_get_a_dealt_look_and_a_new_seed_recasts_them(self):
+        """Doppelganger: Dima and Kolya, cast with no face in the bible, came out as one stock night-shift worker."""
+        _, llm = self.cast('s01e001')
+        ivan = next(p for p in llm.prompts if returned_names(p) == ['Ivan-Petrov'])
+        self.assertIn('## LOOK (dealt by code', ivan)
+        self.assertNotIn('## LOOK', next(p for p in llm.prompts if p is not ivan))  # characters only
+        with mock.patch.dict('os.environ', {'AI_FACE_SEED': '7'}):
+            self.assertEqual(returned_names(self.cast('s01e001')[1].prompts[0]), ['Ivan-Petrov'])
+
+
+class FaceTraitTests(unittest.TestCase):
+    @staticmethod
+    def bible(*people):  # (key, chapters, first offset)
+        return {'chapters': [{'id': 'c1'}, {'id': 'c2'}], 'entities': {k: {
+            'key': k, 'type': 'Character', 'chapters': chs, 'refs': [{'chapter': chs[0], 'offset': off}]}
+            for k, chs, off in people}}
+
+    def test_co_cast_differ_on_every_axis_and_newcomers_keep_earlier_faces(self):
+        from lib.studio.bible_casting import FACE_AXES, face_traits
+        cast = [(f'p{i}', ['c1'], i) for i in range(6)]
+        faces = face_traits(self.bible(*cast), seed=0)
+        axes = list(zip(*(f.split('; ') for f in faces.values())))
+        self.assertEqual(len(axes), len(FACE_AXES))
+        self.assertTrue(all(len(set(values)) == 6 for values in axes))
+        later = face_traits(self.bible(*cast, ('a-newcomer', ['c2'], 0), ('a-same-chapter', ['c1'], 99)), seed=0)
+        self.assertEqual({k: later[k] for k in faces}, faces)
+        self.assertEqual(faces, face_traits(self.bible(*cast), seed=0))
+        self.assertNotEqual(faces, face_traits(self.bible(*cast), seed=1))
+
+    def test_the_look_enters_the_hash(self):
+        from lib.studio.bible_casting import entity_hash
+        e = {'ref_name': 'Dima', 'type': 'Character'}
+        self.assertEqual(entity_hash(e), entity_hash(e, ''))
+        self.assertNotEqual(entity_hash(e, 'hair: jet-black hair'), entity_hash(e, 'hair: ash-blond hair'))
+
 
 if __name__ == '__main__':
     unittest.main()
@@ -1221,3 +1386,12 @@ class LatinNameTests(unittest.TestCase):
         self.assertEqual(ref_key('Kennō'), 'kenno')
         self.assertEqual(ref_key('Café-Müller'), 'cafe-muller')
         self.assertEqual(ref_key('Йошида'), 'yoshida')
+
+
+class MentionedChaptersTests(unittest.TestCase):
+    def test_a_named_entity_without_facts_gets_the_chapters_that_name_it(self):
+        """Billionaire: 'Водитель Михаил' had no facts, so no chapters; casting and the screenplay never saw him."""
+        from lib.studio.archivist import mentioned_chapters
+        e = {'aliases': ['Михаил', 'Водитель Михаил']}
+        texts = {'s01e001': 'Михаил молча кивнул.', 's01e002': 'Миша вёл машину.', 's01e003': 'Михаила не было.'}
+        self.assertEqual(mentioned_chapters(e, texts, list(texts)), ['s01e001'])

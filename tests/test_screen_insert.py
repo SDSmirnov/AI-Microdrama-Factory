@@ -107,7 +107,7 @@ class CarScreenTests(unittest.TestCase):
 
     def test_a_phone_in_the_back_seat(self):
         p = self.car("the Girl's phone screen", [{'name': 'Phone', 'position': "in the Girl's hands"}])
-        b = vg.panel_blocking(p, None, {'Black-SUV-Exterior': {'type': 'Vehicle'}}.get)
+        b = vg.panel_blocking(p, None, {'Black-SUV-Exterior': {'type': 'Vehicle', 'visual_desc': 'A large black SUV.'}}.get)
         self.assertEqual(b.shot, 'screen-rear-right')
         hx, hy, hz = vg.head_point('rear-right', b.body, b.side)
         self.assertLess(b.camera.position[1], hy)
@@ -117,7 +117,7 @@ class CarScreenTests(unittest.TestCase):
     def test_the_dashboard_display(self):
         p = self.car('the navigator on the dashboard display')
         p['state']['actors'][0]['gaze_target'] = 'the navigator'
-        b = vg.panel_blocking(p, None, {'Black-SUV-Exterior': {'type': 'Vehicle'}}.get)
+        b = vg.panel_blocking(p, None, {'Black-SUV-Exterior': {'type': 'Vehicle', 'visual_desc': 'A large black SUV.'}}.get)
         self.assertEqual(b.shot, 'screen-dash-driver')
         self.assertAlmostEqual(b.camera.target[0], 0.0)  # the centre display
         self.assertIn('Shot size: screen insert over', vg.blocking_block(b))

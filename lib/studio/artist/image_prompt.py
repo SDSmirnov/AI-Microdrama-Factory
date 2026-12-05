@@ -2,6 +2,7 @@
 import logging
 
 from lib.core.project import Project
+from lib.core.prompts import spell_orientation, visual_facings
 from lib.core.utils import grid_dims, has_grid, is_portrait
 from lib.studio.artist.grids import _build_prompt_header, _grid_layout_spec
 
@@ -37,7 +38,7 @@ def _build_image_prompt(scene: dict, prompts: dict, config: dict) -> str:
         if p.get('emotional_beat'):
             prompt += f" [{p['emotional_beat']}]"
         prompt += "\n"
-        prompt += f"  Visual: {p.get('visual_start', p.get('visual_end', ''))}\n"
+        prompt += f"  Visual: {spell_orientation(p.get('visual_start', p.get('visual_end', '')), visual_facings(p))}\n"
         if p.get('visual_disposition'):
             prompt += f"  Disposition: {p['visual_disposition']}\n"
         if 'lights_and_camera' in p:

@@ -14,12 +14,11 @@ import re
 
 from lib.core.prompts import TARGET_LANGUAGE
 from lib.studio.archivist import find_entity, match_ref, ref_key
-from lib.studio.ledger import area_of
+from lib.studio.ledger import PLACE_TYPES, area_of
 
 logger = logging.getLogger(__name__)
 
 ALIASES = 6  # other names shown per unit: enough to recognise it, short enough for a big cast
-PLACE_TYPES = frozenset({'room', 'vehicle', 'outdoor', 'location'})
 TRUTH_VIEWS = ('-View-From-Entrance', '-View-Primary', '-Interior-From-Entrance', '-Exterior')
 KINDS = ('person', 'place', 'thing')
 
@@ -45,7 +44,9 @@ def units(refs: dict) -> dict[str, list[str]]:
     for n, i in refs.items():
         out.setdefault(unit(n, i), []).append(n)
     for u, members in out.items():
-        members.sort(key=lambda n: (n != u, not n.endswith(TRUTH_VIEWS)))
+        # a walk-in vehicle is its room's views and its Exterior: the room's truth view first
+        members.sort(key=lambda n: (n != u, next((i for i, v in enumerate(TRUTH_VIEWS) if n.endswith(v)),
+                                                 len(TRUTH_VIEWS))))
     return out
 
 

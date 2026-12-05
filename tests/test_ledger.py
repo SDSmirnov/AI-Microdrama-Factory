@@ -138,6 +138,50 @@ class DeclaredTests(unittest.TestCase):
         play = {'episodes': [{'episode_id': 1, 'scenes': [sc(1, [jack], [jack]), sc(2, [moved], [moved])]}]}
         self.assertIn('sofa-left → kitchen-door', str(ledger.screenplay_issues(play)[0]))
 
+    def test_a_seat_at_the_declared_zone_is_that_place(self):
+        """Doppelganger S1: entry_state named head-of-table-zone, Pass 1A sat him in executive-chair-head 0.6 m off."""
+        spec = {'scene_local_id': 1, 'location': 'Flat', 'entry_state': [{'character': 'Man', 'place': 'sofa-zone'}]}
+        refs = {FLAT: {**FLAT_REFS[FLAT], 'anchor_points': {**FLAT_REFS[FLAT]['anchor_points'], 'zones': [
+            *FLAT_REFS[FLAT]['anchor_points']['zones'], {'id': 'sofa-zone', 'x': 0.65, 'y': 0.55}]}}}
+        on_sofa = [panel(1, actor('Man', 'seated on [leather-sofa]'), location=FLAT)]
+        self.assertEqual(len(ledger.declared_issues(on_sofa, spec)), 1)  # by id alone: a false alarm
+        self.assertEqual(ledger.declared_issues(on_sofa, spec, refs.get), [])
+        self.assertEqual(ledger.declared_issues([panel(1, placed('Man', 4.6, 4.3), location=FLAT)], spec, refs.get), [])
+        at_step = [panel(1, actor('Man', 'at [step-zone]'), location=FLAT)]  # 3 m away: a real contradiction
+        self.assertEqual(len(ledger.declared_issues(at_step, spec, refs.get)), 1)
+
+    def test_zone_and_its_seat_between_panels_is_no_move(self):
+        """Doppelganger S1P5: P4 on [padded-chair-right] (resolved), P5 'at [right-seating-zone]' (Pass 1A text)."""
+        refs = {FLAT: {**FLAT_REFS[FLAT], 'anchor_points': {**FLAT_REFS[FLAT]['anchor_points'], 'zones': [
+            *FLAT_REFS[FLAT]['anchor_points']['zones'], {'id': 'sofa-zone', 'x': 0.65, 'y': 0.55}]}}}
+        spec = {'scene_local_id': 1, 'location': 'Flat'}
+        panels = [panel(1, actor('Man', 'seated on [leather-sofa]'), location=FLAT),
+                  panel(2, actor('Man', 'at [sofa-zone]'), location=FLAT)]
+        self.assertEqual(len(ledger.panel_issues(panels, spec)), 1)  # by id alone: a false alarm
+        self.assertEqual(ledger.panel_issues(panels, spec, refs.get), [])
+        panels[1] = panel(2, actor('Man', 'at [step-zone]'), location=FLAT)
+        self.assertEqual(len(ledger.panel_issues(panels, spec, refs.get)), 1)
+
+    def test_anchors_of_two_places_are_not_compared(self):
+        """Doppelganger S3.2: the office's exit entrance-zone vs the corridor's entry entrance-threshold."""
+        def sc(i, location, place):
+            item = {'character': 'Accountant', 'place': place}
+            return {'scene_local_id': i, 'location': location, 'transition_in': 'continuous',
+                    'entry_state': [item], 'exit_state': [item]}
+        play = {'episodes': [{'episode_id': 3, 'scenes': [sc(1, 'Office', 'entrance-zone'),
+                                                          sc(2, 'Corridor', 'entrance-threshold')]}]}
+        self.assertEqual(ledger.screenplay_issues(play), [])
+        play['episodes'][0]['scenes'][1]['location'] = 'Office'
+        self.assertEqual(len(ledger.screenplay_issues(play)), 1)
+
+    def test_pov_character_and_cut_off_continuity_rules(self):
+        """WWIMF episode 1: pov with no pov_character; its rules ended at "Believes Evelin's offer ("."""
+        ep = {'episode_id': 1, 'episode_type': 'pov', 'pov_character': '', 'scenes': [],
+              'visual_continuity_rules': "ACTIVE LIGHTING: daylight\nINFORMATION STATE:\n  Man: Believes Evelin's offer ("}
+        self.assertEqual(len(ledger.screenplay_issues({'episodes': [ep]})), 2)
+        ep.update(pov_character='Evelin', visual_continuity_rules=ep['visual_continuity_rules'] + ')\nCHARACTER STATE LEDGER:\n')
+        self.assertEqual(ledger.screenplay_issues({'episodes': [ep]}), [])
+
 
 class ScreenwriterWiringTests(unittest.TestCase):
     SPEC = {'scene_local_id': 2, 'location': CAR}
@@ -219,11 +263,69 @@ class PositionEnforcerTests(unittest.TestCase):
         self.assertEqual(self.issues('step-zone', look='Man-Coat'), [])
         self.assertIn('panel has wardrobe-front', ' | '.join(self.issues('wardrobe-front', 'at [wardrobe-front]')))
 
+    def test_seat_at_the_pass1a_zone_is_on_it(self):
+        """Doppelganger S1: Pass 1A 'at [head-of-table-zone]', Pass 1B on [executive-chair-head] 0.6 m off."""
+        refs = {FLAT: {**FLAT_REFS[FLAT], 'anchor_points': {**FLAT_REFS[FLAT]['anchor_points'], 'zones': [
+            *FLAT_REFS[FLAT]['anchor_points']['zones'], {'id': 'sofa-zone', 'x': 0.65, 'y': 0.55}]}}}
+        p1a = {'panels': [{'panel_index': 1, 'motion_action': '',
+                           'state': {'actors': [actor('Man', 'at [sofa-zone]')]}}]}
+        p1b = {'panels': [{'panel_index': 1, 'placements': [{'character': 'Man', 'anchor': 'leather-sofa',
+                                                             'relation': 'on', 'posture': 'seated'}]}]}
+        spec = {'scene_local_id': 2, 'location': 'Flat', 'entry_state': [{'character': 'Man', 'place': 'sofa-zone'}]}
+        self.assertEqual([str(i) for i in enforce._position_issues(p1a, p1b, spec, refs, '9:16')], [])
+
     def test_placement_off_the_pass1a_anchor(self):
         issues = ' | '.join(self.issues('leather-sofa'))
         for wanted in ('is not where Pass 1A puts them', 'entry_state declares place step-zone, panel has leather-sofa',
                        'across a continuous cut'):
             self.assertIn(wanted, issues)
+
+
+class SettingTests(unittest.TestCase):
+    """A scene is one place: its panel beats ('P4 [narrative | WS | Dzhukich-Office]') stay there."""
+    REFS = {'Pirrus-Odin-Exterior': {'type': 'Vehicle'}, 'Taxi-Interior-From-Entrance': {'type': 'vehicle'},
+            'Dzhukich-Office-View-From-Entrance': {'type': 'Room'}, 'Main-Street-View-Primary': {'type': 'Outdoor'},
+            'Bar-View-From-Entrance': {'type': 'Room'}, 'Kestrel-Launcher': {'type': 'Object'}}
+
+    def issues(self, location, *tags, refs=REFS, disposition=''):
+        beats = ' '.join(f'P{i} [narrative | WS | {t}]: ACTION: …' for i, t in enumerate(tags, 1))
+        play = {'episodes': [{'episode_id': 2, 'scenes': [{'scene_local_id': 1, 'location': location,
+                                                           'scene_instructions': beats,
+                                                           'initial_disposition': disposition}]}]}
+        return [i for i in ledger.screenplay_issues(play, refs) if i.panel_index == 'scene']
+
+    def test_a_ship_in_orbit_then_the_office_is_two_scenes(self):
+        # Lincor EP2: repair in orbit, landing, the admiral's office, one scene
+        [issue] = self.issues('Pirrus-Odin', 'Pirrus-Odin', 'Pirrus-Odin-Exterior', 'Dzhukich-Office')
+        self.assertIn('pirrus-odin, dzhukich-office', issue.message)
+
+    def test_two_places_on_foot_are_two_scenes(self):
+        self.assertEqual(len(self.issues('Bar', 'Bar', 'Main-Street-View-Primary')), 1)
+
+    def test_a_car_intercuts_with_its_street(self):
+        self.assertEqual(self.issues('Main-Street', 'Main-Street', 'Taxi-Interior-From-Entrance', 'Taxi'), [])
+
+    def test_objects_and_unknown_tags_are_no_places(self):
+        self.assertEqual(self.issues('Bar', 'Bar', 'Kestrel-Launcher', 'dim amber key light', 'Bar-View-To-Entrance'), [])
+
+    def test_riders_are_in_the_vehicle_not_the_place_it_passes(self):
+        # Doppelganger EP2: the carriage enters a tunnel, the scene set in the tunnel; blocking sat them on the rails
+        [issue] = self.issues('Main-Street', disposition='Dima and Kolya ride inside the suburban train carriage '
+                                                         'streaking along right-railway-track.')
+        self.assertIn("are 'inside the suburban train carriage", issue.message)
+
+    def test_riders_seen_from_the_place_they_pass_stay_in_the_vehicle(self):
+        """Doppelganger EP2 S2: a drunk shouts on the platform at 'Dima … behind the side window of the moving
+        carriage'; the story is told from inside, so he is a window view of the carriage's scene."""
+        for disposition in ('Drunk-Man stands at curb-zone; the tram carrying Dima pulls past.',
+                            'Drunk-Man stands on platform-edge-zone. Dima is visible behind the side window of the moving '
+                            'carriage on railway-track.'):
+            self.assertEqual(len(self.issues('Main-Street', disposition=disposition)), 1, disposition)
+        self.assertEqual(self.issues('Main-Street', disposition='Drunk-Man stands at curb-zone; a tram pulls past.'), [])
+        self.assertEqual(self.issues('Bar', disposition='Max sits inside the taxi.'), [])  # outdoors only
+
+    def test_without_refs_nothing_is_checked(self):
+        self.assertEqual(self.issues('Bar', 'Bar', 'Main-Street', refs=None), [])
 
 
 if __name__ == '__main__':

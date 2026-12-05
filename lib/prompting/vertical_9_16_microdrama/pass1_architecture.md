@@ -19,39 +19,27 @@ RIGHT: `"Robert steps back 20cm and shakes his head while delivering the legal o
   - `focus_priority.secondary_target`: reaction subject or rack-focus target (null if none)
   - `focus_priority.focus_depth`: Shallow/Deep/Rack-focus
   - `movement_intent.type`: camera movement (Static/Pan/Tilt/Dolly-in/Dolly-out/Truck/Pedestal/Handheld-shake)
-    **CAMERA MOVEMENT QUOTA (hard rule)**: At most 50% of panels in a scene may use `Static`. Minimum 40% must use a non-Static type.
-    Defaults by shot type: CU/ECU in confrontation → `Handheld-shake` (micro-tremor 0.5–1°, viewer tension).
-    ECU revelation/pivot → `Dolly-in` (slow push, 5–10cm). MS tracking → `Truck` or `Pan`. Cliffhanger → `Static` (the freeze is earned).
+    **CAMERA MOVEMENT (hard rule)**: the video model animates one still frame, and every camera move makes it invent the space the move reveals — it orbits, crosses the line, pulls back or cuts. `Static` is the default. A scene whose people stay in place (a meeting, a meal, a dialogue): at least 60% `Static`, the rest a `Slow` `Dolly-in` or `Dolly-out`. `Truck`, `Pan`, `Tilt`, `Pedestal` and `Handheld-shake` only on an MS or wider where someone moves through the place (a chase, a fight, an entrance). A CU or ECU is `Static` or a `Slow` `Dolly-in` / `Dolly-out` — never `Truck`, `Pan`, `Tilt` or `Pedestal` (checked).
+    ECU revelation/pivot → `Static` or a `Slow` `Dolly-in`. Cliffhanger → `Static` (the freeze is earned).
   - `narrative_vibe`: emotional goal of the shot (e.g. "Claustrophobic", "Triumphant", "Voyeuristic")
 
 ## FORBIDDEN in this pass
 - `visual_start`, `visual_end`, or any image/environment description
 - `motion_prompt` or any timestamped motion steps
 - Lighting, set dressing, prop details
-- Spatial camera geometry: `camera_x/y/z`, `location_references`, `camera_position` — those are Pass 1B
+- Spatial camera geometry: `camera_x/y/z`, `location_references`, `camera_position` — Pass 1B requests the view, code computes the camera
 
 ---
 
-## SCENE TRAJECTORIES — fill BEFORE writing any panel stubs
+## SCENE ARC — fill BEFORE writing any panel stubs
 
-For every named character present in this scene declare:
-- **goal** — what they want to achieve by scene end (objective, not action)
-- **obstacle** — what blocks them (external: another character, locked door; internal: fear, conflicting desire)
-- **tactic** — how they approach the obstacle (strategy, not actions)
-- **emotional_arc** — "enters [state] → [shift] at P[N] → exits [state]" — commit to a specific panel
-- **arc** — what changed: win / loss / transformation / stalemate (one sentence)
+- **scene_logline** — one sentence: who wants what from whom, what stands in the way, and what has changed by the last panel (win / loss / transformation / stalemate)
+- **turn_panel** — the panel where the scene turns (the crack, the reveal, the reversal); commit to one panel
 
-**Use trajectories when writing every panel stub:**
-- `goal` → every `motion_intent` must serve a declared goal. An intent that serves no trajectory is a dead gesture.
-- `obstacle` → determines who controls space, who holds the prop, who is cornered
-- `tactic` → shapes `dialogue_seed` subtext: what the character appears to say vs. what they are actually doing
-- `emotional_arc` → at the declared turning-point panel, the `scale` should shift to CU/ECU to capture the crack
-- `arc` → the final panel's `hook_type` and `motion_intent` must reflect the declared outcome
-
-**TRAJECTORY AUDIT (run after writing all panel stubs, before finalizing):**
-1. Does every panel's `motion_intent` serve at least one character's declared `goal` or `tactic`? Intents that serve no trajectory → rewrite.
-2. Is the declared turning-point panel's `scale` CU or ECU? If not → fix.
-3. Does the final panel's `hook_type` and `motion_intent` match the declared `arc` outcome? If not → rewrite.
+**Use the arc when writing every panel stub:**
+- every `motion_intent` serves the logline's want or what blocks it; an intent that serves neither is a dead gesture
+- the `turn_panel` stub's `scale` is CU or ECU, to capture the turn
+- the final panel's `hook_type` and `motion_intent` show the outcome the logline names
 
 ---
 

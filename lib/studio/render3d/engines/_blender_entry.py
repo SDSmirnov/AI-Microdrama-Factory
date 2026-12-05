@@ -26,14 +26,40 @@ def _material(rgb, cache):
     return cache[rgb]
 
 
-def _mesh(m, cache):
+def _mesh(m, cache, collections):
     mesh = bpy.data.meshes.new(m['name'])
     mesh.from_pydata(m['verts'], [], m['faces'])
     mesh.update()
     for poly in mesh.polygons:
         poly.use_smooth = False
     mesh.materials.append(_material(tuple(m['color']), cache))
-    bpy.context.scene.collection.objects.link(bpy.data.objects.new(m['name'], mesh))
+    collections['glass' if m.get('opacity', 1.0) < 1 else 'opaque'].objects.link(bpy.data.objects.new(m['name'], mesh))
+
+
+def _collections():
+    """Opaque and glass meshes apart: Freestyle counts every face as an occluder, so glass renders in its own pass."""
+    out = {}
+    for name in ('opaque', 'glass'):
+        out[name] = bpy.data.collections.new(name)
+        bpy.context.scene.collection.children.link(out[name])
+    return out
+
+
+def _glass_pass(output):
+    """The glass alone, opaque meshes as a holdout, on a transparent film, beside the output: the engine lays it
+    over the sketch at the panes' opacity (render3d.engines.blender)."""
+    scene, layers = bpy.context.scene, bpy.context.view_layer.layer_collection.children
+    layers['glass'].exclude = False
+    layers['opaque'].holdout = True
+    scene.render.use_freestyle = False
+    scene.render.film_transparent = True
+    scene.render.image_settings.color_mode = 'RGBA'
+    scene.render.filepath = glass_path(output)
+    bpy.ops.render.render(write_still=True)
+
+
+def glass_path(output):
+    return str(Path(output).with_suffix('.glass.png'))
 
 
 def _setup_render(spec):
@@ -112,13 +138,17 @@ def main():
     jobs = json.loads(Path(sys.argv[sys.argv.index('--') + 1]).read_text(encoding='utf-8'))['jobs']
     for job in jobs:
         bpy.ops.wm.read_factory_settings(use_empty=True)
-        cache = {}
+        cache, collections = {}, _collections()
         for m in job['scene']['meshes']:
-            _mesh(m, cache)
+            _mesh(m, cache, collections)
         _setup_render(job['scene'])
         _camera(job['scene']['view'])
+        glass = bool(collections['glass'].objects)
+        bpy.context.view_layer.layer_collection.children['glass'].exclude = True
         bpy.context.scene.render.filepath = job['output']
         bpy.ops.render.render(write_still=True)
+        if glass:
+            _glass_pass(job['output'])
 
 
 if __name__ == '__main__':
