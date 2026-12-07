@@ -33,6 +33,9 @@ VIEW_CANONICAL = {
 }
 CANONICAL_VIEWS = frozenset({'View-From-Entrance', 'View-Primary', 'Interior-From-Entrance', 'Exterior'})
 _VIEW_SUFFIXES = sorted(VIEW_CANONICAL.keys() | CANONICAL_VIEWS, key=len, reverse=True)
+# a view ref's own suffix, exactly, in any case a model writes it: '-Interior-.*' cut the room
+# 'Montresor-Catacombs-Interior-Crypt' to the gallery 'Montresor-Catacombs', whose anchors placed nobody (Amontillado S6-S7)
+VIEW_SUFFIX = re.compile(rf"-(?:{'|'.join(_VIEW_SUFFIXES)})$", re.I)
 
 
 def view_suffix(slug: str) -> str | None:
@@ -63,6 +66,8 @@ CYR_TO_LAT = str.maketrans({
     "н": "n", "о": "o", "п": "p", "р": "r", "с": "s", "т": "t", "у": "u",
     "ф": "f", "х": "h", "ц": "ts", "ч": "ch", "ш": "sh", "щ": "shch",
     "ъ": "", "ы": "y", "ь": "", "э": "e", "ю": "yu", "я": "ya",
+    # Ukrainian and Belarusian letters a model slips into Russian names ('Лінь' gave the key 'l-n': CRAB S01E01)
+    "і": "i", "ї": "yi", "є": "ye", "ґ": "g", "ў": "u",
 })
 
 
@@ -159,6 +164,35 @@ def speaker_lines(dialogue: str) -> list[tuple[str, str]]:
             head, text = raw.split(':', 1) if ':' in raw else ('', raw)
             out.append((head.strip(), text.strip().strip('"')))
     return out
+
+
+# Written laughter and stage marks, read aloud as words by the video model and TTS: Poe's "Ha! ha! ha! — he! he!
+# he!" (Amontillado) was spoken as "he, he". A run is one token repeated (a lone 'Ha!' or 'he' stays speech).
+_LAUGH_SEP = r"[\s,!.?…\-—–]*"
+NONVERBAL = re.compile(
+    rf"(?<!\w)(?P<laugh>ха|хе|хи|хо|ha|he|hi|ho)(?:{_LAUGH_SEP}(?P=laugh))+(?!\w){_LAUGH_SEP}"
+    r"|\s*(?:\((?P<paren>[^()\n]+)\)|\[(?P<square>[^\[\]\n]+)\]|\*(?P<star>[^*\n]+)\*)\s*", re.I)
+_LAUGH_CUES = {"ha": "laughs", "ха": "laughs", "ho": "laughs", "хо": "laughs",
+               "he": "chuckles", "хе": "chuckles", "hi": "giggles", "хи": "giggles"}
+_CUE_ING = {"laughs": "laughing", "chuckles": "chuckling", "giggles": "giggling"}
+
+
+def delivery(line: str) -> tuple[str, list[str]]:
+    """(spoken text, delivery cues) of a dialogue or voiceover line: laughter runs give 'laughs' ('chuckles' for
+    he/хе, 'giggles' for hi/хи), a (…), […] or *…* stage mark its own words; neither stays in the text."""
+    cues = []
+
+    def cut(m: re.Match) -> str:
+        cues.append(_LAUGH_CUES[m['laugh'].lower()] if m['laugh'] else (m['paren'] or m['square'] or m['star']).strip())
+        return " "
+
+    text = re.sub(r"\s+", " ", NONVERBAL.sub(cut, line or "")).strip(" ,;:—–-")
+    return (text.lstrip("!?.… ") if re.search(r"\w", text) else ""), list(dict.fromkeys(cues))
+
+
+def cue_words(cues: list[str]) -> str:
+    """'laughing, sighs': delivery cues as a manner note."""
+    return ", ".join(_CUE_ING.get(c, c) for c in cues)
 
 
 DETOURS = ('flashback', 'foresight', 'vision')  # scenes outside the story's present: past, future, unreal

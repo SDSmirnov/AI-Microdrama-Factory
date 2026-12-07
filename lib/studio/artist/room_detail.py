@@ -14,7 +14,7 @@ from lib.core.schemas import (
 from lib.core.utils import CYR_TO_LAT, atomic_write, safe_name
 from lib.llm.base import BaseLLM
 from lib.studio import vehicle_templates
-from lib.studio.archivist import find_entity, load_bible, place_block
+from lib.studio.archivist import complex_of, find_entity, load_bible, place_block, shared_design
 from lib.studio.artist.catalog import load_character_refs
 from lib.studio.artist.view_catalog import _ROOM_VIEWS
 from lib.studio.room_geometry import behind_camera_rule
@@ -181,7 +181,12 @@ def _build_vocabulary_prompt(base: str, text: str, views: dict, bible: str = '')
     )
 
 
-def _build_view_prompt(base: str, suffix: str, view_desc: str, vocabulary: list[dict]) -> str:
+def _design_section(design: str) -> str:
+    return (f"## {design}\nKeep its materials, palette, fixtures and era in this view; where the current "
+            "description departs from it, the shared design wins.\n\n") if design else ''
+
+
+def _build_view_prompt(base: str, suffix: str, view_desc: str, vocabulary: list[dict], design: str = '') -> str:
     vocab_block = "\n".join(
         f"  [{item['id']}] {item['description']}" for item in vocabulary
     )
@@ -192,6 +197,7 @@ def _build_view_prompt(base: str, suffix: str, view_desc: str, vocabulary: list[
         f"## VIEW: {suffix}\n{behind_camera_rule(suffix)}\n\n"
         "## SHARED NAMED-POSITION VOCABULARY (use these labels and descriptions verbatim):\n"
         f"{vocab_block}\n\n"
+        f"{_design_section(design)}"
         "## CURRENT VIEW DESCRIPTION:\n"
         f"{view_desc}\n\n"
         "## YOUR TASK\n"
@@ -249,7 +255,7 @@ def _build_vocabulary_critique_prompt(base: str, text: str, entrance_desc: str,
 
 
 def _build_view_critique_prompt(base: str, suffix: str, camera: str, original_desc: str,
-                                draft: str, vocabulary: list[dict], missing: list[str]) -> str:
+                                draft: str, vocabulary: list[dict], missing: list[str], design: str = '') -> str:
     vocab_block = "\n".join(f"  [{item['id']}] {item['description']}" for item in vocabulary)
     missing_note = (
         f"\nDETERMINISTIC CHECK: these ids are missing from the draft: {', '.join(missing)}\n"
@@ -259,6 +265,7 @@ def _build_view_critique_prompt(base: str, suffix: str, camera: str, original_de
         "You are a script supervisor auditing one camera view's room description.\n\n"
         f"## LOCATION: {base}\n## VIEW: {suffix}\n## CAMERA: {camera}\n{behind_camera_rule(suffix)}\n\n"
         f"## NAMED-POSITION VOCABULARY\n{vocab_block}\n\n"
+        f"{_design_section(design)}"
         f"## ORIGINAL VIEW DESCRIPTION\n{original_desc}\n\n"
         f"## DRAFT TO AUDIT\n{draft}\n{missing_note}\n"
         "## CHECK\n"
@@ -272,7 +279,9 @@ def _build_view_critique_prompt(base: str, suffix: str, camera: str, original_de
         "description are preserved.\n"
         "6. It ends with 'Empty room, no people, architectural photography.'\n"
         f"7. Doors: {DOOR_HANDEDNESS} A door whose hinge, handle or swing differs from the "
-        "vocabulary is a defect.\n\n"
+        "vocabulary is a defect.\n"
+        + ("8. A material, colour, fixture or era that departs from the SHARED DESIGN is a defect.\n" if design else '')
+        + "\n"
         "List every defect in issues and return the corrected description."
     )
 
@@ -309,12 +318,12 @@ def _missing_ids(desc: str, vocabulary: list[dict]) -> list[str]:
 
 
 def _critique_view(llm: BaseLLM, base: str, suffix: str, original_desc: str, draft: str,
-                   vocabulary: list[dict]) -> str:
+                   vocabulary: list[dict], design: str = '') -> str:
     """One self-critique round on a view description; keeps the draft if the critic fails."""
     camera = dict(_ROOM_VIEWS).get(suffix, '')
     result = llm.make_json(
         _build_view_critique_prompt(base, suffix, camera, original_desc, draft, vocabulary,
-                                    _missing_ids(draft, vocabulary)),
+                                    _missing_ids(draft, vocabulary), design),
         ROOM_DETAIL_CRITIQUE_SCHEMA,
     ) or {}
     for issue in result.get('issues') or []:
@@ -359,7 +368,79 @@ def _save_view(project: Project, name: str, **fields) -> bool:
     return True
 
 
-def detail_room_refs(text: str, llm: BaseLLM, project: Project, force: bool = False):
+TRUTH_SUFFIXES = ('View-From-Entrance', 'View-To-Entrance')  # detailed in every scope: room-plan and VFE QA read them
+
+
+def _detail_room(llm: BaseLLM, project: Project, text: str, story_bible, base: str, views: dict, vocabulary,
+                 suffixes: list[str], workers: int) -> None:
+    """One room: its vocabulary (from its template, saved, or built), then each view's description from it.
+    A new vocabulary unmarks the room's detailed views outside ``suffixes``: their ids are the old one's."""
+    if fixed := next(filter(None, map(vehicle_templates.vocabulary, views.values())), None):
+        # a template's layout is fixed and its views were cast against it: its vocabulary, no rewrite
+        saved = sum(_save_view(project, f"{base}-{s}", room_vocabulary=fixed, details_applied=True) for s in suffixes)
+        logger.info(f"  📋 {base}: vocabulary from template {views[suffixes[0]].get('template')} ({saved} views)")
+        return
+    if vocabulary:
+        logger.info(f"  📋 {base}: {len(suffixes)} view(s) added after detailing — "
+                    f"writing them from the saved vocabulary")
+    else:
+        vocabulary = _build_vocabulary(llm, base, text, views, story_bible, _prop_keys(project.character_info),
+                                       _name_words(project.character_info))
+        if not vocabulary:
+            return
+        for s in views.keys() - set(suffixes):
+            if views[s].get('details_applied'):
+                _save_view(project, f"{base}-{s}", details_applied=False)
+
+    present_views = [(suffix, views[suffix]) for suffix in suffixes]
+    design = shared_design(complex_of(story_bible, find_entity(story_bible, base)))
+
+    logger.info(f"  📋 {base}: Phase 2 — enriching {len(present_views)} views, {workers} at a time...")
+
+    def _enrich_view(args: tuple) -> tuple[str, str]:
+        suffix, info = args
+        full_name = f"{base}-{suffix}"
+        view_desc = info.get('visual_desc', '').strip()
+        result = llm.make_json(_build_view_prompt(base, suffix, view_desc, vocabulary, design), ROOM_DETAIL_SCHEMA)
+        enriched = (result or {}).get('enriched_visual_desc', '').strip()
+        if enriched:
+            enriched = _critique_view(llm, base, suffix, view_desc, enriched, vocabulary, design)
+            if missing := _missing_ids(enriched, vocabulary):
+                logger.warning(f"  ⚠️  {full_name}: ids still missing after critique: "
+                               f"{', '.join(missing)}")
+        return full_name, enriched
+
+    with ThreadPoolExecutor(max_workers=workers) as executor:
+        view_results = list(executor.map(_enrich_view, present_views))
+
+    updated = 0
+    for name, enriched in view_results:
+        if not enriched:
+            logger.warning(f"  ⚠️  {name}: empty result — skipping")
+            continue
+        if name not in project.character_info:
+            logger.warning(f"  ⚠️  Unknown ref '{name}' — skipping")
+            continue
+
+        if _save_view(project, name, visual_desc=enriched, room_vocabulary=vocabulary, details_applied=True):
+            logger.info(f"  ✏️  {name}: visual_desc enriched ({len(enriched)} chars)")
+            updated += 1
+
+    logger.info(f"  ✅ {base}: {updated} views updated")
+
+
+def _in_scope(project: Project, views: str):
+    """(base, suffix) → whether ``views`` (room_qa.VIEW_SCOPES) details it: the truth views always; 'used' adds
+    those a panel's location_references names."""
+    if views == 'all':
+        return lambda base, suffix: True
+    from lib.studio.room_qa import used_views  # room_qa imports the artist package
+    used = used_views(project) if views == 'used' else set()
+    return lambda base, suffix: suffix in TRUTH_SUFFIXES or safe_name(f'{base}-{suffix}') in used
+
+
+def detail_room_refs(text: str, llm: BaseLLM, project: Project, force: bool = False,
+                     views: str = 'all') -> list[str]:
     """Enrich Room ref visual_desc with named furniture, equipment, and per-character anchor labels.
 
     Two-phase per room, each phase followed by one self-critique round:
@@ -373,6 +454,8 @@ def detail_room_refs(text: str, llm: BaseLLM, project: Project, force: bool = Fa
     Runs AFTER casting, BEFORE refs. Sets needs_regenerate=True on views with existing PNGs.
     Idempotent: a detailed room is skipped unless force=True, except for views added after it was
     detailed (no details_applied): those are written from the room's saved vocabulary.
+    ``views`` ('all' | 'truth' | 'used') limits the views written; a template room writes all (no calls).
+    Rooms run in parallel; a room that raises is logged and the others go on. → the rooms that failed.
     """
     load_character_refs(project)
 
@@ -390,73 +473,49 @@ def detail_room_refs(text: str, llm: BaseLLM, project: Project, force: bool = Fa
 
     if not rooms:
         logger.info("  ℹ️  No Room refs found.")
-        return
+        return []
 
+    in_scope = _in_scope(project, views)
     targets = []  # (base, views, saved vocabulary or None, suffixes to write)
-    for base, views in rooms.items():
-        saved = next((v['room_vocabulary'] for v in views.values()
+    left = 0
+    for base, room in rooms.items():
+        saved = next((v['room_vocabulary'] for v in room.values()
                       if v.get('details_applied') and v.get('room_vocabulary')), None)
-        pending = [s for s in all_suffixes if s in views and not views[s].get('details_applied')]
+        template = any(map(vehicle_templates.vocabulary, room.values()))
+        scoped = [s for s in all_suffixes if s in room and (template or in_scope(base, s))]
+        left += sum(force or not v.get('details_applied') for s, v in room.items() if s not in scoped)
+        pending = [s for s in scoped if not room[s].get('details_applied')]
         if force or not saved:
-            targets.append((base, views, None, [s for s in all_suffixes if s in views]))
+            targets.append((base, room, None, scoped))
         elif pending:
-            targets.append((base, views, saved, pending))
+            targets.append((base, room, saved, pending))
+    if left:
+        logger.info(f"  ℹ️  {left} view(s) outside VIEWS={views} left as they are: "
+                    "a later detail-rooms run writes them from the saved vocabulary")
 
     if not targets:
         logger.info("  ✅ All room refs already have details applied (use --force to redo).")
-        return
+        return []
 
-    logger.info(f"  🏢 Detailing {len(targets)} room(s)...")
     story_bible = load_bible(project.bible_dir)
+    # rooms in parallel, each room's views in parallel: AI_CONCURRENCY calls in flight in all
+    rooms_at_once = min(len(targets), project.max_workers)
+    views_at_once = max(1, project.max_workers // rooms_at_once)
+    logger.info(f"  🏢 Detailing {len(targets)} room(s), {rooms_at_once} at a time...")
 
-    for base, views, vocabulary, suffixes in targets:
-        if fixed := next(filter(None, map(vehicle_templates.vocabulary, views.values())), None):
-            # a template's layout is fixed and its views were cast against it: its vocabulary, no rewrite
-            saved = sum(_save_view(project, f"{base}-{s}", room_vocabulary=fixed, details_applied=True) for s in suffixes)
-            logger.info(f"  📋 {base}: vocabulary from template {views[suffixes[0]].get('template')} ({saved} views)")
-            continue
-        if vocabulary:
-            logger.info(f"  📋 {base}: {len(suffixes)} view(s) added after detailing — "
-                        f"writing them from the saved vocabulary")
-        else:
-            vocabulary = _build_vocabulary(llm, base, text, views, story_bible, _prop_keys(project.character_info),
-                                           _name_words(project.character_info))
-            if not vocabulary:
-                continue
+    def detail(target: tuple) -> bool:
+        base = target[0]
+        try:
+            _detail_room(llm, project, text, story_bible, *target, workers=views_at_once)
+            return True
+        except Exception:  # one room's failure leaves the others' work saved
+            logger.exception(f"  ❌ {base}: detailing failed")
+            return False
 
-        present_views = [(suffix, views[suffix]) for suffix in suffixes]
-
-        logger.info(f"  📋 {base}: Phase 2 — enriching {len(present_views)} views in parallel...")
-
-        def _enrich_view(args: tuple) -> tuple[str, str]:
-            suffix, info = args
-            full_name = f"{base}-{suffix}"
-            view_desc = info.get('visual_desc', '').strip()
-            result = llm.make_json(_build_view_prompt(base, suffix, view_desc, vocabulary), ROOM_DETAIL_SCHEMA)
-            enriched = (result or {}).get('enriched_visual_desc', '').strip()
-            if enriched:
-                enriched = _critique_view(llm, base, suffix, view_desc, enriched, vocabulary)
-                if missing := _missing_ids(enriched, vocabulary):
-                    logger.warning(f"  ⚠️  {full_name}: ids still missing after critique: "
-                                   f"{', '.join(missing)}")
-            return full_name, enriched
-
-        with ThreadPoolExecutor(max_workers=project.max_workers) as executor:
-            view_results = list(executor.map(_enrich_view, present_views))
-
-        updated = 0
-        for name, enriched in view_results:
-            if not enriched:
-                logger.warning(f"  ⚠️  {name}: empty result — skipping")
-                continue
-            if name not in project.character_info:
-                logger.warning(f"  ⚠️  Unknown ref '{name}' — skipping")
-                continue
-
-            if _save_view(project, name, visual_desc=enriched, room_vocabulary=vocabulary, details_applied=True):
-                logger.info(f"  ✏️  {name}: visual_desc enriched ({len(enriched)} chars)")
-                updated += 1
-
-        logger.info(f"  ✅ {base}: {updated} views updated")
-
-    logger.info("  ✅ detail-rooms done.")
+    with ThreadPoolExecutor(max_workers=rooms_at_once) as ex:
+        done = list(ex.map(detail, targets))
+    if failed := [t[0] for t, ok in zip(targets, done) if not ok]:
+        logger.error(f"  ❌ detail-rooms: {len(failed)} room(s) failed: {', '.join(failed)}")
+    else:
+        logger.info("  ✅ detail-rooms done.")
+    return failed

@@ -7,7 +7,7 @@ IMPORTANT: Think as **Master Cinematographer** for 9:16 portrait format, action 
 <!-- append -->
 ## Action Gear and Physical State
 
-For every weapon, piece of gear or carried item the source gives a character, add to the visual description where it is carried — the gear the source does not give is not added:
+For every weapon, piece of gear or carried item the source gives a character, add to the visual description where it is carried — the gear the source does not give is not added, and the hands stay empty (a panel puts an item in a hand):
 - **Carried weapons**: type and exact carry position ("compact pistol, right-hip holster outside the waistband"; "fixed-blade knife, sheath on the left side of the belt"). "He carries a gun" is not usable — the scene generator must know where the hand reaches.
 - **Gear**: its layout and position (pouches on a vest, an earpiece in which ear, a bag on which shoulder).
 - **Pocket items**: which pocket holds each one.

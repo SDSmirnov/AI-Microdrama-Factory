@@ -25,7 +25,7 @@ import logging
 import re
 
 from lib.animation.prompt_builder import VoiceBite, _split_dialogue, off_screen
-from lib.core.utils import CYR_TO_LAT as _CYR_TO_LAT
+from lib.core.utils import CYR_TO_LAT as _CYR_TO_LAT, cue_words, delivery
 
 logger = logging.getLogger(__name__)
 
@@ -193,6 +193,8 @@ def resolve_voice(panel: dict, bites: list, character_info: dict | None = None) 
 
 SILENCE = ("NO VOICES, NO SPEECH, NO DIALOGUES, NO TALKING, SFX ONLY. Silent film aesthetic — purely visual "
            "storytelling, no implied dialogue or vocal performance ever.")
+# a panel whose lines are only laughter or stage marks: the sounds, no words (Amontillado's "Ha! ha! ha!")
+WORDLESS = "NO WORDS, NO DIALOGUE, NO TALKING: only these non-verbal sounds, and no other voice:"
 
 
 def _on_screen(ref: str, panel: dict) -> str:
@@ -214,25 +216,32 @@ def simple_speech(panel: dict, character_info: dict | None = None) -> str:
     info = character_info or {}
     settings = panel.get("voiceover_settings") or {}
     actor = person(settings.get("actor") or "", info)
-    lines, seen = [], 0
-    for head, text in _split_dialogue(panel.get("dialogue", "")):
+    lines, seen, said = [], 0, 0
+    for head, raw in _split_dialogue(panel.get("dialogue", "")):
+        text, cues = delivery(raw)
         ref = person(_label(head), info) if head else None
         trusted = settings if ref and ref == actor else {}
         gender, age = ref_look(_ref_info(ref, info))
         gender = g if (g := _gender_word(head, trusted)) != "neutral" else gender
         voice = _ref_info(ref, info).get("voice") or ", ".join(filter(None, [gender and f"{gender} voice", age]))
         shown = _on_screen(ref, panel) if ref else ""
-        seen += bool(shown)
+        seen += bool(shown and text)
+        said += bool(text)
         where = shown or "off-screen, no lips in frame move"
-        lines.append(f'{ref or _label(head) or "Speaker"} ({", ".join(filter(None, [where, voice, trusted.get("tone")]))}): "{text}"')
-    if lines:
+        how = ", ".join(filter(None, [where, voice, trusted.get("tone"), cue_words(cues) if text else ""]))
+        who = ref or _label(head) or "Speaker"
+        lines.append(f'{who} ({how}): "{text}"' if text else f"{who} ({how}), non-verbal only, no words: {', '.join(cues)}")
+    if said:
         rules = (["The lines are spoken one after another, in this order."] if len(lines) > 1 else []) + \
             (["Only the speaking person's lips move."] if seen else [])
         return "DIALOGUE:\n" + "\n".join(lines + ([" ".join(rules)] if rules else []))
-    if vo := (panel.get("voiceover") or "").strip():
+    vo, vo_cues = delivery(panel.get("voiceover") or "")
+    if vo:
         gender, age = ref_look(_ref_info(actor, info))
         gender = g if (g := _gender_word("", settings)) != "neutral" else gender
-        voice = _ref_info(actor, info).get("voice") or ", ".join(filter(None, [age, settings.get("tone")]))
+        voice = ", ".join(filter(None, [_ref_info(actor, info).get("voice") or ", ".join(
+            filter(None, [age, settings.get("tone")])), cue_words(vo_cues)]))
         return (f"OFF-SCREEN NARRATOR {(gender or 'neutral').upper()} VOICE OVER"
-                f"{f' ({voice})' if voice else ''}; no one in frame moves their lips: \"{vo}\"")
-    return SILENCE
+                f"{f' ({voice})' if voice else ''}; no one in frame moves their lips: \"{vo}\""
+                + "".join(f"\n{line}" for line in lines))
+    return "\n".join([WORDLESS, *lines]) if lines else SILENCE

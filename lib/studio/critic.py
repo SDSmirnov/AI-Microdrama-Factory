@@ -679,9 +679,10 @@ Flag in artifacts if there is an unexplained discontinuity.
 
     dramatic_intensity_panel_type = "  Evaluate: is there a visible power struggle, physical threat, raw emotion on a face, or a visual secret in the frame?"
 
-    spatial_ground_truth = _compute_background_ground_truth(panel_meta, ref_catalog)
     people, replaces_anchors, sketch, seats = _blocking_qa_block(panel_meta, scene_meta, ref_catalog, panel_img.size,
                                                   (prompts or {}).get('qa_frame_scale') or FRAME_SCALE_RULE)
+    # the 2D ray can contradict the 3D block
+    spatial_ground_truth = '' if people else _compute_background_ground_truth(panel_meta, ref_catalog)
     anchor_visibility = people + ('' if replaces_anchors else _compute_anchor_visibility(panel_meta, ref_catalog))
 
     qa_criteria = (prompts or {}).get('qa', '')
@@ -1187,6 +1188,21 @@ what no truth view shows.
     return result
 
 
+_STYLE_ANCHOR_CHECK = """
+- STYLE ANCHOR: the {place} must look like the attached anchor, another {place} of the same {complex}: its
+  materials, palette, lighting fixtures, signage, wear and era. Its layout, objects, size and camera differ by
+  design and are no issue. A clear departure caps style_score at 7: report it as a "high" style issue naming the
+  anchor's material or colour as expected, with edit_instructions that restyle each surface that departs."""
+
+
+def _style_anchor(style_img: Image.Image | None, place: str, complex_name: str) -> tuple[str, list]:
+    """(the style_score check, the image block) for a complex member judged against its anchor; empty without one."""
+    if style_img is None:
+        return '', []
+    return (_STYLE_ANCHOR_CHECK.format(place=place, complex=complex_name or 'building'),
+            [f"# STYLE ANCHOR (another {place} of the same {complex_name or 'building'}: its look only)\n", style_img])
+
+
 def analyze_room_description(
     llm: BaseLLM,
     view_img: Image.Image,
@@ -1194,8 +1210,12 @@ def analyze_room_description(
     named_positions: list[dict] | None = None,
     threshold: int = ROOM_QA_PASS_THRESHOLD,
     sketch_img: Image.Image | None = None,
+    style_img: Image.Image | None = None,
+    complex_name: str = '',
 ) -> dict:
-    """QA View-From-Entrance against its description (and its floor-plan sketch): whatever it invents propagates."""
+    """QA View-From-Entrance against its description (and its floor-plan sketch): whatever it invents propagates.
+    A complex member is also judged against its style anchor's look (style_img)."""
+    style_check, style_block = _style_anchor(style_img, 'room', complex_name)
     positions = '\n'.join(
         f"  [{p.get('id', '?')}] {p.get('description', '')}" for p in named_positions or []
     )
@@ -1239,7 +1259,7 @@ every view. Judge the image strictly against the description.
 ## SCORING
 
 **style_score** (0–10): materials, colors, textures, finishes and lighting match the
-  description.
+  description.{style_check}
 
 **architecture_score** (0–10): the inventory matches — same openings, same objects,
   same counts, nothing missing, nothing added. One unrequested door or window caps
@@ -1250,7 +1270,7 @@ every view. Judge the image strictly against the description.
 
 {_room_qa_output_spec(threshold)}"""
     image_content = (["# FLOOR-PLAN SKETCH (geometry truth for this camera)\n", sketch_img] if sketch_img else []) + [
-        "# VIEW TO EVALUATE: View-From-Entrance\n", view_img]
+        *style_block, "# VIEW TO EVALUATE: View-From-Entrance\n", view_img]
     result, api_error = _call_room_qa(llm, image_content, prompt, 'View-From-Entrance')
     return normalize_room_view_qa(result, pass_threshold=threshold, api_error=api_error)
 
@@ -1260,8 +1280,12 @@ def analyze_outdoor_description(
     view_img: Image.Image,
     visual_desc: str,
     threshold: int = ROOM_QA_PASS_THRESHOLD,
+    style_img: Image.Image | None = None,
+    complex_name: str = '',
 ) -> dict:
-    """QA View-Primary against its description: the other three station views are built from it."""
+    """QA View-Primary against its description: the other three station views are built from it. A complex
+    member is also judged against its style anchor's look (style_img)."""
+    style_check, style_block = _style_anchor(style_img, 'location', complex_name)
     prompt = f"""You are a QA supervisor for an AI film production pipeline.
 
 The image is the BASE-TRUTH reference "View-Primary" of an empty outdoor location. The camera
@@ -1285,7 +1309,7 @@ place at the same spot: RIGHT, BEHIND, LEFT. Anything the image invents is copie
 
 ## SCORING
 
-**style_score** (0–10): materials, era, weather and light match the description.
+**style_score** (0–10): materials, era, weather and light match the description.{style_check}
 
 **architecture_score** (0–10): the inventory matches — same buildings, landmarks and street
   furniture, nothing missing, nothing added.
@@ -1294,6 +1318,6 @@ place at the same spot: RIGHT, BEHIND, LEFT. Anything the image invents is copie
   every element sits on its described side and at its described distance.
 
 {_room_qa_output_spec(threshold)}"""
-    image_content = [f"# VIEW TO EVALUATE: {OUTDOOR_TRUTH}\n", view_img]
+    image_content = [*style_block, f"# VIEW TO EVALUATE: {OUTDOOR_TRUTH}\n", view_img]
     result, api_error = _call_room_qa(llm, image_content, prompt, OUTDOOR_TRUTH)
     return normalize_room_view_qa(result, pass_threshold=threshold, api_error=api_error)

@@ -50,7 +50,7 @@ SCREENPLAY_SCHEMA = {
                     "location": {"type": "string"},
                     "daytime": {"type": "string"},
                     "raw_narrative": {"type": "string", "description": "Full narative from the original text which was used for this episode, do not shorted used text, it will be used for the context"},
-                    "rewritten_condensed_narrative": {"type": "string", "description": "The episode source text rewritten as a tight, unbroken dramatic script: every spoken line verbatim, every physical beat in chronological sequence, no narrative ellipses or author commentary. This is the dialogue and action coverage contract — every line and beat present here MUST appear in the generated panels. Scene generation must not drop any line. LANGUAGE: must be written in the SAME language as the source text — do NOT translate. Translation causes semantic drift when panels are later generated back into the original language."},
+                    "rewritten_condensed_narrative": {"type": "string", "description": "The episode source text rewritten as a tight, unbroken dramatic script: every spoken line the film keeps (whole beats selected, each kept line quoted or condensed into one complete sentence, never a fragment), every physical beat in chronological sequence, no narrative ellipses or author commentary. This is the dialogue and action coverage contract — every line and beat present here MUST appear in the generated panels. Scene generation must not drop any line. LANGUAGE: must be written in the SAME language as the source text — do NOT translate. Translation causes semantic drift when panels are later generated back into the original language."},
                     "visual_continuity_rules": {"type": "string", "description": "Continuity block injected verbatim into the next episode's scene generator as a mandatory constraint. Format and required sections are defined by the active style's screenplay_episodes prompt. Never use 'same as before' — always write explicit imperatives with full state details."},
                     "active_questions": {
                         "type": "object",
@@ -68,7 +68,7 @@ SCREENPLAY_SCHEMA = {
                     "screenplay_instructions": {"type": "string", "description": "DEPRECATED — kept for backward compatibility with old episode files. Use scenes[].scene_instructions instead."},
                     "scenes": {
                         "type": "array",
-                        "description": "Scene breakdown for this episode. Each episode has 1–3 scenes; each scene is a single location/action unit with its own panel count decided by the screenwriter based on pacing.",
+                        "description": "Scene breakdown for this episode. Each episode has 1–3 scenes; each scene is a single environment/action unit (one place or the places of one environment) with its own panel count decided by the screenwriter based on pacing.",
                         "items": {
                             "type": "object",
                             "properties": {
@@ -91,6 +91,16 @@ SCREENPLAY_SCHEMA = {
                                     "type": "string",
                                     "enum": ["continuous", "time_skip", "new_location"],
                                     "description": "How this scene follows the previous one (across episodes too). continuous = the next moment: everyone keeps their seat, place and wardrobe from the previous exit_state. time_skip / new_location = a declared cut; positions may reset."
+                                },
+                                "environment": {
+                                    "type": "object",
+                                    "description": "The places this scene cuts between. single: one place (places = [location]). complex: rooms of one building or vessel that people walk through. area: open places in sight of each other plus at most one interior people watch from or ride in (a cockpit and the seabed outside; an observation post and the beach); nobody changes place. crosscut: exactly two places at one time, two groups, nobody in both.",
+                                    "properties": {
+                                        "kind": {"type": "string", "enum": ["single", "complex", "area", "crosscut"]},
+                                        "places": {"type": "array", "items": {"type": "string"}, "description": "Place reference names without a view suffix (a vehicle's outside as <Vehicle>-Exterior), location included."},
+                                    },
+                                    "required": ["kind", "places"],
+                                    "additionalProperties": False
                                 },
                                 "detour": {
                                     "type": "string",
@@ -134,7 +144,7 @@ SCREENPLAY_SCHEMA = {
                                     "additionalProperties": False
                                 },
                             },
-                            "required": ["scene_local_id", "location", "panel_count", "scene_instructions", "background_activity", "transition_in", "detour", "setting", "entry_state", "exit_state"],
+                            "required": ["scene_local_id", "location", "environment", "panel_count", "scene_instructions", "background_activity", "transition_in", "detour", "setting", "entry_state", "exit_state"],
                             "additionalProperties": False
                         }
                     },
@@ -152,9 +162,13 @@ PANEL_STATE_SCHEMA = {
   "description": "State-driven panel architecture where motion_action is localized to actors and props.",
   "type": "object",
   "properties": {
+    "place": {
+      "type": "string",
+      "description": "The place this panel is in: one of the scene's environment places, verbatim; the scene's location when it has one place."
+    },
     "actors": {
       "type": "array",
-      "description": "Full roster of actors. Every actor present in the scene must be listed, regardless of in_frame status.",
+      "description": "Full roster of actors in the panel's place. Every actor present there must be listed, regardless of in_frame status.",
       "items": {
         "type": "object",
         "properties": {
@@ -242,7 +256,7 @@ PANEL_STATE_SCHEMA = {
       "description": "Atmospheric or environmental state (e.g., 'lights dimming', 'rain hitting window')."
     }
   },
-  "required": ["actors", "props", "complete_disposition", "environment"],
+  "required": ["place", "actors", "props", "complete_disposition", "environment"],
   "additionalProperties": False
 }
 
@@ -403,7 +417,7 @@ PASS1_SCHEMA = {
                                 "duration": {"type": "integer", "description": "Expected seconds. cold_open ≤4, pivot 3–4, default 6."},
                                 "scale": {"type": "string", "enum": ["WS", "MS", "MCU", "CU", "ECU", "Macro"], "description": "Shot scale that best serves this panel's dramatic intent."},
                                 "motion_intent": {"type": "string", "description": "WHY the primary character is acting — their goal, not the action. E.g. 'Pavel deflects blame to avoid accountability'."},
-                                "dialogue_seed": {"type": "string", "description": "Raw ≤8-word starter for dialogue or voiceover, expanded in Pass 3. Empty string for silent panels."},
+                                "dialogue_seed": {"type": "string", "description": "Raw starter for dialogue or voiceover, within the style's words per line, expanded in Pass 3. Empty string for silent panels."},
                                 "drama_requirements": DRAMA_REQUIREMENTS_SCHEMA,
                             },
                             "required": ["panel_index", "hook_type", "duration", "scale", "motion_intent", "dialogue_seed", "drama_requirements"],
@@ -544,7 +558,7 @@ PASS3_SCHEMA = {
                     "motion_prompt": {"type": "string", "description": "Timestamped physical motion arc, 100+ words. World-space destinations only — never 'toward camera'."},
                     "is_reversed": {"type": "boolean"},
                     "motion_prompt_reversed": {"type": "string", "description": "Populated only when is_reversed=true. Empty string otherwise."},
-                    "dialogue": {"type": "string", "description": f"Spoken line in {_LANG}. ≤8 words. Include speaker name/gender prefix."},
+                    "dialogue": {"type": "string", "description": f"Spoken line in {_LANG}, within the style's words per line. Include speaker name/gender prefix."},
                     "voiceover": {"type": "string", "description": f"Inner monologue in {_LANG}. 4–5 words for pivot panels. No voice prefix."},
                     "voiceover_settings": _VOICEOVER_SETTINGS_SCHEMA,
                     "voiceover_timing": {"type": "string", "description": "before_dialogue | after_dialogue | under_dialogue | during_silence. Required when both voiceover and dialogue are non-empty."},
@@ -560,6 +574,16 @@ PASS3_SCHEMA = {
         }
     },
     "required": ["panels", "nitpicker_report"]
+}
+
+TERRAIN_SCHEMA = {
+    "type": "object",
+    "properties": {"places": {"type": "array", "items": {
+        "type": "object",
+        "properties": {"name": {"type": "string"}, "ground": {"type": "boolean"},
+                       "medium": {"type": "string", "enum": ["air", "water", "vacuum"]}},
+        "required": ["name", "ground", "medium"]}}},
+    "required": ["places"],
 }
 
 CHARACTER_SCHEMA = {
@@ -592,6 +616,8 @@ CHARACTER_SCHEMA = {
                     "E.g. 'Alisa' for 'Alisa-Gown'. Empty for primary refs, locations, and objects."
                 )
             },
+            "ground": {"type": "boolean", "description": "Outdoor places only: false when nobody can stand there — open sky, open space, open water with no bottom in reach. True otherwise."},
+            "medium": {"type": "string", "enum": ["air", "water", "vacuum"], "description": "Outdoor places only: what fills the place — air; water (under water); vacuum (space, an airless moon or asteroid)."},
             "context": {
                 "type": "string",
                 "description": (
@@ -873,6 +899,38 @@ BIBLE_ENRICH_SCHEMA = {
         },
     },
     "required": ["visual_desc", "features", "variants", "conflicts"],
+}
+
+COMPLEX_KINDS = ("building", "apartment", "house", "office", "ship", "spaceship", "station", "estate", "other")
+
+BIBLE_COMPLEX_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "complexes": {
+            "type": "array",
+            "description": "Groups of places that are parts of ONE physical structure or vessel.",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string", "description": "Title-Case-Kebab name of the structure (Nerazrushimyy, Petrov-Apartment)."},
+                    "kind": {"type": "string", "enum": list(COMPLEX_KINDS)},
+                    "members": {"type": "array", "items": {"type": "string"}, "description": "Place keys, as listed."},
+                    "design": {"type": "string", "description": "The shared look: era, architecture, materials, palette, lighting fixtures, signage, wear; cites member keys in brackets."},
+                },
+                "required": ["name", "kind", "members", "design"],
+            },
+        },
+        "duplicates": {
+            "type": "array",
+            "description": "Two or more keys that are one and the same place.",
+            "items": {
+                "type": "object",
+                "properties": {"keys": {"type": "array", "items": {"type": "string"}}, "reason": {"type": "string"}},
+                "required": ["keys", "reason"],
+            },
+        },
+    },
+    "required": ["complexes", "duplicates"],
 }
 
 BIBLE_SETUP_BATCH_SCHEMA = {

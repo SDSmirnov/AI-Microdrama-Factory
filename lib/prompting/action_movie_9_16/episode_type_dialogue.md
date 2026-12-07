@@ -32,7 +32,7 @@ The pause before the answer matters more than the answer. A pause is a panel wit
 
 ### LINES
 
-≤8 words per spoken line. People interrupt and go quiet. Every spoken line in the source appears; none is invented.
+≤{{DIALOGUE_WORDS}} words per spoken line. People interrupt and go quiet. Every line the condensed narrative keeps appears; none is invented.
 
 ### FORBIDDEN
 

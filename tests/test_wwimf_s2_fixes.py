@@ -100,6 +100,24 @@ class RepointCameraTests(unittest.TestCase):
         self.assertEqual(panel['camera_position'], 'near full-length-mirror')
 
 
+    def test_only_the_cameras_own_anchor_is_replaced(self):
+        """Every far anchor was replaced, the gaze target too."""
+        cases = {
+            'at fallen-green-dress-zone, Evelin looking toward right-wall-steel-column':
+                'at full-length-mirror, Evelin looking toward right-wall-steel-column',
+            'facing right-wall-steel-column from near fallen-green-dress-zone':
+                'facing right-wall-steel-column from near full-length-mirror',
+            'looking down from fallen-green-dress-zone': 'looking down from full-length-mirror',
+            'near full-length-mirror, facing right-wall-steel-column':
+                'near full-length-mirror, facing right-wall-steel-column',
+            'looking toward right-wall-steel-column': 'looking toward right-wall-steel-column',
+        }
+        for before, after in cases.items():
+            panel = {'camera_position': before}
+            repoint_camera(panel, self._b(0.1, 2.5))
+            self.assertEqual(panel['camera_position'], after, before)
+
+
 class BelowFramePropTests(unittest.TestCase):
     def _panel(self, scale='CU', focus='Evelin', position="in The-Man's right hand on his knee at [leather-sofa]"):
         return {'drama_requirements': {'shot_scale': scale, 'focus_priority': {'primary_target': 'The-Man',

@@ -192,9 +192,10 @@ def infer_seat(text: str | None, side: str = 'lhd') -> str | None:
 # --------------------------------------------------------------------------- vehicle lookup
 
 def vehicle_base(panel: dict, scene: dict | None = None, lookup=None) -> str | None:
-    """The vehicle whose interior view the panel names, else the scene's location: an interior view, or (given
+    """The vehicle whose interior view the panel names, else its place (Pass 1A's, else the scene's): an interior view, or (given
     `lookup`) a bare vehicle name with interior views, since Pass 1B writes no view."""
-    refs = panel.get('location_references') or [location := (scene or {}).get('location', '')]
+    location = (panel.get('state') or {}).get('place') or (scene or {}).get('location', '')  # ledger.panel_place
+    refs = panel.get('location_references') or [location]
     for name in refs:
         for suffix in INTERIOR_SUFFIXES:
             if name and name.endswith(suffix):

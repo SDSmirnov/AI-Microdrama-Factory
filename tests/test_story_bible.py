@@ -11,7 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from lib.core.project import Project
 from lib.core.schemas import (
-    BIBLE_CHUNK_SCHEMA, BIBLE_ENRICH_BATCH_SCHEMA, BIBLE_ENRICH_SCHEMA, BIBLE_GLEAN_SCHEMA, BIBLE_RESOLVE_SCHEMA,
+    BIBLE_CHUNK_SCHEMA, BIBLE_COMPLEX_SCHEMA, BIBLE_ENRICH_BATCH_SCHEMA, BIBLE_ENRICH_SCHEMA, BIBLE_GLEAN_SCHEMA, BIBLE_RESOLVE_SCHEMA,
     BIBLE_SETUP_BATCH_SCHEMA, BIBLE_TIMELINE_SCHEMA, CHARACTER_SCHEMA, ROOM_DETAIL_SCHEMA, ROOM_VOCABULARY_CRITIQUE_SCHEMA, ROOM_VOCABULARY_SCHEMA,
 )
 from lib.studio import archivist
@@ -79,8 +79,9 @@ def enrich_for(name, prompt):
 
 
 class FakeLLM:
-    def __init__(self, fail_enrich=False):
+    def __init__(self, fail_enrich=False, complexes=()):
         self.calls, self.fail_enrich, self.glean_round = [], fail_enrich, {}
+        self.complexes = list(complexes)
 
     def make_json(self, prompt, schema):
         self.calls.append((schema, prompt))
@@ -109,6 +110,8 @@ class FakeLLM:
                 return None
             return {'entities': [{'key': m[1], **enrich_for(m[2], b)} for b in self.blocks(prompt)
                                  if (m := re.match(r'ENTITY (\S+): (\S+) \(', b))]}
+        if schema is BIBLE_COMPLEX_SCHEMA:
+            return {'complexes': json.loads(json.dumps(self.complexes)), 'duplicates': []}
         if schema is ROOM_VOCABULARY_SCHEMA:
             return {'named_positions': [{'id': 'desk', 'description': 'desk'}]}
         if schema is ROOM_VOCABULARY_CRITIQUE_SCHEMA:
@@ -165,6 +168,32 @@ class ChunkTests(unittest.TestCase):
         self.assertEqual(list(cands), ['messenger'])
         self.assertFalse(needs_ref({'refs': refs, 'chapters': ['c1'], 'type': 'Character', 'aliases': ['гонец']}))
         self.assertTrue(needs_ref({'refs': refs * 3, 'chapters': ['c1'], 'type': 'Character', 'aliases': ['гонец']}))
+
+    def test_a_fact_copied_from_another_person_is_dropped(self):
+        """Meta got Yason's spacesuit list, quotes and all, though its sentences name Kerk and Yason or nobody: the
+        run goes. Judged per source: Lena, named where she shares Yason's headphones, keeps them, and loses the
+        spacesuit she shares with Kerk on his sentence alone; a room shares its furniture's facts by design."""
+        from lib.studio.archivist import _references
+        c = archivist.Chunk('c1#001', 'c1', 0, 'Мета осталась у пульта. Керк и Ясон надели скафандры. '
+                                                'Стекла шлемов темнели. Лена и Ясон надели наушники.')
+        suit = ('carried', 'wears a spacesuit', 'Керк и Ясон надели скафандры')
+        glass = ('carried', 'helmet glass darkens', 'Стекла шлемов темнели')
+        phones = ('carried', 'wears headphones', 'надели наушники')
+        extracted = {c.id: {'entities': [
+            ent('Yason', 'Character', ['Ясон'], suit, glass, phones),
+            ent('Kerk', 'Character', ['Керк'], suit),
+            ent('Meta', 'Character', ['Мета'], ('furniture', 'stands at the console', 'Мета осталась у пульта'),
+                suit, glass),
+            ent('Lena', 'Character', ['Лена'], suit, phones),
+            ent('Ship-Bridge', 'Room', ['пульт'], suit)]}}
+        refs, _ = _references([c], extracted, {c.id: 'T01'})
+        facts = {k: [r['fact'] for r in refs if r['key'] == k] for k in ('yason', 'kerk', 'meta', 'lena', 'ship-bridge')}
+        self.assertEqual(facts['meta'], ['stands at the console'])
+        self.assertEqual(facts['lena'], ['wears headphones'])
+        self.assertEqual(facts['yason'], ['wears a spacesuit', 'helmet glass darkens', 'wears headphones'])
+        self.assertEqual(facts['kerk'], ['wears a spacesuit'])
+        self.assertEqual(facts['ship-bridge'], ['wears a spacesuit'])  # not a person: never judged
+        self.assertEqual([r['id'] for r in refs if r['key'] == 'lena'], ['c1#001/9'])  # the others keep their ids
 
     def test_a_lead_named_often_gets_a_ref_without_description(self):
         """A person named twice is no extra (Doppelganger: Kolya, two mentions, half of every two-shot); a thing needs
@@ -341,6 +370,12 @@ class BibleTests(unittest.TestCase):
         self.assertTrue(any('PART 1 of' in p for p in prompts))
         self.assertTrue(any('merging partial versioned references' in p for p in prompts))
         self.assertEqual(bible['entities']['ivan-petrov']['variants'][0]['label'], 'brown-coat')
+        # only part 1 holds the first appearance: a later part's outfit is a variant, and the merge keeps part 1's
+        # base (Kerk's part 2 opened in the boarding spacesuit and made it his base look)
+        parts = [p for p in prompts if 'PART ' in p and ' of ' in p and 'merging' not in p]
+        self.assertGreater(len(parts), 1)
+        self.assertEqual([archivist._LATER_PART in p for p in parts], [False] + [True] * (len(parts) - 1))
+        self.assertTrue(all("the base look is PART 1's" in p for p in prompts if 'merging' in p))
 
     def test_second_run_is_fully_cached_and_change_reruns_its_chunk(self):
         bible, _, _ = self.build()
@@ -1065,6 +1100,13 @@ class VehicleViewTests(unittest.TestCase):
         self.assertEqual([s.name for s in plan(bible, entities['ship'], None)], ['Pirrus-Odin-Exterior'])
         self.assertEqual(len(plan(bible, entities['taxi'], None)), 3)  # a taxi rank outside is no room inside
 
+    def test_open_space_people_fly_through_is_an_outdoor_place(self):
+        """Lincor S01E02 had no place for the suited flight to the battleship ('the sky' is no entity), so the
+        screenplay set it in the ship's nozzle."""
+        from lib.studio.archivist import _RULES
+        self.assertIn('Battleship-Approach-Space', _RULES)
+        self.assertIn('the sky or weather as a backdrop', _RULES)
+
     def test_vehicle_compartments_are_rooms_cast_as_sections(self):
         """An airliner: the bible names its cockpit and cabin as Rooms under its name; casting gives the plane its
         Exterior only and sizes each compartment as the section where the action is, not the whole hull."""
@@ -1210,6 +1252,18 @@ class BibleCastingTests(unittest.TestCase):
         self.assertEqual(week2[1].name, 'Ivan-Petrov-Brown-Coat')
         self.assertIn('outdoors (Week 2 – Week 2)', week2[1].context)
 
+    def test_looks_of_one_period_are_variants_by_circumstance(self):
+        """A SWAT kit on the raid, the uniform at the desk: two looks in one period, each its own ref."""
+        from lib.studio.bible_casting import plan
+        period = self.bible['chapters'][0]['periods'][0]
+        ivan = {**self.bible['entities']['ivan-petrov'], 'variants': [
+            {'label': label, 'variance': label, 'context': context, 'description': label, 'refs': [],
+             'time_context': {'from': period, 'to': period}}
+            for label, context in (('swat-armour', 'on the raid'), ('uniform', 'at the desk, typing the report'))]}
+        slots = plan(self.bible, ivan, chapter_window(self.bible, 's01e001'))
+        self.assertEqual([s.name for s in slots], ['Ivan-Petrov', 'Ivan-Petrov-Swat-Armour', 'Ivan-Petrov-Uniform'])
+        self.assertTrue(slots[2].context.startswith('at the desk, typing the report ('))
+
     def test_casting_reads_the_setting_and_its_era_over_the_bible(self):
         from lib.studio.bible_casting import cast_from_bible
         llm = CastLLM()
@@ -1309,6 +1363,38 @@ class BibleCastingTests(unittest.TestCase):
         self.assertNotIn('## LOOK', next(p for p in llm.prompts if p is not ivan))  # characters only
         with mock.patch.dict('os.environ', {'AI_FACE_SEED': '7'}):
             self.assertEqual(returned_names(self.cast('s01e001')[1].prompts[0]), ['Ivan-Petrov'])
+
+    def misdeal(self):
+        """A later dealing rule that forbids every look Ivan was dealt."""
+        dealt = set(self.ref('Ivan-Petrov')['bible_face'].replace('; ', ': ').split(': ')[1::2])
+        return mock.patch('lib.studio.bible_casting._misfits', side_effect=lambda e, region='': dealt)
+
+    def test_a_cast_face_survives_a_new_dealing_rule(self):
+        """A series dir that copied the bible and refs to cast the next chapter rewrote every cast character, since
+        `_misfits` re-dealt their faces (CRAB)."""
+        self.cast(None)
+        before = self.ref('Ivan-Petrov')
+        self.assertEqual(before['bible_face_seed'], 0)
+        with self.misdeal():
+            result, _ = self.cast(None)
+        self.assertNotIn('Ivan-Petrov', result['written'])
+        self.assertEqual(before, self.ref('Ivan-Petrov'))
+
+    def test_a_ref_cast_before_faces_were_stored_is_stamped_not_rewritten(self):
+        with mock.patch('lib.studio.bible_casting._misfits', side_effect=lambda e, region='': set()):
+            self.cast(None)  # cast under the rule before _misfits, its face not stored
+        rule = self.misdeal()
+        for path in self.project.ref_dir.glob('*.json'):  # no ref stored a face yet, variations neither
+            ref = json.loads(path.read_text(encoding='utf-8'))
+            path.write_text(json.dumps({k: v for k, v in ref.items() if not k.startswith('bible_face')}))
+        old = self.ref('Ivan-Petrov')
+        self.project.character_info.clear()
+        with rule:  # today's rule deals him otherwise; the rule before _misfits gives his hash
+            result, _ = self.cast(None)
+        self.assertNotIn('Ivan-Petrov', result['written'])
+        stamped = self.ref('Ivan-Petrov')
+        self.assertEqual(old, {k: v for k, v in stamped.items() if not k.startswith('bible_face')})
+        self.assertIn('face shape: ', stamped['bible_face'])
 
 
 class FaceTraitTests(unittest.TestCase):

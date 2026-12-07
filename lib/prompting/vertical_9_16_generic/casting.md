@@ -16,7 +16,8 @@ For each NEW character:
   - Distinctive features: only those the source names (marks, accessories, grooming, habitual gesture) or the LOOK block deals (one permanent mark); leave it out otherwise
   - **Carried and worn items**: only those the bible's facts or the source excerpts name, each with where
     it is carried (e.g. "in the left inner jacket pocket", "holstered on the right hip"). An item a scene
-    takes out of a pocket or bag is carried from the start. Add nothing else: no watch, jewellery,
+    takes out of a pocket or bag is carried from the start. The hands are empty: an item is drawn where it is
+    carried, never held in a hand (a panel puts it there). Add nothing else: no watch, jewellery,
     glasses, lanyard, keycard, bag or grooming detail the source does not give. A missing item is not a gap.
     Visual Description draws only what shows; pocket contents and props used once (taken out in one
     scene) are not drawn — they get their own Object refs.
@@ -92,6 +93,7 @@ For each NEW reference:
 - Name: Full name
 - Visual Description: Photorealistic environment description
 - Distinctive features
+- Typical casual reality details in the current settings, which would usually be there for real, even if they were not mentioned specifically in the source text to avoid sterile 3D-game bare looks
 
 ## **IMPORTANT Background RULES** TO STATE IN INSTRUCTIONS
 - For characters - use EMPTY BACKGROUND

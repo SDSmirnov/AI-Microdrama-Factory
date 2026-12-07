@@ -55,24 +55,7 @@ def _default_video_model() -> str:
 DEFAULT_VIDEO_MODEL = _default_video_model()
 VIDEO_TERMINAL_STATUSES = ("completed", "failed", "cancelled", "expired")
 
-# grok-imagine-video-1.5 caps resolution at 720p and input_references at 14
-# (openrouter.ai model page). 720p is the DEFAULT_VIDEO_MODEL cap — callers get
-# a clamp + log instead of a 400 from the API.
-VIDEO_MAX_RESOLUTION = 720
-VIDEO_MAX_REFS = 14
-
-
-def _clamp_resolution(resolution: str) -> str:
-    """Clamp 'NNNp' resolutions above the model cap (e.g. 1080p -> 720p)."""
-    raw = (resolution or "").strip().lower()
-    if raw.endswith("p") and raw[:-1].isdigit():
-        if int(raw[:-1]) > VIDEO_MAX_RESOLUTION:
-            logger.warning(
-                "Resolution %s exceeds model cap %dp — clamped to %dp.",
-                resolution, VIDEO_MAX_RESOLUTION, VIDEO_MAX_RESOLUTION,
-            )
-            return f"{VIDEO_MAX_RESOLUTION}p"
-    return resolution
+VIDEO_MAX_REFS = 14  # grok-imagine-video-1.5 (openrouter.ai model page)
 
 
 class VideoPayloadError(ValueError):
@@ -122,7 +105,7 @@ def build_video_payload(
             "model": model or _default_video_model(),
             "prompt": prompt,
             "duration": duration,
-            "resolution": _clamp_resolution(resolution),
+            "resolution": resolution,
             "input_references": [
                 OpenRouterLLM._to_image_part(start_image), *references
             ],
@@ -149,7 +132,7 @@ def build_video_payload(
         "model": model or _default_video_model(),
         "prompt": prompt,
         "duration": duration,
-        "resolution": _clamp_resolution(resolution),
+        "resolution": resolution,
         "frame_images": frame_images,
     }
     if aspect_ratio:
@@ -171,6 +154,15 @@ def _openrouter_model(name: str) -> str:
 
 def _reasoning(effort: str) -> dict:
     return {"reasoning": {"effort": effort}} if effort else {}
+
+
+def _overthought(data: dict, cap: int) -> int:
+    """Reasoning tokens past the cap of a reply cut off at max_tokens; 0 when uncapped, whole or within the cap."""
+    if not cap or data["choices"][0].get("finish_reason") != "length":
+        return 0
+    used = ((data.get("usage") or {}).get("completion_tokens_details") or {}).get("reasoning_tokens") or 0
+    return max(0, used - cap)
+
 
 class OpenRouterLLM(BaseLLM):
     """Text and image generation via OpenRouter API."""
@@ -356,8 +348,25 @@ class OpenRouterLLM(BaseLLM):
         else:
             payload["response_format"] = {"type": "json_object"}
 
+        return self._extract_text(self._post_capped(payload, reasoning_tokens))
+
+    def _post_capped(self, payload: dict, cap: int) -> dict:
+        """_post_openrouter, asked once more with the overspend added when a reply was cut off after the model
+        thought past its cap: Gemini ignores `reasoning.max_tokens` (gemini-4-hydrogen thought 9.85k of a 4k cap
+        and cut a 7.5k reply at 6.15k, 2026-12-09). A loop within the cap is the caller's to re-ask; so is a raised
+        budget the model refuses (400: over its output limit, 65,536 for gemini-3.8-flash)."""
         data = self._post_openrouter(payload, timeout=300)
-        return self._extract_text(data)
+        if extra := _overthought(data, cap):
+            budget = payload["max_tokens"] + extra
+            logger.warning(f"    ⚠️  {data.get('model', '?')} thought {extra} tokens past its {cap} cap and was cut off: "
+                           f"asking again with {budget} tokens")
+            try:
+                data = self._post_openrouter({**payload, "max_tokens": budget}, timeout=300)
+            except requests.HTTPError as e:
+                if getattr(e.response, "status_code", None) != 400:
+                    raise
+                logger.warning(f"    ⚠️  {budget} tokens refused, keeping the cut-off reply: {str(e)[:200]}")
+        return data
 
     def make_json(self, prompt: str, schema: dict = None, max_tokens: int = 100000,
                   reasoning_tokens: int = 0) -> dict:
@@ -400,8 +409,7 @@ class OpenRouterLLM(BaseLLM):
         @retry_on_errors(max_retries=3, backoff_factor=2)
         def _call():
             self.text_limiter.acquire()
-            data = self._post_openrouter(payload, timeout=300)
-            return self._extract_text(data)
+            return self._extract_text(self._post_capped(payload, reasoning_tokens))
 
         return _call()
 
@@ -489,6 +497,10 @@ class OpenRouterLLM(BaseLLM):
                 # "regenerate" return a near-duplicate of its input.
                 "temperature": temperature, "seed": self.seeds.next(), "top_p": 0.8
             }
+            if 'nano-banana-3' in self.image_model:
+                payload.pop('max_output_tokens', None)
+                payload.pop('top_p', None)
+                payload.pop('seed', None)
             data = self._post_openrouter(payload, timeout=180)
             try:
                 image_url = data["choices"][0]["message"]["images"][0]["image_url"]["url"]
@@ -587,6 +599,11 @@ class OpenRouterLLM(BaseLLM):
                 # path: a retry must be a new sample, not a near-duplicate.
                 "temperature": 0.25, "seed": self.seeds.next(), "top_p": 0.8,
             }
+            if 'nano-banana-3' in self.image_model:
+                payload.pop('max_output_tokens', None)
+                payload.pop('top_p', None)
+                payload.pop('seed', None)
+
             data = self._post_openrouter(payload, timeout=180)
             try:
                 image_url = data["choices"][0]["message"]["images"][0]["image_url"]["url"]
@@ -835,7 +852,7 @@ class OpenRouterLLM(BaseLLM):
         reference_images: ordered ref list, mapped 1:1 to input_references; the
             prompt's <IMAGE_N> tags must follow this same order (Item 2 assembler).
         duration: seconds (model-dependent, 1-15 for grok-imagine-video-1.5).
-        resolution: e.g. "480p", "720p" (values above the model's 720p cap are clamped).
+        resolution: e.g. "480p", "720p"; capabilities.plan_clip fits it to the model.
         Returns raw video bytes (MP4). Raises TimeoutError/RuntimeError on failure.
         """
         payload = build_video_payload(

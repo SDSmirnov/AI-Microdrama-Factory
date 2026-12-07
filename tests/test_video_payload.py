@@ -121,12 +121,9 @@ class BuildVideoPayloadTests(unittest.TestCase):
         )
         self.assertEqual(len(payload["frame_images"]), 1)
 
-    def test_resolution_clamped_to_model_cap(self):
-        start = _png_data_url()
-        payload = build_video_payload(
-            prompt="P", start_image=start, resolution="1080p",
-        )
-        self.assertEqual(payload["resolution"], "720p")
+    def test_resolution_is_sent_as_planned(self):
+        payload = build_video_payload(prompt="P", start_image=_png_data_url(), resolution="1080p")
+        self.assertEqual(payload["resolution"], "1080p")
 
     def test_resolution_below_cap_kept(self):
         start = _png_data_url()

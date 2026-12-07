@@ -15,7 +15,7 @@
 - SPATIAL CONSISTENCY LAW: Characters keep their positions relative to each other and to the room until an action explicitly moves them. A spatial flip without a corresponding move in motion_prompt is a hard failure.
 - PHYSICAL REALISM: Bodies have weight, weapons have recoil and finite ammunition, people tire, injuries persist. No teleportation, no instantaneous state changes.
 - VOICE CARRIES THE BEATS: Dialogue and character-beat panels have dialogue or voiceover — a short bark, a command, or a 4–5 word inner flash. An action panel with continuous motion and a named sound event may have neither. Inner monologue reveals what the image cannot show; it never narrates the obvious. INNER MONOLOGUE HARD LIMIT: 4–5 words.
-- DIALOGUE IS PERFORMANCE: ≤8 words per line. Staccato. Emotionally specific.
+- DIALOGUE IS PERFORMANCE: ≤{{DIALOGUE_WORDS}} words per line. Staccato. Emotionally specific.
 - VOICE BUDGET: 24 chars/sec × panel duration = hard character limit shared by dialogue + voiceover combined. 6s panel = 144 chars total. Exceed it and TTS truncates.
 - MUTED VIEWING: Many viewers watch with sound off. Every panel must convey positions, threat and outcome through image alone. Audio enhances — it never carries.
 - CONSTANT CHANGE LAW: At every second of every panel, at least one layer must be active: (a) visible physical motion on screen, OR (b) dialogue subtitle appearing, OR (c) voiceover subtitle appearing. Two consecutive silent, motionless seconds = dead screen.

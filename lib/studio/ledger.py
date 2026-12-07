@@ -7,13 +7,12 @@ import math
 import re
 from dataclasses import dataclass
 
-from lib.core.utils import detour
+from lib.core.utils import VIEW_SUFFIX, detour
 from lib.studio.vehicle_geometry import SEATS, infer_seat, vehicle_kind
 
 _CABIN = (*SEATS, 'cargo', 'trunk', 'outside')
 
 PLACE_TYPES = frozenset({'room', 'vehicle', 'outdoor', 'location'})  # ref types, any case (text casting)
-_VIEW_SUFFIX = re.compile(r'-(View-.*|Interior-.*|Exterior)$')
 # 'P4 [narrative | WS | Dzhukich-Office]': the place a scene_instructions panel beat is in
 _BEAT_PLACE = re.compile(r'\bP\d+\s*\[[^\]|]*\|[^\]|]*\|\s*([^\]|]+?)\s*\]')
 # 'ride inside the suburban train carriage streaking along …': what follows names the vehicle people are in
@@ -56,7 +55,31 @@ def vehicle_names(character_info: dict) -> set[str]:
 
 
 def area_of(location_ref: str) -> str:
-    return _VIEW_SUFFIX.sub('', location_ref or '')
+    return VIEW_SUFFIX.sub('', location_ref or '')
+
+
+ENVIRONMENTS = ('single', 'complex', 'area', 'crosscut')
+
+
+def environment_kind(scene: dict | None) -> str:
+    """The scene's environment kind; a scene without one (old metadata) is single."""
+    kind = ((scene or {}).get('environment') or {}).get('kind') or 'single'
+    return kind if kind in ENVIRONMENTS else 'single'
+
+
+def scene_places(scene: dict | None) -> list[str]:
+    """The places a scene may cut between: its location, then its environment's places; [location] when single."""
+    location = (scene or {}).get('location') or ''
+    if environment_kind(scene) == 'single':
+        return [location] if location else []
+    listed = ((scene or {}).get('environment') or {}).get('places') or []
+    return list(dict.fromkeys(p for p in [location, *listed] if p))
+
+
+def panel_place(panel: dict, scene: dict | None = None) -> str:
+    """The panel's place ref: its first location_references, else Pass 1A's state.place, else the scene's location."""
+    refs = panel.get('location_references') or []
+    return refs[0] if refs else ((panel.get('state') or {}).get('place') or (scene or {}).get('location') or '')
 
 
 def location_anchors(location_ref: str, lookup) -> dict | None:
@@ -73,6 +96,14 @@ def location_anchors(location_ref: str, lookup) -> dict | None:
 def _room_m(anchors: dict):
     room = anchors.get('room_m')
     return room if isinstance(room, (list, tuple)) and len(room) == 2 and min(room) > 0 else None
+
+
+def terrain(ref: str, lookup) -> tuple[bool, str]:
+    """(ground, medium) of the place a view ref or place name belongs to: its own card's, else its View-Primary's
+    (casting copies them to every view); a street's (True, 'air') for any other place."""
+    from lib.core.prompts import MEDIA
+    info = (lookup(ref) if ref else None) or lookup(f'{area_of(ref)}-View-Primary') or {}
+    return info.get('ground') is not False, info.get('medium') if info.get('medium') in MEDIA else 'air'
 
 
 SAME_PLACE_M = 1.0  # a declared spot and the seat or spot at it: Doppelganger S1 declared head-of-table-zone, the
@@ -99,8 +130,7 @@ def same_spot(declared: str, have: Place, anchors: dict | None) -> bool:
 
 def places(panel: dict, scene: dict | None = None) -> dict[str, Place]:
     """Character name → place in this panel."""
-    refs = panel.get('location_references') or [(scene or {}).get('location', '')]
-    area = area_of(refs[0] if refs else '')
+    area = area_of(panel_place(panel, scene))
     out = {}
     for a in panel.get('state', {}).get('actors', []):
         explicit = a.get('vehicle_position')
@@ -142,23 +172,43 @@ def _changes_look(panel: dict, name: str) -> bool:
     return bool(_WARDROBE.search(_actor_text(panel, name)))
 
 
+def _anchors_of(scene: dict, lookup):
+    """area → its anchor_points (the scene's location's for an area without its own), cached per call."""
+    cache: dict[str, dict | None] = {}
+
+    def get(area: str) -> dict | None:
+        if lookup and area not in cache:
+            cache[area] = location_anchors(area, lookup) or location_anchors(scene.get('location', ''), lookup)
+        return cache.get(area)
+    return get
+
+
 def panel_issues(panels: list[dict], scene: dict, lookup=None) -> list[Issue]:
     """Consecutive panels: a move or a wardrobe change needs a reason in motion_action/pose; with `lookup` (ref name →
-    JSON), a zone and the seat at it are one place (same_spot)."""
-    anchors = location_anchors(scene.get('location', ''), lookup) if lookup else None
+    JSON), a zone and the seat at it are one place (same_spot). In a scene of several places a person is compared with
+    their last panel, in metres only within one place; going to another place needs a move too."""
+    anchors = _anchors_of(scene, lookup)
+    several = len(scene_places(scene)) > 1
     issues = []
     sid = scene.get('scene_id', scene.get('scene_local_id'))
-    ordered = sorted(panels, key=lambda p: p.get('panel_index', 0))
-    for prev, cur in zip(ordered, ordered[1:]):
-        before, after = places(prev, scene), places(cur, scene)
-        for name in before.keys() & after.keys():
+    seen: dict[str, tuple[dict, Place]] = {}
+    for cur in sorted(panels, key=lambda p: p.get('panel_index', 0)):
+        after = places(cur, scene)
+        for name, now in after.items():
+            if name not in seen:
+                continue
+            prev, was = seen[name]
             why = _actor_text(prev, name) + _actor_text(cur, name)
-            move = _moved(before[name], after[name], anchors)
-            if move and not _MOVE.search(why):
+            if several and was.area != now.area:
+                if not _MOVE.search(why):
+                    issues.append(Issue(sid, cur.get('panel_index'), name,
+                                        f'goes from {was.area} to {now.area} with no move in motion_action'))
+            elif (move := _moved(was, now, anchors(now.area))) and not _MOVE.search(why):
                 issues.append(Issue(sid, cur.get('panel_index'), name, f'moves {move} with no move in motion_action'))
-            if _changed_look(before[name], after[name]) and not _WARDROBE.search(why):
+            if _changed_look(was, now) and not _WARDROBE.search(why):
                 issues.append(Issue(sid, cur.get('panel_index'), name,
-                                    f'wardrobe {before[name].look} → {after[name].look} with no change in the action'))
+                                    f'wardrobe {was.look} → {now.look} with no change in the action'))
+        seen = (seen if several else {}) | {n: (cur, p) for n, p in after.items()}
     return issues
 
 
@@ -216,7 +266,7 @@ def declared_issues(panels: list[dict], scene_spec: dict, lookup=None) -> list[I
     (ref name → JSON), a place is matched in metres (same_spot)."""
     if not panels:
         return []
-    anchors = location_anchors(scene_spec.get('location', ''), lookup) if lookup else None
+    anchors = _anchors_of(scene_spec, lookup)
     ordered = sorted(panels, key=lambda p: p.get('panel_index', 0))
     sid = scene_spec.get('scene_local_id')
     issues = []
@@ -231,7 +281,7 @@ def declared_issues(panels: list[dict], scene_spec: dict, lookup=None) -> list[I
                 issues.append(Issue(sid, panel.get('panel_index'), item['character'],
                                     f'{key} declares seat {want}, panel has {have.seat}'))
             place = (item.get('place') or '').strip()
-            if ANCHOR.fullmatch(f'[{place}]') and have.anchor and not same_spot(place, have, anchors):
+            if ANCHOR.fullmatch(f'[{place}]') and have.anchor and not same_spot(place, have, anchors(have.area)):
                 issues.append(Issue(sid, panel.get('panel_index'), item['character'],
                                     f'{key} declares place {place}, panel has {have.anchor}'))
             if item.get('visual_ref') and have.look and have.look != item['visual_ref'] \
@@ -241,17 +291,50 @@ def declared_issues(panels: list[dict], scene_spec: dict, lookup=None) -> list[I
     return issues
 
 
-def _setting_issue(scene: dict, kinds: dict[str, str]) -> str | None:
-    """A scene whose panel beats leave its place: two places that are no vehicle (a car intercuts with the street it
-    drives), or a scene in a vehicle cutting to a room (Lincor EP2: the ship in orbit, landing, then the admiral's
-    office, one scene)."""
+def _setting_issue(scene: dict, kinds: dict[str, str], complexes: dict[str, str] | None = None) -> str | None:
+    """A scene whose panel beats leave its environment. A single-place scene: two places that are no vehicle (a car
+    intercuts with the street it drives), or a scene in a vehicle cutting to a room (Lincor EP2: the ship in orbit,
+    landing, then the admiral's office, one scene). A scene of several places names only them, and they fit its kind
+    (_environment_issue)."""
     tags = _BEAT_PLACE.findall(scene.get('scene_instructions') or '')
     beats = [p for p in dict.fromkeys(area_of(t).lower() for t in tags) if p in kinds]
+    if environment_kind(scene) != 'single':
+        own = {area_of(p).lower() for p in scene_places(scene)}
+        if outside := [p for p in beats if p not in own]:
+            return (f"panel beats name {', '.join(outside)}, outside the scene's environment places "
+                    f"({', '.join(scene_places(scene))}): add them to environment.places or start a new scene")
+        return _environment_issue(scene, kinds, complexes or {})
+    home = area_of(scene.get('location') or '').lower()
     grounds = [p for p in beats if kinds[p] != 'vehicle']
-    in_vehicle = kinds.get(area_of(scene.get('location') or '').lower()) == 'vehicle'
-    if len(grounds) > 1 or in_vehicle and any(kinds[p] == 'room' for p in grounds):
-        return (f"one scene spans {', '.join(beats)}: a scene is one place and one time; start a new scene "
-                "(transition_in new_location or time_skip) at each change of place")
+    if len(grounds) > 1 or kinds.get(home) == 'vehicle' and any(kinds[p] == 'room' for p in grounds):
+        return (f"one scene spans {', '.join(beats)}: a single-place scene is one place and one time; declare an "
+                "environment (complex, area or crosscut) or start a new scene at each change of place")
+    return None
+
+
+def _interior(place: str, kinds: dict[str, str]) -> bool:
+    """A room, or a vehicle named bare (its cabin); a vehicle's Exterior and an outdoor place are no interior."""
+    return not place.endswith('-Exterior') and kinds.get(area_of(place).lower()) in ('room', 'vehicle')
+
+
+def _environment_issue(scene: dict, kinds: dict[str, str], complexes: dict[str, str]) -> str | None:
+    """complex: every place is one building or vessel (one `complex` in their refs, or all named under one vehicle);
+    area: at most one interior, the rest open places or Exteriors; crosscut: exactly two places."""
+    kind, places = environment_kind(scene), scene_places(scene)
+    areas = [area_of(p).lower() for p in places]
+    if kind == 'complex':
+        shared = {complexes.get(a) for a in areas}
+        vehicles = [v for v, k in kinds.items() if k == 'vehicle']
+        under = any(all(a == v or a.startswith(f'{v}-') for a in areas) for v in vehicles)
+        if len(places) < 2 or not (len(shared) == 1 and None not in shared or under):
+            return (f"environment complex: {', '.join(places)} are not rooms of one building or vessel (their refs "
+                    "share no complex): use area, crosscut, or one scene per place")
+    elif kind == 'area':
+        if len(inside := [p for p in places if _interior(p, kinds)]) > 1:
+            return (f"environment area: {', '.join(inside)} are {len(inside)} interiors; an area is open places in "
+                    "sight of each other plus at most one interior people watch from or ride in")
+    elif kind == 'crosscut' and len(places) != 2:
+        return f"environment crosscut: {len(places)} place(s) ({', '.join(places)}); a cross-cut is exactly two"
     return None
 
 
@@ -260,7 +343,8 @@ def _rider_issue(scene: dict, kinds: dict[str, str]) -> str | None:
     seated in the carriage, the scene set in the tunnel it enters; the blocking sat them on the rails), or behind its
     window (the platform scene before it: a drunk shouting at 'Dima … behind the side window of the moving
     carriage', the story told from inside)."""
-    if kinds.get(area_of(scene.get('location') or '').lower()) != 'outdoor':
+    if kinds.get(area_of(scene.get('location') or '').lower()) != 'outdoor' \
+            or any(_interior(p, kinds) for p in scene_places(scene)):  # an area scene with the cabin they ride in
         return None
     opening = f"{scene.get('initial_disposition') or ''} {(scene.get('scene_instructions') or '').split('||')[0]}"
     rides = [m.group(0).rsplit(' ', 1)[0] for m in _RIDING.finditer(opening) if vehicle_kind(m.group(1))]
@@ -271,10 +355,43 @@ def _rider_issue(scene: dict, kinds: dict[str, str]) -> str | None:
     return None
 
 
+_PARAGRAPH_MIN = 120  # a paragraph this long found again in another episode was copied, not quoted
+
+
+def _paragraphs(text: str) -> list[str]:
+    """Runs of whole sentences at least _PARAGRAPH_MIN long, one starting at each sentence (whitespace folded):
+    a copied paragraph shares them wherever the line breaks fell."""
+    sentences = [x for x in re.split(r'(?<=[.!?…»])\s+', ' '.join((text or '').split())) if x]
+    runs = []
+    for i in range(len(sentences)):
+        run = ''
+        for x in sentences[i:]:
+            run = f'{run} {x}'.strip()
+            if len(run) >= _PARAGRAPH_MIN:
+                runs.append(run)
+                break
+    return runs
+
+
+def _repeated_narrative(episodes: list) -> list[Issue]:
+    """An episode's raw_narrative holding a paragraph of an earlier episode's: each episode covers its own stretch of
+    the source (CRAB EP5 opened its own text and ended with EP4's last paragraph, then wrote a finale on it)."""
+    issues, seen = [], {}
+    for ep in episodes:
+        for para in _paragraphs(ep.get('raw_narrative') or ''):
+            if (owner := seen.get(para)) is not None and owner != ep.get('episode_id'):
+                issues.append(Issue(ep.get('episode_id'), 'episode', '',
+                                    f"raw_narrative repeats a paragraph of episode {owner} ('{para[:60]}…'): copy only "
+                                    "this episode's own stretch of the source, verbatim, no paragraph twice"))
+                break
+            seen.setdefault(para, ep.get('episode_id'))
+    return issues
+
+
 def screenplay_issues(screenplay: dict, refs: dict | None = None) -> list[Issue]:
     """Declared exit_state of each scene → entry_state of the next continuous scene; a detour is skipped, the
     present resumes from the scene before it. A pov episode names its pov_character; visual_continuity_rules are not
-    cut off before their CHARACTER STATE LEDGER. With refs, a scene stays in one place (_setting_issue)."""
+    cut off before their CHARACTER STATE LEDGER. With refs, a scene stays in its environment (_setting_issue)."""
     scenes = [(ep.get('episode_id'), s) for ep in screenplay.get('episodes', []) for s in ep.get('scenes', [])
               if not detour(s)]
     issues = []
@@ -285,13 +402,16 @@ def screenplay_issues(screenplay: dict, refs: dict | None = None) -> list[Issue]
         if 'ACTIVE LIGHTING:' in rules and 'CHARACTER STATE LEDGER:' not in rules:
             issues.append(Issue(ep.get('episode_id'), 'episode', '', 'visual_continuity_rules is cut off before its '
                                                                      'CHARACTER STATE LEDGER: write every section'))
-    kinds = {}
+    issues += _repeated_narrative(screenplay.get('episodes', []))
+    kinds, complexes = {}, {}
     for name, info in (refs or {}).items():
         if (t := (info.get('type') or '').lower()) in PLACE_TYPES and kinds.get(area := area_of(name).lower()) != 'vehicle':
             kinds[area] = t  # a walk-in vehicle's room views share its place: it stays a vehicle
+            if info.get('complex'):
+                complexes[area] = info['complex']
     for ep in screenplay.get('episodes', []) if kinds else ():
         for scene in ep.get('scenes', []):
-            for message in filter(None, (_setting_issue(scene, kinds), _rider_issue(scene, kinds))):
+            for message in filter(None, (_setting_issue(scene, kinds, complexes), _rider_issue(scene, kinds))):
                 issues.append(Issue(f"{ep.get('episode_id')}.{scene.get('scene_local_id')}", 'scene',
                                     scene.get('location', ''), message))
     for (_, prev), (ep_id, cur) in zip(scenes, scenes[1:]):

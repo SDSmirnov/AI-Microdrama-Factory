@@ -213,5 +213,18 @@ class ScopeTests(unittest.TestCase):
                          {'Waiter', 'Toryumon-Reyden-Wounded', 'Toryumon-Reyden'})
 
 
+class BaselineTests(unittest.TestCase):
+    def test_place_loses_its_empty_plate(self):  # Amontillado: 'the street stands deserted' emptied the carnival
+        street = {'type': 'Outdoor', 'visual_desc': 'Carnival street at dusk. EMPTY LOCATION — no people, no animals; '
+                                                    'the street stands deserted. LIGHT: lanterns lit.'}
+        self.assertEqual(cast.baseline(street), 'Carnival street at dusk. LIGHT: lanterns lit.')
+        self.assertEqual(cast.baseline({'type': 'Room', 'visual_desc': 'Stone vault. Empty room, no people, '
+                                                                        'architectural photography.'}), 'Stone vault.')
+
+    def test_person_keeps_its_text(self):
+        man = {'type': 'Character', 'visual_desc': 'A man in motley. Empty background, no people behind him.'}
+        self.assertEqual(cast.baseline(man), man['visual_desc'])
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -805,7 +805,8 @@ def _door(obj, mats):
     """Frame plus the leaf its mechanism (`opens`) and `leaf_state` put there.
 
     Built along the wall (u, hinge_sign end = +/-) and into the room (v, `inward`); an open or missing
-    leaf shows a dark void, so a doorway reads as an opening, not a closed door.
+    leaf shows a dark void, so a doorway reads as an opening, not a closed door; an interior doorway shows the room
+    beyond it.
     """
     sx, sy, sz = obj['size_m']
     nx, ny = obj.get('inward') or ((0, 1) if sx >= sy else (1, 0))
@@ -853,7 +854,7 @@ def _door(obj, mats):
 
     turn = DOOR_TURN.get(state, 0.0)
     shown = DOOR_SHOWN.get(state, 1.0)
-    if opens in ('none', 'revolving') or state != 'closed':
+    if (opens in ('none', 'revolving') or state != 'closed') and not obj.get('interior'):  # one sees through it
         part('void', 'accent', 0, -thick * 0.2, leaf_z, leaf_w, max(0.01, thick * 0.4), leaf_h)
 
     if opens in ('inward', 'outward'):

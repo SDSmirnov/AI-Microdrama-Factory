@@ -12,6 +12,8 @@ from lib.audio.ducking import run_ducking
 from lib.audio.tts import OPENROUTER_VOICE_MAP, generate_sfx, generate_speech, parse_speech_input
 from lib.commands.common import _make_llm
 from lib.core.project import Project
+from lib.studio.artist.catalog import load_character_refs
+from lib.studio.screenwriter.cast import person
 
 logger = logging.getLogger(__name__)
 
@@ -58,6 +60,8 @@ def cmd_voiceover(args):
 
     metadata = json.loads(meta_path.read_text(encoding='utf-8'))
     out_dir = args.out_dir
+    load_character_refs(project)
+    refs = project.character_info
 
     lines = [
         "#!/usr/bin/env bash",
@@ -77,7 +81,8 @@ def cmd_voiceover(args):
 
             vs = panel.get('voiceover_settings') or {}
             gender = vs.get('gender', 'male').lower().strip()
-            tone = (vs.get('tone') or 'neutral').strip()
+            voice = ((refs.get(person(vs.get('actor') or '', refs)) or {}).get('voice') or '').replace(']', '')
+            tone = ', '.join(filter(None, [(vs.get('tone') or '').strip(), voice.strip()])) or 'neutral'
             # Build the prefixed string that parse_speech_input expects:
             # "<voice_key> [tone <descriptors>]: <text>"
             tts_input = f"{gender} [tone {tone}]: {vo_text}"
@@ -140,6 +145,10 @@ def cmd_duck(args):
             fade_ms=args.fade,
             padding_ms=args.padding,
             do_normalize=args.normalize,
+            metadata_path=args.metadata,
+            cut_dir=args.cut_dir,
+            clips_dir=args.clips_dir,
+            silence=args.silence_windows,
         )
     except RuntimeError as e:
         logger.error(f"❌ {e}")
@@ -216,4 +225,10 @@ def register(sub):
     p.add_argument('--fade', type=int, default=50, help='Fade length ms (default: 50)')
     p.add_argument('--padding', type=int, default=100, help='Padding around speech ms (default: 100)')
     p.add_argument('--normalize', action='store_true', help='Normalize output volume')
+    p.add_argument('--metadata', default='cinematic_render/animation_metadata.json',
+                   help='Panels whose sound_design asks for silence mute the audio over their window')
+    p.add_argument('--cut-dir', default='cinematic_render/cut', help='Autocut clips: the timeline (first choice)')
+    p.add_argument('--clips-dir', default='cinematic_render/clips', help='Raw clips: the timeline without a cut')
+    p.add_argument('--no-silence-windows', dest='silence_windows', action='store_false',
+                   help='Duck under speech only; ignore sound_design silence')
     p.set_defaults(func=cmd_duck)

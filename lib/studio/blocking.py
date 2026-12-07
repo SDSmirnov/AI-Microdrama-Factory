@@ -143,17 +143,57 @@ SCREEN_DEVICE = re.compile(
 _FACE_FIRST = re.compile(r"\b(?:face|eyes?|profile|gaze|expression|reaction|lips|mouth|brow|tears?)\b", re.I)
 
 
+# a prop that shows something: what its state says it does (a monitor named 'Ekran-Chenya' displaying a map)
+_SHOWS = re.compile(r"\b(?:display(?:s|ing|ed)?|showing|shows|readouts?|scrolling|lit (?:screen|display)|pixels?"
+                    r"|on-?screen|log lines?|terminal log|interface|UI)\b", re.I)
+
+
+def _state_prop(panel: dict, text: str) -> dict | None:
+    """The state prop a focus target names: its exact name, or the name inside the text ('box 16 on Chek-List')."""
+    props = [p for p in (panel.get('state') or {}).get('props') or [] if p.get('name')]
+    low = text.lower()
+    return next((p for p in props if p['name'].lower() == low.strip()), None) or next(
+        (p for p in props if re.search(rf"(?<![\w-]){re.escape(p['name'].lower())}(?![\w-])", low)), None)
+
+
+def _shows_content(prop: dict) -> bool:
+    text = ' '.join(str(prop.get(k) or '') for k in ('name', 'position', 'prop_change', 'parallel_action'))
+    return bool(SCREEN_DEVICE.search(text) or _SHOWS.search(text))
+
+
 def screen_device(panel: dict) -> str | None:
     """The focus target of a screen insert: a non-wide shot whose primary target (or an over-the-shoulder's
-    secondary) names a screen device, with no face named before it."""
+    secondary) names a screen device, with no face named before it, or names a state prop whose state says it
+    displays something (a transliterated ref name such as 'Ekran-Chenya' names no device word: CRAB S2P7)."""
     drama = panel.get('drama_requirements') or {}
     focus = drama.get('focus_priority') or {}
     if scale_of(panel) == 'WS' or not isinstance(focus, dict):
         return None
-    texts = [focus.get('primary_target'),
-             *([focus.get('secondary_target')] if drama.get('composition_style') == 'Over-the-shoulder' else [])]
-    return next((t for t in (str(x) for x in texts if x)
-                 if (m := SCREEN_DEVICE.search(t)) and not _FACE_FIRST.search(t, 0, m.start())), None)
+    texts = [str(x) for x in (focus.get('primary_target'),
+             *([focus.get('secondary_target')] if drama.get('composition_style') == 'Over-the-shoulder' else []))
+             if x]
+    found = next((t for t in texts if (m := SCREEN_DEVICE.search(t)) and not _FACE_FIRST.search(t, 0, m.start())), None)
+    if found or not texts or _FACE_FIRST.search(texts[0]):
+        return found
+    prop = _state_prop(panel, texts[0])
+    return prop['name'] if prop and _shows_content(prop) else None
+
+
+def insert_prop(panel: dict) -> str | None:
+    """A CU or ECU whose primary target is a prop of the panel's state (a checklist, a radio, a letter), not a
+    person, a face or a screen: an insert on the object. The camera frames the prop, not whoever holds it
+    (CRAB S2P2/P8: the checklist under Chen's hand became a frontal portrait of Chen)."""
+    focus = (panel.get('drama_requirements') or {}).get('focus_priority') or {}
+    if scale_of(panel) not in ('CU', 'ECU') or not isinstance(focus, dict) or screen_device(panel):
+        return None
+    text = str(focus.get('primary_target') or '')
+    if not text or _FACE_FIRST.search(text) or _FEET.search(text):
+        return None
+    actors = [str(a.get('name') or '').lower() for a in (panel.get('state') or {}).get('actors') or []]
+    if text.lower() in actors:
+        return None
+    prop = _state_prop(panel, text)
+    return prop['name'] if prop else None
 
 
 _SCREEN_SIZES = {
@@ -161,6 +201,21 @@ _SCREEN_SIZES = {
     'CU': 'the device fills the frame, a soft sliver of shoulder at one edge',
     'MCU': "the screen large in the frame centre, the viewer's shoulder and the back of the head soft in the foreground",
 }
+
+
+_INSERT_SIZES = {
+    'ECU': "the object's detail (writing, a mark, a dial) fills the frame edge to edge",
+    'CU': 'the object fills the frame, a soft sliver of hand, sleeve or shoulder at one edge at most',
+}
+
+
+def insert_line(viewer: str, prop: str, scale: str, kind: str = 'prop') -> str:
+    """shot_size_line for a prop insert: the object is the subject, the person around it at most a soft edge.
+    kind: 'prop' resting on a surface (over the shoulder), 'held' in the hands or 'worn' on the body (from in front)."""
+    where = {'worn': f"on {prop} carried on {viewer}'s body, the lens facing their chest",
+             'held': f"on {prop} in {viewer}'s hands, from in front of them"}.get(kind, f"over {viewer}'s shoulder onto {prop}")
+    return (f"Shot size: {scale} insert {where}: {_INSERT_SIZES.get(scale, _INSERT_SIZES['CU'])}. {prop} is "
+            "sharp and readable in the frame centre; the face is not visible (out of frame above or behind the lens).")
 
 
 def screen_line(viewer: str, device: str, scale: str) -> str:
@@ -178,11 +233,13 @@ _HIGH_SUN = re.compile(r'\b(?:noon|midday)\b', re.I)
 _DAY = re.compile(r'\b(?:day(?:light|time)?|morning|afternoon|sunny|sunlit|sunlight)\b', re.I)
 
 
-def sun_line(forward: tuple[float, float], light: str, sun: dict | None = None) -> str:
-    """The sun and its shadows for a camera looking along `forward` (place metres); '' when `light` has no sun."""
+def sun_line(forward: tuple[float, float], light: str, sun: dict | None = None, medium: str = 'air') -> str:
+    """The sun and its shadows for a camera looking along `forward` (place metres); '' when `light` has no sun, or
+    under water (light is what the scene names, falling off through the water). In vacuum the sun stays, with no sky
+    light to fill its shadows."""
     light = light or ''
     low, high = _LOW_SUN.search(light), _HIGH_SUN.search(light)
-    if _OVERCAST.search(light) or _DARK.search(light) and not (low or high or _DAY.search(light)):
+    if medium == 'water' or _OVERCAST.search(light) or _DARK.search(light) and not (low or high or _DAY.search(light)):
         return ''
     sun = {**SUN_DEFAULT, **(sun or {})}
     elevation = 15 if low else 65 if high else sun['elevation_deg']
@@ -206,7 +263,8 @@ def sun_line(forward: tuple[float, float], light: str, sun: dict | None = None) 
         lit = f'sides facing frame-{near} are sunlit, the others in shade'
     return (f"SUN: {elevation}° above the horizon, {where}; shadows fall {fall}, about "
             f"{1 / math.tan(math.radians(elevation)):.1f}× the height of what casts them; {lit}. "
-            "One sun lights every view of this place; this overrides any other sun direction in this prompt.")
+            "One sun lights every view of this place; this overrides any other sun direction in this prompt."
+            + (" No sky light, no air: shadows are pitch black and hard-edged." if medium == 'vacuum' else ''))
 
 
 def scale_of(panel: dict) -> str:

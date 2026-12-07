@@ -76,6 +76,18 @@ def canonical_refs(p1a: dict | None, refs: dict) -> dict | None:
     return p1a
 
 
+def fill_places(p1a: dict | None, scene_spec: dict) -> None:
+    """Each Pass 1A panel's state.place as one of the scene's places, spelled as listed (a view suffix or case
+    dropped); a single-place scene's, or an empty one, is its location. An unknown place is kept for the lint."""
+    places = ledger.scene_places(scene_spec)
+    own = {ledger.area_of(p).lower(): p for p in places}
+    for panel in (p1a or {}).get('panels', []):
+        state = panel.setdefault('state', {})
+        said = state.get('place') or ''
+        state['place'] = (scene_spec.get('location') or '') if len(places) < 2 or not said \
+            else own.get(ledger.area_of(said).lower(), said)
+
+
 def unknown_ref_issues(p1a: dict | None, refs: dict) -> list[str]:
     """visual_refs naming no ref (after canonical_refs); '' is an extra without a ref and passes."""
     panels: dict[str, list] = {}
@@ -157,7 +169,7 @@ def _position_issues(p1a: dict | None, p1b: dict | None, scene_spec: dict, chara
     # a copy: annotate's out-of-frame flags on Pass 1A's own actors reached Pass 2 and the refs, and the final annotate
     # restored them (WWIMF S2P7/P9: Pass 2 wrote the Man's ECU, refs ['Man'], blocking and render framed Evelin)
     scene = {'scene_local_id': scene_spec.get('scene_local_id'), 'location': scene_spec.get('location', ''),
-             'panels': [{**copy.deepcopy(p), **cams.get(p.get('panel_index'), {})} for p in (p1a or {}).get('panels', [])]}
+             'environment': scene_spec.get('environment'), 'panels': [{**copy.deepcopy(p), **cams.get(p.get('panel_index'), {})} for p in (p1a or {}).get('panels', [])]}
     stats = room_blocking.annotate([scene], character_info.get, aspect)
     issues = [ledger.Issue(*c) for c in stats['conflicts']]
     issues += [ledger.Issue(scene['scene_local_id'], p.get('panel_index'), a.get('name'),
@@ -165,10 +177,12 @@ def _position_issues(p1a: dict | None, p1b: dict | None, scene_spec: dict, chara
                            'ROOM ANCHOR id and no actor')
               for p in scene['panels'] for a in p.get('state', {}).get('actors', [])
               if a.get('in_frame') and a.get('placement') and not a.get('pos')]
-    anchors = ledger.location_anchors(scene['location'], character_info.get)
     issues += [ledger.Issue(scene['scene_local_id'], p.get('panel_index'), a.get('name'),
                             f"placement [{anchor}] is not where Pass 1A puts them: {a['position']!r}")
-               for p in scene['panels'] for a in p.get('state', {}).get('actors', [])
+               for p in scene['panels']
+               for anchors in [ledger.location_anchors(ledger.panel_place(p, scene), character_info.get)
+                               or ledger.location_anchors(scene['location'], character_info.get)]
+               for a in p.get('state', {}).get('actors', [])
                if (anchor := (a.get('placement') or {}).get('anchor'))
                and (named := ledger.ANCHOR.findall(a.get('position') or ''))
                and not any(ledger.same_spot(n, ledger.Place('', None, anchor, ''), anchors) for n in named)]
@@ -196,7 +210,9 @@ def _enforce_positions(p1a: dict | None, p1b: dict | None, rerun, scene_spec: di
     kept, kept_left = (retry, left) if retry and len(left) < len(issues) else (p1b, issues)
     if kept is retry:
         logger.info(f"      🔁 Pass 1B retry: {len(issues)} → {len(left)} position issue(s)")
-    if carried := _carry_over(kept, kept_left, (prev_exit or {}).get('panel'), character_info):
+    if carried := _carry_over(kept, kept_left, prev_exit, character_info,
+                              {p.get('panel_index'): ledger.area_of(ledger.panel_place(p, scene_spec))
+                               for p in (p1a or {}).get('panels', [])}):
         after = _position_issues(p1a, carried, scene_spec, character_info, aspect, prev_exit)
         if len(after) < len(kept_left):
             logger.info(f"      📌 Kept where the previous scene left them: {len(kept_left)} → {len(after)} issue(s)")
@@ -208,10 +224,14 @@ def _enforce_positions(p1a: dict | None, p1b: dict | None, rerun, scene_spec: di
 _CUT_MOVE = re.compile(r'^moves .* across a continuous cut$')
 
 
-def _carry_over(p1b: dict, issues: list, prev_last: dict | None, refs: dict) -> dict | None:
+def _carry_over(p1b: dict, issues: list, prev_exit: dict | None, refs: dict,
+                place_of: dict | None = None) -> dict | None:
     """Pass 1B with each actor who still moves across a continuous cut put back on the previous scene's last
     placement, in the first panel and every following panel that keeps that first placement (WWIMF S2P1: the Groom
-    and Evelin slid 1.1 m toward the Bride through two Pass 1B answers). None when nothing is carried."""
+    and Evelin slid 1.1 m toward the Bride through two Pass 1B answers), while they stay in the place the previous
+    scene ended in (place_of: panel index → place). None when nothing is carried."""
+    prev_last = (prev_exit or {}).get('panel')
+    there = ledger.area_of(ledger.panel_place(prev_last, prev_exit.get('scene'))) if prev_last else ''
     movers = {i.character for i in issues if _CUT_MOVE.match(i.message)}
     before = {a.get('name'): a['placement'] for a in ((prev_last or {}).get('state') or {}).get('actors') or []
               if a.get('name') in movers and a.get('placement')}
@@ -224,7 +244,7 @@ def _carry_over(p1b: dict, issues: list, prev_last: dict | None, refs: dict) -> 
             pl = next((pl for pl in panel.get('placements') or []
                        if (person(pl.get('character') or '', refs) or pl.get('character')) == name), None)
             spot = pl and {k: pl.get(k) for k in _SPOT}
-            if pl is None or first not in (None, spot):
+            if pl is None or first not in (None, spot) or (place_of or {}).get(panel.get('panel_index'), there) != there:
                 break
             first = spot
             pl.update({k: was.get(k, pl.get(k)) for k in _SPOT})

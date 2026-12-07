@@ -28,6 +28,15 @@ def cmd_init(args):
     logger.info(f"  max_workers: {project.max_workers}")
 
 
+def cmd_spirit(args):
+    from lib.studio.spirit import write_spirit
+    from lib.studio.stylist import CUSTOM_DIR
+    project, prompts, config = load_project(style=args.style)
+    llm = _make_llm(args.llm, project, system_prompt=prompts['screenplay'])
+    text = '\n\n'.join(Path(f).read_text(encoding='utf-8').strip() for f in args.texts)
+    write_spirit(text, llm, CUSTOM_DIR)
+
+
 def cmd_styles(args):
     project, prompts, config = load_project(style=args.style)
     llm = _make_llm(args.llm, project, system_prompt=prompts['screenplay'])
@@ -92,7 +101,7 @@ def cmd_casting(args):
 def cmd_bible(args):
     from lib.core.prompts import world_anchor
     from lib.studio.archivist import SYSTEM_PROMPT, build_bible, foreshadowed
-    project, prompts, _ = load_project(style=args.style)
+    project, prompts, config = load_project(style=args.style)
     llm = _make_llm(args.llm, project, system_prompt=SYSTEM_PROMPT)  # not the screenplay's film-making rules
     if not (world := world_anchor(prompts.get('setting', ''))):
         logger.warning("  ⚠️  setting.md has no real-world anchor: the bible reads without an era guard "
@@ -102,7 +111,8 @@ def cmd_bible(args):
         logger.error(f"❌ Missing chapter files: {', '.join(missing)}")
         sys.exit(1)
     bible, failed = build_bible(paths, llm, project.bible_dir, project.max_workers, force=args.force,
-                                chunk_chars=args.chunk_chars, gleanings=args.gleanings, world=world)
+                                chunk_chars=args.chunk_chars, gleanings=args.gleanings, world=world,
+                                complexes=config.get('complexes'), guide=prompts.get('archivist_guide', '').strip())
     rank = {p['id']: i for i, p in enumerate(bible['periods'])}
     entities = bible['entities'].values()
     early = sum(len(foreshadowed(e, rank)) for e in entities)
@@ -122,7 +132,9 @@ def cmd_detail_rooms(args):
     llm = _make_llm(args.llm, project, system_prompt=prompts['screenplay'])
     text = Path(args.novel).read_text(encoding='utf-8')
     remake_room_refs(llm, project)  # every view exists before it is detailed
-    detail_room_refs(text, llm, project, force=args.force)
+    if failed := detail_room_refs(text, llm, project, force=args.force, views=getattr(args, 'views', 'all')):
+        logger.error(f"❌ {len(failed)} room(s) not detailed: {', '.join(failed)}. Re-run: detailed rooms are kept.")
+        sys.exit(2)
     logger.info(f"\n✅ Done. Enriched room descriptions in {project.ref_dir}/")
 
 
@@ -214,6 +226,11 @@ def register(sub):
                    help="Only (re)write setting.md's real-world anchor; the rest of custom_prompts/ stays")
     p.set_defaults(func=cmd_styles)
 
+    p = sub.add_parser('spirit', help='Read the whole novel and write custom_prompts/screenwriter_guide.md and '
+                                      'archivist_guide.md: what this story depends on (overwrites them)')
+    p.add_argument('texts', nargs='+', help='The whole novel: one file, or its parts in story order')
+    p.set_defaults(func=cmd_spirit)
+
     p = sub.add_parser('casting', help='Save reference JSONs: planned from the story bible when it has the chapter, '
                                        'else identified from the text')
     p.add_argument('novel', nargs='?', help='Novel text file (its stem is the bible chapter id)')
@@ -237,6 +254,9 @@ def register(sub):
     )
     p.add_argument('novel', help='Novel text file')
     p.add_argument('--force', action='store_true', help='Re-process rooms already marked details_applied')
+    p.add_argument('--views', choices=VIEW_SCOPES, default='all',
+                   help="Views to detail: all, truth (VFE and VTE: what room-plan and the screenplay need) or used "
+                        "(truth plus those the panels' location_references name)")
     p.set_defaults(func=cmd_detail_rooms)
 
     p = sub.add_parser('refs', help='Render missing character reference portraits from existing JSONs')

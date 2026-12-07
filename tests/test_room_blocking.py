@@ -12,7 +12,7 @@ from lib.studio.positions import match_anchor, resolve
 from lib.studio.blocking import equivalent_focal_mm, is_aerial, project
 from lib.studio.positions import Pose
 from lib.studio.room_blocking import (
-    RoomBlocking, _inside_body, annotate, facing_view, background_line, blocking_block, inventory_line, panel_blocking, panel_camera,
+    RoomBlocking, _faces, _inside_body, _off_side, annotate, facing_view, background_line, blocking_block, inventory_line, panel_blocking, panel_camera,
 )
 
 ROOM = 'Cafe-View-From-Entrance'
@@ -546,8 +546,8 @@ class CameraTests(unittest.TestCase):
         seated = [actor('Meta', 'the center station', placement=on),
                   actor('Kerk', 'the left-wall station', placement={**on, 'relation': 'left-of'})]
         b = panel_blocking(panel(*seated, ref=bridge), None, refs.get, '16:9')
-        self.assertIn('Frame inventory: 2 people (the lines below), and these standing objects, left to right, one entry '
-                      'each (a row of seats seat by seat): [operator-chairs] frame-left, 3.4 m, empty; [operator-chairs] '
+        self.assertIn('Frame inventory: 2 people (the lines below) besides the background extras a BGD line asks for, '
+                      'and these standing objects, left to right, one entry each (a row of seats seat by seat): [operator-chairs] frame-left, 3.4 m, empty; [operator-chairs] '
                       'frame-center, 3.4 m; [entrance-door] frame-center, 6.3 m; [operator-chairs] frame-right, 3.4 m.',
                       blocking_block(b))  # the right-wall chair, frame-left from the far wall
         full = panel(*seated, actor('Yason', 'the right-wall station', placement={**on, 'relation': 'right-of'}),
@@ -748,6 +748,16 @@ class TallRoomTests(unittest.TestCase):
         self.assertAlmostEqual(panel_blocking(level, None, self.REFS.get).camera.position[2], 1.55)
 
 
+class RaisedEntranceTests(unittest.TestCase):
+    def test_a_wide_shot_from_the_head_of_a_stair_shaft_looks_down_at_the_people(self):
+        from test_room_plan import shaft
+        vfe = 'Shaft-View-From-Entrance'
+        refs = {vfe: {'name': vfe, 'type': 'Room', 'anchor_points': shaft()}}
+        b = panel_blocking(panel(actor('Fortunato', 'standing at the [foot-landing]'), ref=vfe), None, refs.get)
+        self.assertGreater(b.camera.position[2], 9.0)  # in the archway 8 m up, not on the shaft's floor
+        self.assertLess(b.camera.target[2], 2.0)
+
+
 class OutdoorSketchTests(unittest.TestCase):
     def test_every_outdoor_heading_renders_without_walls(self):
         from types import SimpleNamespace
@@ -791,6 +801,51 @@ class OverShoulderHeightTests(unittest.TestCase):
         p = panel(actor('Ann', ''), actor('Max', ''), scale='MCU',
                   drama_requirements={'focus_priority': {'primary_target': 'Max'}})
         self.assertIsNone(panel_camera(p, 'View-From-Entrance', poses, (10, 4), 3.0, (9, 16), ANCHORS)[3])
+
+
+class SingleLineTests(unittest.TestCase):
+    """Amontillado: shot/reverse singles of Montresor and Fortunato, the partner off-frame, crossed the 180° line."""
+    VIEWS = ('View-From-Entrance', 'View-To-Entrance', 'View-From-Left-Wall', 'View-From-Right-Wall',
+             'View-Center-To-Far', 'View-Center-To-Entrance', 'View-By-Far-Wall', 'View-By-Entrance')
+    PAIR = ('Montresor', 'Fortunato')
+
+    def single(self, who, view, spots, views=VIEWS):
+        room = {'room_m': [8, 8], 'room_height_m': 3, 'objects': [], 'zones': [
+            {'id': 'entrance-threshold', 'x': 0.5, 'y': 0.04},
+            *({'id': f'{n.lower()}-spot', 'x': x, 'y': y} for n, (x, y) in zip(self.PAIR, spots))]}
+        refs = {f'Den-{v}': {'type': 'Room', **({'anchor_points': room} if v == 'View-From-Entrance' else {})}
+                for v in views}
+        other = ({*self.PAIR} - {who}).pop()
+        p = panel(*(actor(n, '', in_frame=n == who, gaze_target=o, placement={
+            'anchor': f'{n.lower()}-spot', 'relation': 'at', 'posture': 'standing'}) for n, o in zip(self.PAIR, self.PAIR[::-1])),
+                  ref=f'Den-{view}', scale='CU', drama_requirements={'shot_scale': 'CU', 'focus_priority': {'primary_target': who}})
+        b = panel_blocking(p, None, refs.get, '9:16')
+        return b, _off_side(b.camera, who, other, b.poses, b.room_m)
+
+    def looks_right(self, b, who):
+        """The subject's eyeline points to frame-right."""
+        x, y = b.poses[who].metres(b.room_m)
+        rad = math.radians(b.poses[who].facing_deg)
+        return project(b.camera, (x + math.sin(rad), y - math.cos(rad), 1.6))[0] > project(b.camera, (x, y, 1.6))[0]
+
+    def test_a_single_from_across_the_line_turns_to_the_master_side(self):
+        b, off = self.single('Montresor', 'View-To-Entrance', ((0.35, 0.6), (0.6, 0.4)))
+        self.assertFalse(off)
+        self.assertEqual(b.suffix, 'View-From-Entrance')
+        self.assertIn('crosses the line between Montresor and Fortunato', b.turned)
+        self.assertTrue(_faces(b.camera, b.poses, ['Montresor'], b.room_m))
+
+    def test_shot_and_reverse_singles_look_to_opposite_frame_sides(self):
+        shots = [self.single(who, 'View-To-Entrance', ((0.35, 0.6), (0.6, 0.4))) for who in self.PAIR]
+        self.assertEqual([off for _, off in shots], [False, False])
+        self.assertNotEqual(*(self.looks_right(b, who) for (b, _), who in zip(shots, self.PAIR)))
+
+    def test_the_face_wins_over_the_line(self):
+        """Only the far-wall camera sees Montresor's face, across the line: the single keeps it."""
+        for view in ('View-From-Entrance', 'View-To-Entrance'):
+            b, off = self.single('Montresor', view, ((0.3, 0.3), (0.7, 0.7)), ('View-From-Entrance', 'View-To-Entrance'))
+            self.assertEqual((b.suffix, off), ('View-To-Entrance', True), view)
+            self.assertTrue(_faces(b.camera, b.poses, ['Montresor'], b.room_m))
 
 
 class ScreenDirectionTests(unittest.TestCase):

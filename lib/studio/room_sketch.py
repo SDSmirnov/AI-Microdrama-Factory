@@ -18,21 +18,25 @@ from lib.studio.render3d.shapes import blocks_lens, lens_blockers, room_scenes
 from lib.studio.artist import _ROOM_VIEWS, _VIEW_CAMERA, _is_wall_camera, _view_aspect_ratio, _view_rig
 from lib.studio.artist.view_geometry import view_camera
 from lib.studio.artist.view_catalog import _OUTDOOR_VIEW_SUFFIXES
-from lib.studio.room_geometry import CAMERA_HEIGHT_M, WALL_INSET_M, resolve_room_height_m
+from lib.studio.room_geometry import CAMERA_HEIGHT_M, WALL_INSET_M, entrance_floor_m, flight_facing, resolve_room_height_m
 from lib.studio.room_models import (
     CATEGORY_HEX,
     DEFAULT_FOOTPRINT_M,
     DEFAULT_HEIGHT_M,
     FACING_ALIGNED,
     FLOOR_STANDING,
+    PARTITION,
     PROP_MAX_HEIGHT_M,
     PROP_MAX_SPAN_M,
     SKIP_CATEGORY,
     THIN,
     WALL_MOUNTED,
     ZERO_FOOTPRINT,
+    WALL_TOL_M,
     classify_object,
+    door_opens,
     is_swivel,
+    partition_pieces,
     row_count,
     keyword_dims_m,
     srgb_hex_to_linear,
@@ -137,7 +141,7 @@ def _row_seats(obj: dict, x: float, y: float, sx: float, sy: float) -> list[tupl
 
 
 def build_sketch_spec(anchor_points: dict, view_names: list[str], config: dict,
-                      visual_desc: str = '') -> dict:
+                      visual_desc: str = '', outdoor: bool = False) -> dict:
     """Convert anchor_points into a render spec for the Blender-side script."""
     room_m = anchor_points.get('room_m')
     if not isinstance(room_m, (list, tuple)) or len(room_m) != 2:
@@ -146,7 +150,7 @@ def build_sketch_spec(anchor_points: dict, view_names: list[str], config: dict,
     if width_m <= 0 or depth_m <= 0:
         raise ValueError('room dimensions must be positive')
     room_h, height_source = resolve_room_height_m(anchor_points, visual_desc)
-    outdoor = any(n.endswith(f'-{s}') for n in view_names for s in _OUTDOOR_VIEW_SUFFIXES)
+    outdoor = outdoor or any(n.endswith(f'-{s}') for n in view_names for s in _OUTDOOR_VIEW_SUFFIXES)
     if outdoor and height_source != 'anchor_points.room_height_m':
         room_h, height_source = OUTDOOR_HEIGHT_M, 'outdoor default'
 
@@ -201,7 +205,8 @@ def build_sketch_spec(anchor_points: dict, view_names: list[str], config: dict,
                 center_z = (low + high) / 2
                 size_z = high - low
 
-        facing = obj.get('facing_degrees_y', -1)
+        facing = flight_facing(obj, anchor_points)
+        facing = -1 if facing is None else facing
         size_x = max(0.05, width_x * width_m)
         size_y = max(0.05, depth_y * depth_m)
         if (has_explicit_h and explicit_h < PROP_MAX_HEIGHT_M and max(size_x, size_y) < PROP_MAX_SPAN_M
@@ -282,14 +287,24 @@ def build_sketch_spec(anchor_points: dict, view_names: list[str], config: dict,
             yaw = (float(facing) if (squareish or local_footprint)
                    and isinstance(facing, (int, float)) and facing >= 0 else 0.0)
             door, along_x = {}, size_x >= size_y
+            oid = obj.get('id') or obj.get('label', f'object-{len(objects)}')
             if category == 'door':  # wall-aligned; the model needs which way the room is
-                wall = min((center_x, 'left'), (width_m - center_x, 'right'),
-                           (center_y, 'entrance'), (depth_m - center_y, 'far'))[1]
+                gap, wall = min((center_x, 'left'), (width_m - center_x, 'right'),
+                                (center_y, 'entrance'), (depth_m - center_y, 'far'))
+                interior = gap > WALL_TOL_M  # in no wall: along its own run, opening toward the far wall or right
+                if interior:
+                    wall = 'entrance' if along_x else 'left'
                 yaw, along_x = 0.0, wall in ('entrance', 'far')
                 door = {'inward': {'left': [1, 0], 'right': [-1, 0], 'entrance': [0, 1], 'far': [0, -1]}[wall],
-                        'opens': obj.get('opens') or '', 'leaf_state': obj.get('leaf_state') or ''}
+                        'opens': door_opens(obj), 'leaf_state': obj.get('leaf_state') or '',
+                        **({'interior': True} if interior else {})}
+                objects += [{'id': f'{oid}-partition-{i}', 'category': PARTITION, 'doorway': oid,
+                             'color': srgb_hex_to_linear(CATEGORY_HEX[PARTITION]), 'center_m': c, 'size_m': size,
+                             'yaw_degrees': 0.0, 'hinge_sign': 0}
+                            for i, (c, size) in enumerate(() if outdoor else partition_pieces(
+                                [center_x, center_y, center_z], [size_x, size_y, size_z], width_m, depth_m, room_h))]
             objects.append({
-                'id': obj.get('id') or obj.get('label', f'object-{len(objects)}'),
+                'id': oid,
                 'category': category,
                 'color': srgb_hex_to_linear(CATEGORY_HEX[category]),
                 'center_m': [center_x, center_y, center_z],
@@ -320,10 +335,13 @@ def build_sketch_spec(anchor_points: dict, view_names: list[str], config: dict,
         pixel_w, pixel_h = _pixel_size(
             _view_aspect_ratio(suffix, (width_m, depth_m), config, room_h)
         )
+        eye = CAMERA_HEIGHT_M + (sill := entrance_floor_m(anchor_points) if suffix == 'View-From-Entrance' else 0.0)
         views.append({
             'name': name,
             'suffix': suffix,
-            'position_m': [*position, CAMERA_HEIGHT_M],
+            'position_m': [*position, eye],
+            **({'target_m': _look_down(position, (fdx, fdy), eye, depth_m - position[1], hfov, pixel_w / pixel_h)}
+               if sill else {}),
             **(_cut(objects, position, (fdx, fdy), back) if wall_camera else {}),
             'forward': [fdx, fdy],
             'hfov_degrees': hfov,
@@ -337,6 +355,14 @@ def build_sketch_spec(anchor_points: dict, view_names: list[str], config: dict,
         'views': views,
         'meta': {'room_height_source': height_source},
     }
+
+
+def _look_down(position, forward, eye: float, run: float, hfov: float, aspect: float) -> list[float]:
+    """Target of a camera standing in an entrance above the floor: pitched down until the foot of the far wall sits
+    in the lower part of the frame (the place below is what the view is of); level when it already does."""
+    half_vfov = math.atan(math.tan(math.radians(hfov) / 2) / aspect)
+    pitch = max(0.0, math.atan2(eye, max(run, 0.1)) - 0.7 * half_vfov)
+    return [position[0] + forward[0], position[1] + forward[1], eye - math.tan(pitch)]
 
 
 def _view_meta(spec: dict) -> dict:

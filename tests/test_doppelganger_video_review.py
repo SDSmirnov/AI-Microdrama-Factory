@@ -160,7 +160,7 @@ class LintTests(unittest.TestCase):
 
     def test_an_out_of_frame_speaker_and_a_pivot_line_fail(self):
         [message] = self._issues(dialogue='Менеджер (м): Эврика!')
-        self.assertIn('puts Manager out of frame', message)
+        self.assertIn('keeps Manager out of frame', message)
         self.assertEqual(len(self._issues(dialogue='Гендир (м): Эврика!', hook_type='pivot')), 1)
         self.assertEqual(self._issues(voiceover='Артисты отправляются на свалку.', hook_type='pivot'), [])
 

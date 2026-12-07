@@ -87,7 +87,7 @@ P1 `hook_type`: `scene_open`
 ### MID-SCENE PANELS (P3–P[N-2])
 Follow action, dialogue, and emotional shifts in source order.
 Vary `scale` across panels — place ECU at the scene's emotional peak (wherever the source puts it).
-Dialogue exchanges follow the source verbatim: every spoken line in the source gets a panel.
+Dialogue exchanges follow the condensed narrative: every spoken line it keeps gets a panel.
 Do not reorder or condense exchanges.
 
 ### CLOSING PANELS (P[N-1]–PN)

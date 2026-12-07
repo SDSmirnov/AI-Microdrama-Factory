@@ -10,7 +10,7 @@ from typing import Optional
 from PIL import Image
 
 from lib.core.project import Project
-from lib.core.prompts import NO_LABEL_TEXT, actor_line, scene_setting, spell_orientation, visual_facings
+from lib.core.prompts import NO_LABEL_TEXT, actor_line, place_physics, scene_setting, spell_orientation, visual_facings
 from lib.core.utils import atomic_write, is_portrait, orientation
 from lib.llm.base import BaseLLM
 from lib.studio.artist.anchor_prompt import (
@@ -202,9 +202,10 @@ def _build_panel_prompt(scene: dict, panel: dict, frame_type: str, prompts: dict
 
 {setting_context}
 """
+    physics = place_physics(**panel.get('terrain') or {})[0]
     core = f"""{scene_setting(scene)}
 
-Location: {scene['location']}
+Location: {scene['location']}{f'{chr(10)}{physics}' if physics else ''}
 
 CONSISTENCY RULE: Maintain IDENTICAL face, hair, clothing, and body proportions as shown in the reference images.
 NO CAPTIONS. NO TEXT OVERLAYS. NO WATERMARKS. NO TEARS. NO SPITTING.

@@ -24,6 +24,7 @@ import json
 import logging
 import os
 import shutil
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterable
@@ -88,9 +89,35 @@ def truth_ref_paths(ref_dir: Path, view_name: str, view_suffix: str) -> list[tup
     return paths
 
 
+def with_design(view_data: dict, desc: str) -> str:
+    """A complex member's description under its SHARED DESIGN (linked by casting, read at render time: never baked
+    into visual_desc), so every member view's render and QA read the same text."""
+    return '\n\n'.join(filter(None, [view_data.get('complex_design') or '', desc]))
+
+
+def _qa_block(path: Path) -> dict:
+    try:
+        return json.loads(path.read_text(encoding='utf-8')).get('qa') or {}
+    except (OSError, ValueError):
+        return {}
+
+
+def style_anchor_png(project, view_data: dict) -> Path | None:
+    """The complex anchor's truth image that styles this truth view: only one that passed QA and is unchanged since
+    (read from disk: wave 1 writes it while this process runs). None for the anchor itself and for non-members."""
+    anchor = view_data.get('style_anchor') or ''
+    if not anchor or anchor == view_data.get('name'):
+        return None
+    png = project.ref_dir / f"{safe_name(anchor)}.png"
+    qa = _qa_block(project.ref_dir / f"{safe_name(anchor)}.json")
+    if png.exists() and qa.get('status') == 'passed' and qa.get('png_sha256') == _png_sha256(png):
+        return png
+    return None
+
+
 def compose_render_desc(view_data: dict) -> str:
-    """Compose the immutable description with persisted QA corrections."""
-    desc = (view_data.get('visual_desc') or '').strip()
+    """Compose the immutable description with its complex's shared design and persisted QA corrections."""
+    desc = with_design(view_data, (view_data.get('visual_desc') or '').strip())
     corrections = [
         str(c).strip() for c in (view_data.get('qa_corrections') or []) if str(c).strip()
     ]
@@ -109,7 +136,8 @@ def with_sun(project, view_name: str, desc: str, anchor_points: dict | None, vie
     from lib.studio.room_blocking import view_sun_line
     primary = project.character_info.get(f"{base_name_of(view_name, view_suffix)}-{OUTDOOR_TRUTH}") or {}
     light = primary.get('visual_desc') or desc
-    return '\n'.join(filter(None, [desc, view_sun_line(anchor_points, view_suffix, light)]))
+    medium = primary.get('medium') or 'air'
+    return '\n'.join(filter(None, [desc, view_sun_line(anchor_points, view_suffix, light, medium)]))
 
 
 def _set_correction(view_data: dict, correction: str) -> None:
@@ -195,6 +223,32 @@ def aspect_report(image_path: Path, expected_aspect: str | None) -> dict | None:
 # Evaluation
 # ---------------------------------------------------------------------------
 
+# A view down a long space shows its wall fixtures past mid-depth small and foreshortened; the judge failed corridors
+# attempt after attempt on where along a wall a far locker, intercom or handrail sat (Lincor home and battleship
+# corridors: every issue an order along the wall), and each re-render moved other fixtures instead.
+LONG_SPACE_RULE = ("\n\nLONG SPACE: this view looks down a space at least twice as deep as it is wide. Past the middle of "
+                   "its depth, judge each wall fixture by its wall side, its order along that wall and that it is there "
+                   "at all; a shift along the wall that keeps that order, or a size changed by foreshortening, is at "
+                   "most a minor issue, never a geometry or architecture failure.")
+
+
+def _long_space_rule(project, view_name: str, suffix: str) -> str:
+    """LONG_SPACE_RULE for a view along an `axial` room (its side-wall views are never rendered), else ''."""
+    from lib.studio.room_blocking import SIDE_VIEWS, axial
+    if suffix in SIDE_VIEWS or suffix not in (VFE_SUFFIX, VTE_SUFFIX, *DERIVED_SUFFIXES):
+        return ''
+    base = view_name[:-len(suffix)].rstrip('-')
+    return LONG_SPACE_RULE if axial(base, lambda name: _ref_json(project, name)) else ''
+
+
+def _ref_json(project, name: str) -> dict:
+    """A ref's JSON from disk ({} when missing or unreadable): another process step may have just written it."""
+    try:
+        return json.loads((project.ref_dir / f"{safe_name(name)}.json").read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return {}
+
+
 def evaluate_view(
     project,
     llm,
@@ -208,6 +262,12 @@ def evaluate_view(
     """Run the vision judge on one image, with the view's truth refs attached."""
     from lib.studio.artist import _load_entrance_anchor_points
 
+    desc = with_design(view_data, view_data.get('visual_desc', '')) + _long_space_rule(project, view_name, view_suffix)
+    if view_suffix in (VFE_SUFFIX, OUTDOOR_TRUTH):
+        style = {'complex_name': view_data.get('complex', '')}
+        if anchor := style_anchor_png(project, view_data):
+            with Image.open(anchor) as a:
+                style['style_img'] = a.copy()
     if view_suffix == VFE_SUFFIX:
         sketch, sketch_img = project.ref_dir / f"{safe_name(view_name)}.sketch.png", None
         if view_data.get('floor_plan') and sketch.exists():
@@ -215,13 +275,11 @@ def evaluate_view(
                 sketch_img = s.copy()
         with Image.open(image_path) as img:
             return critic.analyze_room_description(
-                llm, img.copy(), view_data.get('visual_desc', ''),
-                view_data.get('room_vocabulary'), threshold, sketch_img=sketch_img,
-            )
+                llm, img.copy(), desc, view_data.get('room_vocabulary'), threshold, sketch_img=sketch_img, **style)
     if view_suffix == OUTDOOR_TRUTH:
-        desc = with_sun(project, view_name, view_data.get('visual_desc', ''), view_data.get('anchor_points'), view_suffix)
+        desc = with_sun(project, view_name, desc, view_data.get('anchor_points'), view_suffix)
         with Image.open(image_path) as img:
-            return critic.analyze_outdoor_description(llm, img.copy(), desc, threshold)
+            return critic.analyze_outdoor_description(llm, img.copy(), desc, threshold, **style)
 
     truth_paths = truth_ref_paths(project.ref_dir, view_name, view_suffix)
     if not truth_paths:
@@ -263,7 +321,7 @@ def evaluate_view(
             view_img=view_img,
             source_views=source_views,
             view_suffix=view_suffix,
-            visual_desc=with_sun(project, view_name, view_data.get('visual_desc', ''), anchor_points, view_suffix),
+            visual_desc=with_sun(project, view_name, desc, anchor_points, view_suffix),
             threshold=threshold,
             anchor_points=anchor_points or None,
             expected_aspect=expected_aspect_for(
@@ -454,6 +512,32 @@ def _png_sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+STOP_AFTER_MAX = 'stop_after_max_attempts'
+DONE = ('passed', 'accepted')  # QA is over for the PNG it hashed: `accepted` spent every attempt without passing
+
+
+def _gate_error(label: str, result: dict) -> str:
+    """Why a truth view blocks its place: an accepted one spent its attempts without passing, so it is no truth."""
+    if result.get('status') == 'accepted':
+        return f"{label} accepted without passing QA ({STOP_AFTER_MAX}): not truth"
+    return f"{label} QA {result.get('status')}"
+
+
+def _settled(qa: dict, live: Path, max_attempts: int) -> bool:
+    """QA is over for the live PNG: passed or accepted on this very image; or, recorded before `accepted` existed,
+    failed after every attempt on a PNG not touched since (no hash then). A rerun of room-views judged it again,
+    three attempts at a time, every run."""
+    if qa.get('status') in DONE:
+        return qa.get('png_sha256') == _png_sha256(live)
+    if qa.get('status') != 'failed' or qa.get('attempts', 0) < max_attempts or not qa.get('updated_at'):
+        return False
+    try:
+        judged = datetime.fromisoformat(qa['updated_at']).timestamp()
+    except ValueError:
+        return False
+    return live.stat().st_mtime <= judged + 1
+
+
 def persist_view_qa(
     project,
     view_name: str,
@@ -486,9 +570,12 @@ def persist_view_qa(
         block['issues'] = list(result.get('issues') or [])[:12]
     if result and result.get('api_error'):
         block['error'] = result.get('error', 'QA API error')
-    if status == 'passed':
+    if status in DONE:
         block['png_sha256'] = _png_sha256(project.ref_dir / f"{safe_name(view_name)}.png")
-    view_data['qa'] = block
+    if status == 'passed':
+        if anchor := style_anchor_png(project, view_data):  # the anchor image it was judged against
+            block['style_anchor_sha256'] = _png_sha256(anchor)
+    view_data['qa'] = block | {'warnings': [STOP_AFTER_MAX] if status == 'accepted' else []}
     json_path = project.ref_dir / f"{safe_name(view_name)}.json"
     atomic_write(json_path, json.dumps(view_data, indent=2, ensure_ascii=False))
 
@@ -511,7 +598,10 @@ def run_view_qa_loop(
     """QA one rendered view and correct it using the banded action policy.
 
     Returns ``{view, status, action, scores, attempts, threshold}``.
-    ``status`` is one of ``passed``, ``failed``, ``blocked`` or ``missing``.
+    ``status`` is one of ``passed``, ``accepted`` (every attempt spent without passing: the best image is kept and
+    QA is not run on it again, ``warnings`` = [stop_after_max_attempts]), ``blocked`` or ``missing``. The live image
+    is judged once per PNG: an attempt that replaced nothing reuses its verdict, since judging it again only drew
+    another score (a corridor view scored 8, then 6, on one unchanged image).
     """
     suffix = view_suffix_of(view_name)
     json_path = project.ref_dir / f"{safe_name(view_name)}.json"
@@ -528,10 +618,16 @@ def run_view_qa_loop(
 
     view_data = json.loads(json_path.read_text(encoding='utf-8'))
     qa = view_data.get('qa') or {}
-    if qa.get('status') == 'passed' and qa.get('png_sha256') == _png_sha256(live):
-        logger.info(f"    ✅ {view_name}: passed earlier, image unchanged — QA skipped")
-        return {'view': view_name, 'status': 'passed', 'action': 'accept',
-                'scores': qa.get('scores', {}), 'attempts': 0, 'threshold': threshold}
+    if _settled(qa, live, max_attempts):
+        status = 'passed' if qa['status'] == 'passed' else 'accepted'
+        if status == 'accepted' and qa['status'] != 'accepted':  # a record from before `accepted`: settle it
+            view_data['qa'] = qa | {'status': status, 'warnings': [STOP_AFTER_MAX], 'png_sha256': _png_sha256(live)}
+            atomic_write(json_path, json.dumps(view_data, indent=2, ensure_ascii=False))
+        logger.info(f"    ✅ {view_name}: {status} earlier"
+                    f"{' after ' + str(qa.get('attempts')) + ' attempts' if status == 'accepted' else ''}"
+                    f", image unchanged — QA skipped (FORCE=1 re-renders it)")
+        return {'view': view_name, 'status': status, 'action': 'accept', 'scores': qa.get('scores', {}),
+                'attempts': 0, 'threshold': threshold, 'warnings': [STOP_AFTER_MAX] if status == 'accepted' else []}
     model = _model_name(llm, project, model)
     history: list[dict] = []
     attempts = 0
@@ -540,11 +636,13 @@ def run_view_qa_loop(
     last_action = 'regenerate'
     edits_failed = False
 
+    live_verdict: dict | None = None  # the live PNG's last verdict, while no candidate replaced it
     for attempt in range(1, max_attempts + 1):
         attempts = attempt
-        result = evaluate_view(
+        result = live_verdict or evaluate_view(
             project, llm, view_name, view_data, suffix, live, config, threshold
         )
+        live_verdict = result
         last_result = result
         last_action = result['action']
         if last_action == 'targeted_edit' and edits_failed:
@@ -594,7 +692,7 @@ def run_view_qa_loop(
                 if candidate_result['overall_score'] > result['overall_score']:
                     if _commit_candidate(project, candidate, live):
                         improved = True
-                        last_result = candidate_result
+                        last_result = live_verdict = candidate_result
                         last_action = candidate_result['action']
                     if candidate_result['action'] == 'accept':
                         status = 'passed'
@@ -637,7 +735,7 @@ def run_view_qa_loop(
             continue
         if candidate_result['overall_score'] > result['overall_score']:
             if _commit_candidate(project, candidate, live):
-                last_result = candidate_result
+                last_result = live_verdict = candidate_result
                 last_action = candidate_result['action']
                 if candidate_result['action'] == 'accept':
                     status = 'passed'
@@ -651,11 +749,9 @@ def run_view_qa_loop(
         elif last_result and last_result.get('action') == 'accept':
             status = 'passed'
         else:
-            status = 'failed'
-        logger.warning(
-            f"    ❌ {view_name} QA {status} after {attempts} attempt(s); "
-            f"live PNG preserved"
-        )
+            status = 'accepted'
+        note = 'did not pass; accepted, not judged again unless re-rendered' if status == 'accepted' else status
+        logger.warning(f"    ❌ {view_name} QA {note} after {attempts} attempt(s); best image kept")
 
     persist_view_qa(
         project,
@@ -681,6 +777,7 @@ def run_view_qa_loop(
         },
         'attempts': attempts,
         'threshold': threshold,
+        'warnings': [STOP_AFTER_MAX] if status == 'accepted' else [],
     }
 
 
@@ -734,10 +831,17 @@ def _without_anchors(project, bases: Iterable[str], truth: str) -> list[str]:
     return [base for base in bases if not has(base)]
 
 
+def _grounded(info: dict) -> bool:
+    """A place people stand on (casting's `ground`, true unless set false): open space or open water has nothing to
+    anchor, so no anchors, sketches or blocking; its views are a backdrop."""
+    return info.get('ground') is not False
+
+
 def places_without_anchors(project) -> list[str]:
-    """Truth views (room VFE, outdoor View-Primary) with no anchor_points: actors there cannot be placed."""
+    """Truth views (room VFE, grounded outdoor View-Primary) with no anchor_points: actors there cannot be placed."""
     return [f'{base}-{truth}' for kind, truth in (('Room', VFE_SUFFIX), ('Outdoor', OUTDOOR_TRUTH))
-            for base in _without_anchors(project, [b for b, _ in _room_targets(project, kind=kind, truth=truth)], truth)]
+            for base in _without_anchors(project, [b for b, info in _room_targets(project, kind=kind, truth=truth)
+                                                   if _grounded(info)], truth)]
 
 
 def _matches_room(base: str, full_name: str, rooms: Iterable[str] | None) -> bool:
@@ -808,6 +912,96 @@ def _view_is_stale(view_data: dict, png_path: Path, force: bool) -> bool:
     return force or not png_path.exists() or bool(view_data.get('needs_regenerate'))
 
 
+def _parallel(fn, items: list, workers: int, what) -> list:
+    """fn(item) for every item, ``workers`` at a time, results in item order; an item that raises is logged and
+    gives None, so one room's crash leaves the others' renders and QA saved."""
+    def safe(item):
+        try:
+            return fn(item)
+        except Exception:
+            logger.exception(f"  ❌ {what(item)}: crashed")
+            return None
+    with ThreadPoolExecutor(max_workers=max(1, min(workers, len(items)))) as ex:
+        return list(ex.map(safe, items))
+
+
+def _styled_waves(project, targets: list[tuple[str, dict]], truth: str) -> tuple[list, list[list]]:
+    """(targets, [wave 1, wave 2]) of truth-view targets: complex anchors and places in no complex first, then the
+    members whose anchor is in the run, so they render and are judged with its passed image. A member whose anchor
+    is outside the run and has no passed image pulls the anchor into the run, in wave 1."""
+    names = {f'{base}-{truth}' for base, _ in targets}
+    for base, info in list(targets):
+        anchor = info.get('style_anchor') or ''
+        if (anchor not in names and (a := project.character_info.get(anchor)) and anchor.endswith(f'-{truth}')
+                and not style_anchor_png(project, info)):
+            targets.append((base_name_of(anchor, truth), a))
+            names.add(anchor)
+            logger.info(f"  🏛️  {anchor}: style anchor of {base}, no passed image — joins the run")
+    second = [t for t in targets if t[1].get('style_anchor') in names - {f'{t[0]}-{truth}'}]
+    return targets, [[t for t in targets if t not in second], second]
+
+
+def _truth_waves(project, targets: list[tuple[str, dict]], truth: str, step) -> tuple[list, list]:
+    """step(target) for every truth view, AI_IMAGE_CONCURRENCY at a time, in the waves of `_styled_waves`.
+    → (targets, entries in target order; None for a crash)."""
+    targets, waves = _styled_waves(project, targets, truth)
+    entries: dict[str, Any] = {}
+    for wave in filter(None, waves):
+        entries |= dict(zip((base for base, _ in wave),
+                            _parallel(step, wave, project.image_workers, lambda t: f'{t[0]}-{truth}')))
+    return targets, [entries[base] for base, _ in targets]
+
+
+def style_drift(project, bases: Iterable[str], truth: str) -> list[str]:
+    """Places whose passed truth view was judged against another style-anchor image than the anchor's current one,
+    or none: an anchor re-rendered later does not restyle its members by itself (one new anchor would re-render a
+    whole ship); FORCE=1 ROOMS=<members> does."""
+    drift = []
+    for base in bases:
+        path = project.ref_dir / f"{safe_name(f'{base}-{truth}')}.json"
+        try:
+            info = json.loads(path.read_text(encoding='utf-8'))
+        except (OSError, ValueError):
+            continue
+        qa = info.get('qa') or {}
+        if qa.get('status') == 'passed' and (anchor := style_anchor_png(project, info)) \
+                and qa.get('style_anchor_sha256') != _png_sha256(anchor):
+            drift.append(base)
+    if drift:
+        logger.warning(f"  ⚠️  styled against another (or no) image of their complex's anchor: {', '.join(drift)} — "
+                       f"restyle with `make room-views ROOMS={','.join(drift)} FORCE=1`")
+    return drift
+
+
+def _truth_step(project, llm, config: dict, base: str, info: dict, suffix: str, *, force: bool, qa: dict,
+                label: str, aspect: bool = False, changed: bool = True) -> dict:
+    """One place's truth view: render when stale, then the QA loop.
+    → {'views': {suffix: result}, 'gate': 'render' | 'qa' | None, ...}; 'render' = no image, 'qa' = not passed."""
+    name = f'{base}-{suffix}'
+    png = project.ref_dir / f"{safe_name(name)}.png"
+    json_path = project.ref_dir / f"{safe_name(name)}.json"
+    entry: dict[str, Any] = {'views': {}, 'gate': None}
+    if _view_is_stale(info, png, force):
+        logger.info(f"  🎬 {label}: rendering {name}")
+        if not _render_truth_view(project, llm, name, config):
+            return {**entry, 'gate': 'render'}
+        if changed:
+            _vfe_changed(project, base, json_path, suffix)
+            info = json.loads(json_path.read_text(encoding='utf-8'))
+    else:
+        project.character_images[name] = str(png)
+    if aspect and (report := aspect_report(png, expected_aspect_for(project, config, name, suffix, info))):
+        entry['vfe_aspect'] = report
+        logger.warning(f"  ⚠️  VFE framing: {report['message']} (reported, not re-rendered)")
+    before = png.read_bytes()
+    result = run_view_qa_loop(project, llm, name, config=config, **qa)
+    entry['views'][suffix] = result
+    if changed and png.read_bytes() != before:
+        _vfe_changed(project, base, json_path, suffix)
+    entry['gate'] = None if result['status'] == 'passed' else 'qa'
+    return entry
+
+
 def run_room_views(
     project,
     llm,
@@ -844,7 +1038,7 @@ def run_room_views(
     remake_room_refs(llm, project)
     load_character_refs(project)
 
-    targets = _room_targets(project, rooms)
+    targets, _ = _styled_waves(project, _room_targets(project, rooms), VFE_SUFFIX)  # anchors pulled in get plan sketches
     if not targets:
         logger.info("  No room View-From-Entrance refs found.")
 
@@ -859,6 +1053,8 @@ def run_room_views(
     }
     passed_bases: list[str] = []
     failed_bases: list[str] = []
+    qa = dict(threshold=pass_threshold, max_attempts=max_attempts, edit_attempts=edit_attempts, model=model)
+    workers = project.image_workers  # places in parallel; each place's chain stays in order
 
     planned = {base for base, info in targets if info.get('floor_plan')}
     if planned and use_sketches:
@@ -868,89 +1064,51 @@ def run_room_views(
             logger.warning(f"  ⚠️  Plan sketch rendering failed ({exc}); VFE renders from text and anchors")
         targets = [(base, project.character_info.get(f'{base}-{VFE_SUFFIX}', info)) for base, info in targets]
 
-    # 2. Base truth: render VFE when missing/stale. Never QA it into a regen.
-    for base, info in targets:
-        vfe_name = f'{base}-{VFE_SUFFIX}'
-        vfe_png = project.ref_dir / f"{safe_name(vfe_name)}.png"
-        vfe_json = project.ref_dir / f"{safe_name(vfe_name)}.json"
-        room_summary: dict[str, Any] = {'views': {}}
-        summary['rooms'][base] = room_summary
-
-        if _view_is_stale(info, vfe_png, force):
-            logger.info(f"  🎬 Base truth: rendering {vfe_name}")
-            if not _render_truth_view(project, llm, vfe_name, config):
-                room_summary['error'] = 'VFE render failed'
-                failed_bases.append(base)
-                continue
-            _vfe_changed(project, base, vfe_json)
-            info = json.loads(vfe_json.read_text(encoding='utf-8'))
-        else:
-            project.character_images[vfe_name] = str(vfe_png)
-
-        report = aspect_report(
-            vfe_png,
-            expected_aspect_for(project, config, vfe_name, VFE_SUFFIX, info),
-        )
-        if report:
-            room_summary['vfe_aspect'] = report
-            logger.warning(f"  ⚠️  VFE framing: {report['message']} (reported, not re-rendered)")
-
-        before = vfe_png.read_bytes()
-        result = run_view_qa_loop(
-            project, llm, vfe_name, config=config, threshold=pass_threshold,
-            max_attempts=max_attempts, edit_attempts=edit_attempts, model=model,
-        )
-        room_summary['views'][VFE_SUFFIX] = result
-        if vfe_png.read_bytes() != before:
-            _vfe_changed(project, base, vfe_json)
-        if result['status'] != 'passed':
+    # 2. Base truth: render VFE when missing/stale, then QA; complex anchors first, their members after.
+    targets, entries = _truth_waves(project, targets, VFE_SUFFIX, lambda t: _truth_step(
+        project, llm, config, *t, VFE_SUFFIX, force=force, qa=qa, label='Base truth', aspect=True))
+    summary['style_drift'] = style_drift(project, [base for base, _ in targets], VFE_SUFFIX)
+    for (base, _info), entry in zip(targets, entries):
+        entry = entry or {'views': {}, 'gate': 'render', 'error': 'crashed'}
+        gate = entry.pop('gate')
+        summary['rooms'][base] = entry
+        if gate == 'render':
+            entry.setdefault('error', 'VFE render failed')
+            failed_bases.append(base)
+        elif gate == 'qa':
             if allow_unverified_vfe:
-                logger.warning(f"  ⚠️  {vfe_name} unverified; continuing (--allow-unverified-vfe)")
+                logger.warning(f"  ⚠️  {base}-{VFE_SUFFIX} unverified; continuing (--allow-unverified-vfe)")
             else:
-                room_summary['error'] = f"VFE QA {result['status']}"
+                entry['error'] = _gate_error('VFE', entry['views'][VFE_SUFFIX])
                 summary['failed_vfe'].append(base)
 
     # 3. Second truth: VTE from a verified VFE alone, then QA/edit loop.
+    second = []
     for base, _info in targets:
         if base in failed_bases or base in summary['failed_vfe']:
             continue
-        vte_name = f'{base}-{VTE_SUFFIX}'
-        vte_json = project.ref_dir / f"{safe_name(vte_name)}.json"
-        vte_png = project.ref_dir / f"{safe_name(vte_name)}.png"
+        vte_json = project.ref_dir / f"{safe_name(f'{base}-{VTE_SUFFIX}')}.json"
         if not vte_json.exists():
             logger.warning(f"  ⚠️  Missing VTE JSON for {base}")
             failed_bases.append(base)
             summary['rooms'][base]['error'] = 'VTE JSON missing'
             continue
-        vte_data = json.loads(vte_json.read_text(encoding='utf-8'))
-
-        if _view_is_stale(vte_data, vte_png, force):
-            logger.info(f"  🎬 Second truth: rendering {vte_name} from VFE")
-            if not _render_truth_view(project, llm, vte_name, config):
-                failed_bases.append(base)
-                summary['rooms'][base]['error'] = 'VTE render failed'
-                continue
-            vte_data = json.loads(vte_json.read_text(encoding='utf-8'))
-        else:
-            project.character_images[vte_name] = str(vte_png)
-
-        result = run_view_qa_loop(
-            project,
-            llm,
-            vte_name,
-            config=config,
-            threshold=pass_threshold,
-            max_attempts=max_attempts,
-            edit_attempts=edit_attempts,
-            model=model,
-        )
-        summary['rooms'][base]['views'][VTE_SUFFIX] = result
-        if result['status'] == 'passed':
-            passed_bases.append(base)
-            summary['passed_vte'].append(base)
-        else:
+        second.append((base, json.loads(vte_json.read_text(encoding='utf-8'))))
+    entries = _parallel(lambda t: _truth_step(project, llm, config, *t, VTE_SUFFIX, force=force, qa=qa,
+                                              label='Second truth', changed=False),
+                        second, workers, lambda t: f'{t[0]}-{VTE_SUFFIX}')
+    for (base, _), entry in zip(second, entries):
+        entry = entry or {'views': {}, 'gate': 'render', 'error': 'crashed'}
+        summary['rooms'][base]['views'].update(entry['views'])
+        if entry['gate'] == 'render':
+            failed_bases.append(base)
+            summary['rooms'][base]['error'] = 'VTE ' + entry.get('error', 'render failed')
+        elif entry['gate'] == 'qa':
             failed_bases.append(base)
             summary['failed_vte'].append(base)
+        else:
+            passed_bases.append(base)
+            summary['passed_vte'].append(base)
 
     # 4. Anchors and sketches only for rooms with verified VTE truth, or a rendered VTE that failed QA when allowed;
     # a room whose VFE or VTE failed to render has no truth to derive from.
@@ -978,11 +1136,10 @@ def run_room_views(
                 logger.warning(f"  ⚠️  Sketch rendering failed ({exc}); "
                                "derived views will use VFE + VTE only")
 
-    # 5. Derived views from sketch + VFE + VTE, then QA/edit loop.
-    for base in anchor_bases:
-        summary['rooms'][base]['views'].update(_derived_views(
-            project, llm, config, base, DERIVED_SUFFIXES, force=force, threshold=pass_threshold,
-            max_attempts=max_attempts, edit_attempts=edit_attempts, model=model, wanted=wanted))
+    # 5. Derived views from sketch + VFE + VTE, then QA/edit loop: every view of every room in one pool.
+    for base, views in _derived_views(project, llm, config, anchor_bases, DERIVED_SUFFIXES, force=force,
+                                      qa=qa, wanted=wanted).items():
+        summary['rooms'][base]['views'].update(views)
 
     summary['outdoor'] = run_outdoor_views(
         project, llm, config, locations=rooms, use_sketches=use_sketches, pass_threshold=pass_threshold,
@@ -995,39 +1152,52 @@ def run_room_views(
     return summary
 
 
-def _derived_views(project, llm, config: dict, base: str, suffixes, *, force: bool, threshold: int,
-                   max_attempts: int, edit_attempts: int, model: str, wanted: set[str] | None = None) -> dict:
-    """Render stale views built from verified truth (only ``wanted`` safe names, if given), then QA each."""
+def _derived_view(project, llm, config: dict, base: str, suffix: str, *, force: bool, qa: dict) -> dict:
+    """Render one stale view built from verified truth, then QA it."""
     from lib.studio.artist import _render_single_ref
+
+    view_name = f'{base}-{suffix}'
+    json_path = project.ref_dir / f"{safe_name(view_name)}.json"
+    png_path = project.ref_dir / f"{safe_name(view_name)}.png"
+    data = json.loads(json_path.read_text(encoding='utf-8'))
+    if _view_is_stale(data, png_path, force):
+        logger.info(f"  🎬 Derived view: rendering {view_name}")
+        try:
+            rendered = _render_single_ref(data, config, project, llm, force=True)
+        except Exception as exc:
+            logger.warning(f"  ⚠️  Render failed for {view_name}: {exc}")
+            rendered = None
+        if not rendered:
+            return {'view': view_name, 'status': 'render_failed', 'action': 'blocked', 'attempts': 0}
+        data.pop('needs_regenerate', None)
+        atomic_write(json_path, json.dumps(data, indent=2, ensure_ascii=False))
+    project.character_images[view_name] = str(png_path)
+    return run_view_qa_loop(project, llm, view_name, config=config, **qa)
+
+
+def _derived_views(project, llm, config: dict, bases, suffixes, *, force: bool, qa: dict,
+                   wanted: set[str] | None = None) -> dict[str, dict]:
+    """Every stale derived view of every base (only ``wanted`` safe names, if given), AI_IMAGE_CONCURRENCY at a time:
+    they depend on the truth views alone, not on each other. → {base: {suffix: result}}."""
     from lib.studio.room_blocking import SIDE_VIEWS, axial
 
-    results: dict[str, dict] = {}
-    side = SIDE_VIEWS if axial(base, project.character_info.get) else ()  # no panel camera stands there
-    for suffix in suffixes:
-        view_name = f'{base}-{suffix}'
-        json_path = project.ref_dir / f"{safe_name(view_name)}.json"
-        png_path = project.ref_dir / f"{safe_name(view_name)}.png"
-        if not json_path.exists() or suffix in side or (wanted is not None and safe_name(view_name) not in wanted):
-            continue
-        data = json.loads(json_path.read_text(encoding='utf-8'))
-        if _view_is_stale(data, png_path, force):
-            logger.info(f"  🎬 Derived view: rendering {view_name}")
-            try:
-                rendered = _render_single_ref(data, config, project, llm, force=True)
-            except Exception as exc:
-                logger.warning(f"  ⚠️  Render failed for {view_name}: {exc}")
-                rendered = None
-            if not rendered:
-                results[suffix] = {'view': view_name, 'status': 'render_failed', 'action': 'blocked', 'attempts': 0}
-                continue
-            data.pop('needs_regenerate', None)
-            atomic_write(json_path, json.dumps(data, indent=2, ensure_ascii=False))
-        project.character_images[view_name] = str(png_path)
-        results[suffix] = run_view_qa_loop(
-            project, llm, view_name, config=config, threshold=threshold,
-            max_attempts=max_attempts, edit_attempts=edit_attempts, model=model,
-        )
-    return results
+    jobs = []
+    for base in bases:
+        side = SIDE_VIEWS if axial(base, project.character_info.get) else ()  # no panel camera stands there
+        jobs += [(base, suffix) for suffix in suffixes
+                 if (project.ref_dir / f"{safe_name(f'{base}-{suffix}')}.json").exists() and suffix not in side
+                 and (wanted is None or safe_name(f'{base}-{suffix}') in wanted)]
+    if raw := [f'{b}-{s}' for b, s in jobs if (info := project.character_info.get(f'{b}-{s}') or {})
+               .get('type') == 'Room' and not info.get('details_applied')]:
+        logger.warning(f"  ⚠️  {len(raw)} view(s) render from casting's text, not detailed: {', '.join(raw)}. "
+                       "Run detail-rooms with the same VIEWS first.")
+    results = _parallel(lambda j: _derived_view(project, llm, config, *j, force=force, qa=qa),
+                        jobs, project.image_workers, lambda j: f'{j[0]}-{j[1]}')
+    out: dict[str, dict] = {base: {} for base in bases}
+    for (base, suffix), result in zip(jobs, results):
+        out[base][suffix] = result or {'view': f'{base}-{suffix}', 'status': 'crashed', 'action': 'blocked',
+                                       'attempts': 0}
+    return out
 
 
 def run_outdoor_views(
@@ -1057,49 +1227,46 @@ def run_outdoor_views(
 
     out: dict[str, Any] = {'locations': {}, 'failed': []}
     verified: list[str] = []
-    for base, info in _room_targets(project, locations, kind='Outdoor', truth=OUTDOOR_TRUTH):
-        name = f'{base}-{OUTDOOR_TRUTH}'
-        png = project.ref_dir / f"{safe_name(name)}.png"
-        json_path = project.ref_dir / f"{safe_name(name)}.json"
-        entry: dict[str, Any] = {'views': {}}
+    qa = dict(threshold=pass_threshold, max_attempts=max_attempts, edit_attempts=edit_attempts, model=model)
+    targets, entries = _truth_waves(project, _room_targets(project, locations, kind='Outdoor', truth=OUTDOOR_TRUTH),
+                                    OUTDOOR_TRUTH, lambda t: _truth_step(
+                                        project, llm, config, *t, OUTDOOR_TRUTH, force=force, qa=qa,
+                                        label='Outdoor truth'))
+    out['style_drift'] = style_drift(project, [base for base, _ in targets], OUTDOOR_TRUTH)
+    for (base, _info), entry in zip(targets, entries):
+        entry = entry or {'views': {}, 'gate': 'render', 'error': 'crashed'}
+        gate = entry.pop('gate')
         out['locations'][base] = entry
-        if _view_is_stale(info, png, force):
-            logger.info(f"  🎬 Outdoor truth: rendering {name}")
-            if not _render_truth_view(project, llm, name, config):
-                entry['error'] = 'View-Primary render failed'
-                out['failed'].append(base)
-                continue
-            _vfe_changed(project, base, json_path, OUTDOOR_TRUTH)
-        else:
-            project.character_images[name] = str(png)
-        before = png.read_bytes()
-        result = run_view_qa_loop(project, llm, name, config=config, threshold=pass_threshold,
-                                  max_attempts=max_attempts, edit_attempts=edit_attempts, model=model)
-        entry['views'][OUTDOOR_TRUTH] = result
-        if png.read_bytes() != before:
-            _vfe_changed(project, base, json_path, OUTDOOR_TRUTH)
-        if result['status'] == 'passed' or allow_unverified:
-            verified.append(base)
-        else:
-            entry['error'] = f"View-Primary QA {result['status']}"
+        if gate == 'render':
+            entry.setdefault('error', 'View-Primary render failed')
             out['failed'].append(base)
+        elif gate == 'qa' and not allow_unverified:
+            entry['error'] = _gate_error('View-Primary', entry['views'][OUTDOOR_TRUTH])
+            out['failed'].append(base)
+        else:
+            verified.append(base)
 
     if not verified:
         return out
+    infos = dict(targets)
+    if backdrops := [b for b in verified if not _grounded(infos[b])]:
+        logger.info(f"  🌌 No ground, so no anchors or sketches; station views from View-Primary alone: "
+                    f"{', '.join(backdrops)}")
+    grounded = [b for b in verified if b not in backdrops]
     try:
-        run_room_anchors(project, anchor_llm or llm, room_filter=set(verified))
+        if grounded:
+            run_room_anchors(project, anchor_llm or llm, room_filter=set(grounded))
     except Exception as exc:
         logger.warning(f"  ⚠️  Outdoor anchor generation failed: {exc}")
-    for base in _without_anchors(project, verified, OUTDOOR_TRUTH):
+    for base in _without_anchors(project, grounded, OUTDOOR_TRUTH):
         out['locations'][base]['error'] = 'anchors missing'
         out['failed'].append(base)
-    if use_sketches:
+    if use_sketches and grounded:
         try:
-            render_sketches(project, config, blender_cmd=blender_cmd, room_filter=set(verified))
+            render_sketches(project, config, blender_cmd=blender_cmd, room_filter=set(grounded))
         except Exception as exc:
             logger.warning(f"  ⚠️  Outdoor sketch rendering failed ({exc}); station views render from View-Primary only")
-    for base in verified:
-        out['locations'][base]['views'].update(_derived_views(
-            project, llm, config, base, OUTDOOR_DERIVED, force=force, threshold=pass_threshold,
-            max_attempts=max_attempts, edit_attempts=edit_attempts, model=model, wanted=wanted))
+    for base, views in _derived_views(project, llm, config, verified, OUTDOOR_DERIVED, force=force, qa=qa,
+                                      wanted=wanted).items():
+        out['locations'][base]['views'].update(views)
     return out

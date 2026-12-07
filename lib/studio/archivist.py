@@ -35,8 +35,8 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from lib.core.schemas import (
-    BIBLE_CHUNK_SCHEMA, BIBLE_ENRICH_BATCH_SCHEMA, BIBLE_ENRICH_SCHEMA, BIBLE_GLEAN_SCHEMA, BIBLE_RESOLVE_SCHEMA,
-    BIBLE_SETUP_BATCH_SCHEMA, BIBLE_TIMELINE_SCHEMA,
+    BIBLE_CHUNK_SCHEMA, BIBLE_COMPLEX_SCHEMA, BIBLE_ENRICH_BATCH_SCHEMA, BIBLE_ENRICH_SCHEMA, BIBLE_GLEAN_SCHEMA,
+    BIBLE_RESOLVE_SCHEMA, BIBLE_SETUP_BATCH_SCHEMA, BIBLE_TIMELINE_SCHEMA, COMPLEX_KINDS,
 )
 from lib.core.utils import CYR_TO_LAT, DETOURS, atomic_write, detour
 from lib.llm.base import BaseLLM, accepted
@@ -60,7 +60,7 @@ MENTIONS = {'Character': 2, 'Object': 5}  # named this often, it gets a ref even
 
 def _unaccent(text: str) -> str:
     """Latin diacritics dropped: 'Kennō' → 'Kenno'. Run after CYR_TO_LAT, or 'й'/'ё' lose their marks too."""
-    return ''.join(c for c in unicodedata.normalize('NFKD', text) if not unicodedata.combining(c))
+    return ''.join(c for c in unicodedata.normalize('NFKD', text.replace('ı', 'i')) if not unicodedata.combining(c))
 
 
 def ref_key(name: str) -> str:
@@ -85,7 +85,7 @@ def match_ref(name: str, names) -> str | None:
 def latin_name(name: str) -> str:
     """Display name: Cyrillic words romanized by the same table as ref_key, Latin words kept without accents.
     'Торюмон-House-Garden' → 'Toryumon-House-Garden'; ref_key(latin_name(n)) == ref_key(n)."""
-    roman = re.sub(r'[а-яё]+', lambda m: m[0].lower().translate(CYR_TO_LAT).capitalize(), name, flags=re.I)
+    roman = re.sub(r'[а-яёіїєґў]+', lambda m: m[0].lower().translate(CYR_TO_LAT).capitalize(), name, flags=re.I)
     return re.sub(r'[^A-Za-z0-9]+', '-', _unaccent(roman)).strip('-')
 
 
@@ -171,7 +171,8 @@ SYSTEM_PROMPT = ("You read a novel for its continuity bible: what every characte
 MAX_REPLY_TOKENS = 32_000  # a whole chapter or a batch replies in ~12k; a looping model stops here, not at 100k
 SETUP_REPLY_TOKENS = 12_000  # per setup note: they reply in ≤7.5k (2026-11-26); a loop on one cost 36k and 4 min
 # Thinking cap on top of the reply budget. Measured 2026-11-25, nemotron-3.5-super-vl:free: uncapped it spent all
-# 16k tokens thinking (empty or cut-off replies, half the chunks lost); 3-4k gave whole, correct replies.
+# 16k tokens thinking (empty or cut-off replies, half the chunks lost); 3-4k gave whole, correct replies. A model
+# that thinks past it (Gemini) is asked again with the overspend added: OpenRouterLLM._post_capped.
 REASONING_TOKENS = 4_000
 
 
@@ -221,6 +222,7 @@ class Chunk:
     setup: bool = False  # the logic step's setup appendix for the chapter, not story text
     known: tuple[str, ...] = ()  # setup only: the chapter's story entities, the only ones its facts may attach to
     world: str = ''  # setting.md's real-world anchor: the era and material culture facts are read in
+    guide: str = ''  # custom_prompts/archivist_guide.md (`spirit`): the details and looks this story depends on
 
 
 def _pieces(text: str, size: int):
@@ -259,9 +261,9 @@ _RULES = """RULES
 3. A fact that compares entities belongs to each: "an A the colour of his B" gives the A that colour and the man a B of that colour.
 X, Y, Z, W, A, B stand for whatever the fragment names: rules 2-3 show the form of a fact, never a fact of this text.
 4. quote: the shortest verbatim span of the fragment, in its original language, that the fact rests on. Copy it once and move on: code locates every quote, do not re-check them. explicit=false when the fact is deduced rather than read.
-5. A place is the room or area where action happens, named by function and owner (Detective-Office, Mansion-Living-Room, Mansion-Driveway); a house the text walks through gives one entity per room. Never a camera view. A vehicle people move about inside (an airliner, a ship, a train, a bus) is a Vehicle entity for its outside, and every compartment where action happens is its own Room entity named with the vehicle's ref_name first (Boeing-777-Cockpit, Boeing-777-Business-Cabin, Elektrichka-Carriage); a car's or taxi's seats are the Vehicle itself.
+5. A place is the room or area where action happens, named by function and owner (Detective-Office, Mansion-Living-Room, Mansion-Driveway); a house the text walks through gives one entity per room. Never a camera view. A vehicle people move about inside (an airliner, a ship, a train, a bus) is a Vehicle entity for its outside, and every compartment where action happens is its own Room entity named with the vehicle's ref_name first (Boeing-777-Cockpit, Boeing-777-Business-Cabin, Elektrichka-Carriage); a car's or taxi's seats are the Vehicle itself. Open air or water where people act, or that a vehicle the story shows from outside moves through, is an Outdoor place, open space and the deep sea too (a bathyscaphe over the vents of a trench: Trench-Vent-Field): people flying in suits through a meteor stream to a ship are in an Outdoor place such as Battleship-Approach-Space, not in the ship's rooms they are headed for.
 6. ref_name: Title-Case-Kebab, letters, digits, hyphens. Proper names (people, families, temples, towns, ships) are copied in the text's own script and spelling, in the nominative, never transliterated or translated; code romanizes them. Everything else is English: Торюмон-Рэйден, Хонган-дзи-Ruins, Торюмон-House-Garden. A character by the name the text uses most; a named first-person narrator by that name, never Narrator. A place a named person or family owns starts with that name. Minor figures count (a waiter, a guard), and so does every object a character handles.
-7. Only what a camera could film in this fragment's scenes, a detour included: a memory, a foresight or a vision told as events (a boy running across a courtyard, a messenger reading a decree at a gate) shows its people, places and objects like any scene. Not an entity: a place only named (a province, a far-off city), a being only mentioned or prayed to, the sky or weather, an abstraction, an illustration marker such as [Картинка: …].
+7. Only what a camera could film in this fragment's scenes, a detour included: a memory, a foresight or a vision told as events (a boy running across a courtyard, a messenger reading a decree at a gate) shows its people, places and objects like any scene. Not an entity: a place only named (a province, a far-off city), a being only mentioned or prayed to, the sky or weather as a backdrop (a sky or space people move through is a place, rule 5), an abstraction, an illustration marker such as [Картинка: …].
 8. No fact the text neither states nor implies.
 9. Report only what is there: leave out any kind the fragment says nothing about. Never write a fact such as "none", "not described" or "no details given", and never repeat a fact. Each thing once: never list synonyms, alternatives or numbered variants of one item. An entity with nothing visual still gets its names and role, with an empty facts list."""
 
@@ -278,6 +280,13 @@ def _world_block(world: str, rule: str) -> str:
     return f"\nSTORY WORLD — the real place and time this novel builds on:\n{world}\n{rule}\n" if world else ''
 
 
+def _guide_block(guide: str) -> str:
+    """The `spirit` guide: which details and looks matter; it steers what is listed, never adds an unquoted fact."""
+    return (f"\nSTORY GUIDE — the showrunner's notes from the whole novel: the details and looks this story depends "
+            f"on. Follow it wherever these references bear it out; it never adds a fact they lack.\n{guide}\n"
+            if guide else '')
+
+
 _WORLD_READ = ("Read every fact in this world's material culture. A thing it lists as not in this world is a "
                "misreading unless the fragment names it verbatim: then it is the novel's own departure, keep it.")
 _WORLD_DESCRIBE = ("Describe everything in this world's material culture. A reference to a thing it lists as not in "
@@ -289,7 +298,7 @@ def _chunk_prompt(c: Chunk) -> str:
         if c.setup else ''
     return f"""You are a script supervisor building a novel's continuity bible before any frame is drawn.
 List every character, room, vehicle, outdoor place and object fragment {c.id} shows, with every visual fact.
-{setup}{_world_block(c.world, _WORLD_READ)}
+{setup}{_world_block(c.world, _WORLD_READ)}{_guide_block(c.guide)}
 {_RULES}
 
 TIME: cues = verbatim phrases that place the fragment in story time ("на следующее утро", "через неделю", "двадцать лет назад", a date, a weekday); label = when this is relative to the story so far ("same evening", "a week later", "flashback: childhood"); season, month, time_of_day, weather as stated or clearly implied, else empty; detour = flashback / foresight / vision when the whole fragment is one (an earlier time; a future — a premonition, prophecy, a war to come; a dream, fantasy, hallucination), else none; setting = the fragment's world when it is not the book's own (era or year, place, technology, dress, rules of reality), else empty.
@@ -593,6 +602,44 @@ _NULL_FACT = re.compile(r"\s*((none|n/?a|nothing|unknown)\b|not (described|given
 _PLACEHOLDERS = {'', 'none', 'null', 'n-a', 'na', 'unknown', 'unnamed', 'nobody', 'nothing', 'no-one'}
 
 
+def _sentence(text: str, pos: int) -> str:
+    """The sentence (or line) of text that starts at or runs through pos."""
+    start = max(text.rfind(ch, 0, pos) for ch in '.!?\n') + 1
+    end = min((i for ch in '.!?\n' if (i := text.find(ch, pos)) >= 0), default=len(text))
+    return text[start:end]
+
+
+def _copied(c: Chunk, entities: list[dict]) -> set[tuple[str, str, str]]:
+    """(key, fact, quote) a reply copied from another entity of the chunk: the same fact on the same quote, where
+    the quoted sentences name the other one and never this one. A weak model handed Meta Yason's whole spacesuit
+    list, quotes and all ("Керк и Ясон … надели боевые скафандры", while Meta stayed at the console); grounding
+    passes it, every quote being in the text. Judged per pair: one shared sentence naming this one keeps all it shares
+    with that other. People only: a room shares its furniture's facts by design (_RULES 2), and the sentence names
+    the desk, not the office."""
+    if c.setup:
+        return set()
+    people = [e for e in entities if e.get('type') == 'Character']
+    names = {ref_key(e.get('ref_name', '')): {s for n in e.get('names') or [] if (s := _stem(n))} for e in people}
+    citing: dict[tuple[str, str], set[str]] = {}
+    for e in people:
+        for f in e.get('facts') or []:
+            citing.setdefault((_words(f.get('fact', '')), _words(f.get('quote', ''))), set()).add(
+                ref_key(e.get('ref_name', '')))
+    said: dict[str, str] = {}   # quote → its sentence, stemmed and padded; '' when not in the text
+    for _, q in citing:
+        if q not in said:
+            pos = _locate(c.text, q)
+            said[q] = '' if pos is None else f" {_stem(_sentence(c.text, pos))} "
+    named = lambda key, q: any(f" {n} " in said[q] for n in names.get(key, ()))
+    out = set()
+    for a in names:
+        for b in names.keys() - {a}:
+            shared = [(f, q) for (f, q), keys in citing.items() if {a, b} <= keys and said[q]]
+            if any(named(b, q) for _, q in shared) and not any(named(a, q) for _, q in shared):
+                out.update((a, f, q) for f, q in shared)
+    return out
+
+
 def _references(chunks: list[Chunk], extracted: dict, assign: dict) -> tuple[list[dict], dict[str, dict]]:
     """Every fact becomes a reference (a call site) with a stable id <chunk>/<n>, so an edit in one chunk
     leaves every other reference id — and the enrich caches keyed by them — unchanged.
@@ -603,7 +650,9 @@ def _references(chunks: list[Chunk], extracted: dict, assign: dict) -> tuple[lis
     for c in chunks:
         demoted, n, said = 0, 0, f" {_stem(c.text)} "
         spans = _detours(c, extracted)
-        for e in (extracted.get(c.id) or {}).get('entities') or []:
+        entities = (extracted.get(c.id) or {}).get('entities') or []
+        copied = _copied(c, entities)
+        for e in entities:
             key = ref_key(e.get('ref_name', ''))
             if key in _PLACEHOLDERS:
                 logger.debug(f"  {c.id}: placeholder entity {e.get('ref_name')!r} dropped")
@@ -621,6 +670,10 @@ def _references(chunks: list[Chunk], extracted: dict, assign: dict) -> tuple[lis
             for f in e.get('facts') or []:
                 if _NULL_FACT.match(f.get('fact', '')) and not f.get('quote', '').strip():
                     continue  # "none", "no details given": a placeholder, not a fact
+                if (key, _words(f.get('fact', '')), _words(f.get('quote', ''))) in copied:
+                    n += 1    # the other references keep their ids, and so their enrich caches
+                    logger.debug(f"  {c.id}: {e.get('ref_name')}: copied fact {f.get('fact')!r} dropped")
+                    continue
                 pos = None if c.setup else _locate(c.text, f.get('quote', ''))
                 explicit = bool(f.get('explicit')) and pos is not None
                 demoted += bool(f.get('explicit')) and pos is None and not c.setup
@@ -823,7 +876,7 @@ def _batches(refs: list[dict]) -> list[list[dict]]:
 
 _ENRICH_RULES = """RULES
 1. features: one per permanent physical thing — architecture, fixtures, built-in and heavy furniture, a car's body and paint, a face, scars, build — merged across references, with material, colour and where it is (which wall, side, next to what). Not a feature: the place as a whole, its size, light or atmosphere (they go in visual_desc), or something the text says is absent. It is drawn from the entity's BASE period ({first}) unless a reference says it was added, built, bought or damaged later: applies_from = that base period, even when the text first names it much later; a thing only a detour shows applies from that detour's period. until = the period from which it is gone, empty when never. Ids kebab-case.
-2. variants: a look is what an image model must draw differently and what stays that way across shots — an outfit, a hairstyle or makeup, a wound or bandage, dirt, blood or soaked clothes, age; a room redecorated or after a fire; a car after a crash. NOT a look: expression, emotion, mood, pose, gesture, action, where the entity is or who watches it, lighting or time of day, a door or window open or closed, a hand-held item picked up, put down or thrown, how a movable object is mounted or used. The look at the base period is the base (visual_desc), never a variant; an entity that keeps one look has NO variants. A period of another setting (its setting column: another era or world) is another look whenever the entity is drawn differently there — a T-800 as bare metal in 2029 and in human skin in 1984, a house in 1792 and in 1992. One variant per other look — later, earlier (a flashback: younger, another outfit), in another setting, or alternate: label (kebab-case), variance (what differs from the base description), time_context (from/to period ids), context (when/where it applies), description (full standalone description for an image model). Clothing and movable things persist until a reference changes them; a colour or detail stated later applies back to the nearest earlier period where the item is worn with no change stated in between (source of the matching feature = inferred, reason names the references).
+2. variants: a look is what an image model must draw differently and what stays that way across shots — an outfit, a hairstyle or makeup, a wound or bandage, dirt, blood or soaked clothes, age; a room redecorated or after a fire; a car after a crash. Looks change with circumstance as well as with time: what someone wears for a job, an activity or a place is a look, also within one period — full tactical armour on a raid, the uniform at the desk typing a report, a tracksuit at home next morning; a spacesuit outside the ship, the same suit with the helmet off once inside. Putting on or taking off a worn item (a helmet, a coat, a mask, a hat), or being bound (chains, ropes, a gag), changes the look: an image model cannot take a cap off or chain a man from the base image and keep him the same, so each such state the story shows is its own variant (Fortunato; Fortunato without the jester's cap; Fortunato chained in the niche). An object or place built, filled, broken or destroyed in stages the story shows has one variant per stage (a wall laid course by course: knee-high, chest-high, sealed). NOT a look: expression, emotion, mood, pose, gesture, action, where the entity is or who watches it (a place is no look; what is worn there is), lighting or time of day, a door or window open or closed, a hand-held item picked up, put down or thrown, how a movable object is mounted or used. The look at the entity's first appearance in its base period ({first}) is the base (visual_desc), never a variant; an entity that keeps one look has NO variants. A look the text puts on later (dresses, suits up, changes into) is never the base, even when nothing is said of the clothes before: then the base names no clothing. A period of another setting (its setting column: another era or world) is another look whenever the entity is drawn differently there — a T-800 as bare metal in 2029 and in human skin in 1984, a house in 1792 and in 1992. One variant per other look — later, earlier (a flashback: younger, another outfit), in another setting, or for another circumstance; a look that recurs (the armour on every raid) is one variant: label (kebab-case), variance (what differs from the base description), time_context (from/to period ids: the first and last period it is worn in; one period for both when it comes and goes within one), context (the circumstance it is worn in — job, activity or place — and what puts it on and takes it off), description (full standalone description for an image model). Clothing and movable things persist until a reference changes them; a colour or detail stated later applies back to the nearest earlier period where the item is worn with no change stated in between (source of the matching feature = inferred, reason names the references).
 3. conflicts: references that cannot both be true (blue eyes in one period, brown in another). Keep the earlier in features, list the clash with both ids, never average. Only a permanent feature or a look can conflict: a passing state (expression, pallor, tears, fatigue, a limp, mood, what a hand holds at one moment) never does, nor does a thing replaced or changed later (that is a variant). Two references to one scene, or two spellings or names of one thing, are not a conflict; no clash, no conflicts entry.
 4. visual_desc: the full English base description at the base period: every permanent feature, and for a character the clothing of the base look and what is worn or carried on the body throughout it (a watch, a bag, a holstered gun). A thing taken out, used and put away is a prop, not part of the look. Only what is known: never write that something is not described, not specified or none — leave it out.
 5. refs: cite the reference ids (s01e002#003/7) each item rests on; only ids listed here. Nothing beyond these references and what follows from them.
@@ -831,22 +884,23 @@ _ENRICH_RULES = """RULES
 
 
 def _enrich_prompt(name: str, etype: str, role: str, periods: str, first: str, refs: list[dict],
-                   excerpts: list[str], part: str, world: str = '') -> str:
+                   excerpts: list[str], part: str, world: str = '', guide: str = '') -> str:
     return f"""You are a production designer writing the versioned reference for {name} ({etype}): the one description used to draw it in every period of the story.
 Role: {role}
 Story periods (id | label | detour | setting), in story order:
 {periods}
 {part}
-REFERENCES (id | period | kind | stated/deduced | fact | quote):
+REFERENCES in story order (id | period | kind | stated/deduced | fact | quote):
 {chr(10).join(_ref_row(r) for r in refs)}
 
 SOURCE EXCERPTS around the references (read them: they hold details the reference list dropped):
 {chr(10).join(excerpts) or '(none)'}
-{_world_block(world, _WORLD_DESCRIBE)}
+{_world_block(world, _WORLD_DESCRIBE)}{_guide_block(guide)}
 {_ENRICH_RULES.format(first=first)}"""
 
 
-def _merge_prompt(name: str, etype: str, periods: str, first: str, parts: list[dict], world: str = '') -> str:
+def _merge_prompt(name: str, etype: str, periods: str, first: str, parts: list[dict], world: str = '',
+                  guide: str = '') -> str:
     body = "\n\n".join(f"PART {i + 1}:\n{json.dumps(p, ensure_ascii=False)}" for i, p in enumerate(parts))
     return f"""You are a production designer merging partial versioned references of {name} ({etype}), each written from consecutive story periods.
 Story periods (id | label | detour | setting), in story order:
@@ -854,8 +908,8 @@ Story periods (id | label | detour | setting), in story order:
 
 {body}
 
-Merge into one: a physical thing described in several parts is one feature (earliest applies_from, union of refs); a look that continues across parts is one variant with the widened time_context; a part that contradicts another is a conflict. Keep every ref id.
-{_world_block(world, _WORLD_DESCRIBE)}
+Merge into one: a physical thing described in several parts is one feature (earliest applies_from, union of refs); the base look is PART 1's, and a later part's look that differs from it is a variant; a look that continues or recurs across parts is one variant with the widened time_context; a part that contradicts another is a conflict. Keep every ref id.
+{_world_block(world, _WORLD_DESCRIBE)}{_guide_block(guide)}
 {_ENRICH_RULES.format(first=first)}"""
 
 
@@ -884,10 +938,77 @@ def _said(text: str) -> str:
     return out + ('.' if out and out[-1] not in '.!?' and text.rstrip()[-1:] in '.!?' else '')
 
 
+# The answer's own fields serialized into visual_desc (CRAB: Krab-Terrakotovyy's ended "Features: body-shell
+# (applies_from: T01, …); … Variants: [{"label": …}]. Conflicts: []."): an image prompt would read it as the look.
+_DUMP = re.compile(r'\s*(?:\b(?:Features|Variants|Conflicts)\s*:|\[\s*\{\s*"|\{\s*"\w+"\s*:)')
+
+
+def _undumped(name: str, text: str) -> str:
+    """visual_desc up to a dump of the answer's fields."""
+    if not (m := _DUMP.search(text)):
+        return text
+    logger.warning(f"  ⚠️  {name}: visual_desc carried a dump of the answer's fields — cut ({len(text) - m.start()} chars)")
+    return text[:m.start()].rstrip()
+
+
+_FILLER = frozenset('a an the that is are was were be been of to in on at with and or his her their its by as for '
+                    'who whose which this these those very'.split())
+_BLEED_N = 4  # content words in a row: "one size too big" is what Lin's fact and Chen's look shared
+_CLAUSE_END = re.compile(r"[,;!?]|\.(?!\d)")  # a decimal point ends nothing
+_CLAUSE_START = re.compile(r"[,;:!?()]|\.(?!\d)|\b(?:wearing|with|carrying|holding|in|and|who|whose)\b", re.I)
+
+
+def _content(text: str) -> list[re.Match]:
+    return [m for m in re.finditer(r"[\w'-]+", text) if m[0].casefold() not in _FILLER]
+
+
+def _grams(text: str) -> set[tuple[str, ...]]:
+    words = [m[0].casefold() for m in _content(text)]
+    return {tuple(words[i:i + _BLEED_N]) for i in range(len(words) - _BLEED_N + 1)}
+
+
+def _bleed_spans(desc: str, own: set, foreign: set) -> list[tuple[int, int]]:
+    """Clauses of desc (from a clause word or punctuation to the next punctuation) holding a run of content words
+    another person's facts state and this one's never do."""
+    words, spans = _content(desc), []
+    for i in range(len(words) - _BLEED_N + 1):
+        gram = tuple(m[0].casefold() for m in words[i:i + _BLEED_N])
+        if gram in foreign and gram not in own:
+            start = max(_CLAUSE_START.finditer(desc, 0, words[i].end()), key=lambda m: m.start(), default=None)
+            lo = 0 if start is None else start.end() if not start[0][0].isalpha() else start.start()
+            end = words[i + _BLEED_N - 1].end()
+            spans.append((lo, next((m.start() for m in _CLAUSE_END.finditer(desc, end)), len(desc))))
+    return spans
+
+
+def _drop_bleed(entities: dict[str, dict]) -> None:
+    """Cut from each person's visual_desc a trait copied from another person of a shared chapter: a run of content
+    words the other's facts state and none of its own does (CRAB: Lin's "uniform one size too big, boots one size
+    too small" in Chen's look, which no fact of Chen's gave). _copied guards the facts; this, the text written
+    from them."""
+    people = {k: e for k, e in entities.items() if e.get('type') == 'Character'}
+    grams = {k: set().union(*(_grams(r.get('fact') or '') for r in e.get('refs') or [])) for k, e in people.items()}
+    for k, e in people.items():
+        foreign = set().union(*(grams[o] for o, x in people.items()
+                                if o != k and set(x.get('chapters') or []) & set(e.get('chapters') or [])))
+        desc = e.get('visual_desc') or ''
+        if not (spans := _bleed_spans(desc, grams[k], foreign)):
+            continue
+        keep, last = [], 0
+        for lo, hi in sorted(spans):
+            keep.append(desc[last:max(lo, last)])
+            last = max(last, hi)
+        cut = re.sub(r'\s+([,.;])', r'\1', re.sub(r'([,;])(\s*[,;])+', r'\1', ''.join(keep) + desc[last:]))
+        cut = re.sub(r',\s*\.', '.', cut).strip()
+        logger.warning(f"  ⚠️  {e.get('ref_name', k)}: dropped from visual_desc as another person's trait: "
+                       f"{'; '.join(dict.fromkeys(desc[lo:hi].strip(' ,;') for lo, hi in sorted(spans)))}")
+        e['visual_desc'] = cut
+
+
 def _check_enrich(name: str, result: dict, refs: list[dict], rank: dict[str, int], first: str, last: str) -> dict:
     """Period ids must exist and reference ids must belong to the entity; first_stated comes from the refs."""
     by_id = {r['id']: r for r in refs}
-    result['visual_desc'] = _said(result.get('visual_desc') or '')
+    result['visual_desc'] = _said(_undumped(name, result.get('visual_desc') or ''))
 
     def period(value: str, fallback: str) -> str:
         if value in rank:
@@ -965,6 +1086,7 @@ class Subject:
     worlds: tuple = ()        # (id, detour, setting) of its periods away from the present or the book's setting
     parts: list[list[dict]] = field(default_factory=list)  # budget-sized reference batches; one = fits one call
     world: str = ''           # setting.md's real-world anchor
+    guide: str = ''           # custom_prompts/archivist_guide.md
 
 
 def _legend_row(p: dict) -> str:
@@ -998,6 +1120,11 @@ def _subject(key: str, group: dict, cands: dict, all_refs: list[dict], periods: 
     return s
 
 
+_LATER_PART = ("The entity first appears before these references, so its base look is not here: visual_desc holds only "
+               "permanent features (face, build, hair), and every outfit or worn item these references show is a "
+               "variant, even one worn throughout them.\n")
+
+
 def _part(s: Subject, i: int, texts: dict, cache: Path) -> tuple[Path, str, str]:
     """Part i's cache path, cache key and prompt. A one-part entity has the same path and key whether it is
     described alone or in a batch, so either answer serves the other."""
@@ -1005,10 +1132,10 @@ def _part(s: Subject, i: int, texts: dict, cache: Path) -> tuple[Path, str, str]
     excerpts = _excerpts(refs, texts)
     part = '' if len(s.parts) == 1 else (
         f"PART {i + 1} of {len(s.parts)}: periods {refs[0]['period']}–{refs[-1]['period']}; "
-        "describe only what these references show.\n")
+        "describe only what these references show.\n" + ('' if i == 0 else _LATER_PART))
     return (cache / 'entities' / s.key / f'part-{i:03d}.json',
-            _hash(_ENRICH_RULES, s.name, s.etype, s.span, s.worlds, s.first, refs, excerpts, part, s.world),
-            _enrich_prompt(s.name, s.etype, s.role, s.legend, s.first, refs, excerpts, part, s.world))
+            _hash(_ENRICH_RULES, s.name, s.etype, s.span, s.worlds, s.first, refs, excerpts, part, s.world, s.guide),
+            _enrich_prompt(s.name, s.etype, s.role, s.legend, s.first, refs, excerpts, part, s.world, s.guide))
 
 
 def _batch_prompt(pack: list[Subject], periods: list[dict], texts: dict) -> str:
@@ -1016,7 +1143,7 @@ def _batch_prompt(pack: list[Subject], periods: list[dict], texts: dict) -> str:
     lo, hi = min(rank[s.span[0]] for s in pack), max(rank[s.last] for s in pack)  # span: earliest ref period
     blocks = "\n\n".join(
         f"ENTITY {s.key}: {s.name} ({s.etype}); role: {s.role}; BASE period: {s.first}\n"
-        f"REFERENCES (id | period | kind | stated/deduced | fact | quote):\n"
+        f"REFERENCES in story order (id | period | kind | stated/deduced | fact | quote):\n"
         + "\n".join(_ref_row(r) for r in s.refs) for s in pack)
     excerpts = _excerpts([r for s in pack for r in s.refs], texts)
     return f"""You are a production designer writing the versioned references for the {len(pack)} entities below: for each, the one description used to draw it in every period of the story.
@@ -1027,13 +1154,14 @@ Story periods (id | label | detour | setting), in story order:
 
 SOURCE EXCERPTS around the references (read them: they hold details the reference lists dropped):
 {chr(10).join(excerpts) or '(none)'}
-{_world_block(pack[0].world, _WORLD_DESCRIBE)}
+{_world_block(pack[0].world, _WORLD_DESCRIBE)}{_guide_block(pack[0].guide)}
 {_ENRICH_RULES.format(first='on its ENTITY line')}
 7. entities: one entry per ENTITY above, key = its key. An entry rests only on its own entity's references: a fact about another entity never moves to this one."""
 
 
 def _well_formed(entry) -> bool:
-    return (isinstance(entry, dict) and isinstance(entry.get('visual_desc'), str)
+    """A usable batch entry; one whose visual_desc dumps the answer's fields is described alone instead."""
+    return (isinstance(entry, dict) and isinstance(entry.get('visual_desc'), str) and not _DUMP.search(entry['visual_desc'])
             and all(isinstance(entry.get(k, []), list) for k in ('features', 'variants', 'conflicts')))
 
 
@@ -1133,8 +1261,8 @@ def _enrich(s: Subject, periods: list[dict], texts: dict, llm: BaseLLM, cache: P
         level += 1
         merged = [pack[0] if len(pack) == 1 else
                   call(cache / 'entities' / s.key / f'merge-{level}-{j:03d}.json',
-                       _hash(_ENRICH_RULES, s.name, s.span, s.worlds, s.first, pack, s.world),
-                       _merge_prompt(s.name, s.etype, s.legend, s.first, pack, s.world))
+                       _hash(_ENRICH_RULES, s.name, s.span, s.worlds, s.first, pack, s.world, s.guide),
+                       _merge_prompt(s.name, s.etype, s.legend, s.first, pack, s.world, s.guide))
                   for j, pack in enumerate(packs)]
         if any(m is None for m in merged):
             logger.error(f"  ❌ {s.name}: merge failed — its parts are kept unmerged")
@@ -1148,6 +1276,148 @@ def _entity_status(e: dict, rank: dict[str, int]) -> str:
     return (f"{e['ref_name']} ({e['type']}): {len(e['refs'])} refs → {len(e['features'])} features "
             f"({len(foreshadowed(e, rank))} ⏪), {len(e['variants'])} variants, {len(e['conflicts'])} conflicts"
             f"{parts}{raw}")
+
+
+# ── pass 4: complexes ───────────────────────────────────────────────────────────
+
+COMPLEX_BATCH = 150        # place rows per complexes call; a longer book is windowed in story order, groups carried over
+COMPLEX_LOOK_CHARS = 300   # of each place's visual_desc shown: enough for its materials, not its furniture
+_COMPLEX_TYPES = ('Room', 'Outdoor', 'Vehicle')
+
+
+def _story_pos(e: dict, rank: dict[str, int]) -> tuple:
+    """(chapter rank, offset) of the entity's first reference in reading order."""
+    return min(((rank.get(r['chapter'], len(rank)), r.get('offset') or 0) for r in e['refs']),
+               default=(min((rank.get(c, len(rank)) for c in e['chapters']), default=len(rank)), 0))
+
+
+def _place_row(e: dict) -> str:
+    return (f"  {e['key']} | {e['type']} | {e['ref_name']} | {', '.join(e['aliases'][:4])} | {e['role']} | "
+            f"{', '.join(e['chapters'][:4])} | {(e.get('visual_desc') or '')[:COMPLEX_LOOK_CHARS]}")
+
+
+def _complexes_prompt(rows: list[str], known: list[dict], fixed: dict[str, dict], world: str = '') -> str:
+    known_rows = "\n".join(f"  {c['name']} ({c['kind']}): {', '.join(c['members'])}" for c in known) or "  (none)"
+    fixed_rows = "\n".join(f"  {name}: {', '.join(f['members'])}" for name, f in fixed.items())
+    fixed_block = (f"\nFIXED GROUPS (set by hand: return each with exactly these members and write its design; "
+                   f"no other key joins them):\n{fixed_rows}\n" if fixed else '')
+    return f"""You are a production designer reading a novel's continuity bible before any set is built. Each place row: key | type | ref_name | aliases | role | chapters | look.
+
+Group the places that are parts of ONE physical structure or vessel: the rooms of one apartment, house, office, building, ship, spaceship or station, the grounds of one estate, a vessel and its own compartments. Two places of different buildings never share a group, however alike they look; a place that is part of nothing bigger (a street, a forest, a lone shop) is in no group. A group has two or more members, listed by key.
+design: the look every place of the group shares — era, architecture, materials of walls, floors and ceilings, palette, lighting fixtures, signage and markings, wear — from the members' looks, citing the member key in brackets after each detail ([battleship-corridor]), and from the story world's material culture. Never one room's furniture or function, and nothing the looks neither give nor imply.
+duplicates: two or more keys that are one and the same place under two names (a ship's corridor named once in English, once in the text's own language). Keep both in the group; only report them.
+{_world_block(world, _WORLD_DESCRIBE)}
+KNOWN GROUPS (from earlier rows: extend one under its exact name, never rename it):
+{known_rows}
+{fixed_block}
+PLACES:
+{chr(10).join(rows)}"""
+
+
+def _fixed_complexes(overrides: dict | None, entities: dict[str, dict]) -> dict[str, dict]:
+    """custom_prompts/config.json `complexes`: {name: [member, …]} or {name: {members: [...], anchor: member}};
+    members by key, ref_name or alias. → {name: {members: [key], anchor: key | ''}}."""
+    lookup, out = {'entities': entities}, {}
+    for name, spec in (overrides or {}).items():
+        spec = spec if isinstance(spec, dict) else {'members': spec}
+        keys = []
+        for m in spec.get('members') or []:
+            if (e := find_entity(lookup, m)) and e['type'] in _COMPLEX_TYPES:
+                keys.append(e['key'])
+            else:
+                logger.warning(f"  ⚠️  complexes override {name}: {m!r} is no place of the bible — ignored")
+        anchor = (find_entity(lookup, spec['anchor']) or {}).get('key', '') if spec.get('anchor') else ''
+        out[name] = {'members': list(dict.fromkeys(keys)), 'anchor': anchor if anchor in keys else ''}
+        if spec.get('anchor') and not out[name]['anchor']:
+            logger.warning(f"  ⚠️  complexes override {name}: anchor {spec['anchor']!r} is not a member — ignored")
+    return out
+
+
+def check_complexes(raw: list[dict], entities: dict[str, dict], order: list[str],
+                    fixed: dict[str, dict] | None = None) -> dict[str, dict]:
+    """The model's groups held to the bible: hand-fixed groups first and whole; members must exist and be places;
+    each key lands in one complex (first wins); 2+ members; the first Vehicle member is the complex's vehicle; the
+    anchor is the Room member with the most references (ties: first in story order), else such an Outdoor member,
+    unless fixed. → {key: {name, kind, members, vehicle, design, anchor}}."""
+    rank = {ch: i for i, ch in enumerate(order)}
+    fixed = fixed or {}
+    by_key = {ref_key(c.get('name') or ''): c for c in raw if isinstance(c, dict)}
+
+    def design_for(name: str, members: list[str]) -> dict:
+        """A fixed group's text: the model's group of its name, else the one sharing most of its members."""
+        shared = {k: len(set(c.get('members') or []) & set(members)) for k, c in by_key.items()}
+        best = max(shared, key=shared.get, default='')
+        return by_key.get(ref_key(name)) or (by_key[best] if shared.get(best) else {})
+
+    groups = [{**design_for(n, f['members']), 'name': n, 'members': f['members'], 'anchor': f['anchor']}
+              for n, f in fixed.items()]
+    groups += [c for k, c in by_key.items() if k and k not in {ref_key(n) for n in fixed}]
+    taken = {m for f in fixed.values() for m in f['members']}
+    out: dict[str, dict] = {}
+    for g in groups:
+        key, is_fixed = ref_key(g['name']), g['name'] in fixed
+        members = []
+        for m in dict.fromkeys(str(m).strip() for m in g.get('members') or []):
+            if (e := entities.get(m)) is None or e['type'] not in _COMPLEX_TYPES:
+                logger.warning(f"  ⚠️  complex {g['name']}: {m!r} is no place of the bible — dropped")
+            elif m in taken and not is_fixed:
+                logger.warning(f"  ⚠️  complex {g['name']}: {m} already in another complex — the first keeps it")
+            else:
+                members.append(m)
+        taken.update(members)
+        if len(members) < 2:
+            logger.info(f"  ⏭️  complex {g['name']}: {len(members)} member(s) — no sibling to match, dropped")
+            continue
+        vehicles = [m for m in members if entities[m]['type'] == 'Vehicle']
+        if len(vehicles) > 1:
+            logger.warning(f"  ⚠️  complex {g['name']}: vehicles {', '.join(vehicles)} — {vehicles[0]} is its hull")
+        anchor = g.get('anchor') or next((
+            min(ms, key=lambda m: (-len(entities[m]['refs']), _story_pos(entities[m], rank)))
+            for t in ('Room', 'Outdoor') if (ms := [m for m in members if entities[m]['type'] == t])), '')
+        out[key] = {'name': g['name'].strip(), 'kind': g.get('kind') if g.get('kind') in COMPLEX_KINDS else 'other',
+                    'members': members, 'vehicle': vehicles[0] if vehicles else '',
+                    'design': _said(g.get('design') or ''), 'anchor': anchor}
+    return out
+
+
+def _complexes(entities: dict[str, dict], order: list[str], llm: BaseLLM, cache: Path, force: bool,
+               world: str = '', overrides: dict | None = None) -> tuple[dict[str, dict], list[dict]]:
+    """Pass 4: places grouped into the structures they are parts of, each with one design text.
+    → (complexes, duplicates). One call per COMPLEX_BATCH places in story order, cached."""
+    rank = {ch: i for i, ch in enumerate(order)}
+    places = sorted((e for e in entities.values() if e['type'] in _COMPLEX_TYPES), key=lambda e: _story_pos(e, rank))
+    fixed = _fixed_complexes(overrides, entities)
+    if len(places) < 2:
+        return {}, []
+    raw: dict[str, dict] = {}
+    duplicates: list[dict] = []
+    progress = Progress('complexes', -(-len(places) // COMPLEX_BATCH))
+    for w in range(0, len(places), COMPLEX_BATCH):
+        rows, known = [_place_row(e) for e in places[w:w + COMPLEX_BATCH]], list(raw.values())
+        result = progress.run(lambda: _cached(
+            cache / 'complexes' / f'{w // COMPLEX_BATCH:03d}.json',
+            _hash(rows, known, fixed, world, _complexes_prompt([], [], {})),
+            lambda: _ask(llm, _complexes_prompt(rows, known, fixed, world), BIBLE_COMPLEX_SCHEMA), force),
+            lambda r: "❌ failed" if r is None else f"{len(r.get('complexes') or [])} complex(es), "
+                                                    f"{len(r.get('duplicates') or [])} duplicate(s)")
+        if result is None:
+            logger.error(f"  ❌ complexes window {w // COMPLEX_BATCH}: failed — its places share no design")
+            continue
+        for c in result.get('complexes') or []:
+            if isinstance(c, dict) and (k := ref_key(c.get('name') or '')):
+                cur = raw.setdefault(k, {'name': c['name'], 'kind': c.get('kind', ''), 'members': [], 'design': ''})
+                cur['members'] = list(dict.fromkeys(cur['members'] + [m for m in c.get('members') or []
+                                                                      if isinstance(m, str)]))
+                cur['design'] = c.get('design') or cur['design']  # the later window saw more of it
+        duplicates += [{'keys': keys, 'reason': d.get('reason', '')} for d in result.get('duplicates') or []
+                       if isinstance(d, dict) and len(keys := [k for k in dict.fromkeys(d.get('keys') or [])
+                                                               if k in entities]) > 1]
+    complexes = check_complexes(list(raw.values()), entities, order, fixed)
+    for k, c in complexes.items():
+        logger.info(f"  🏛️  {c['name']} ({c['kind']}): {', '.join(c['members'])} · anchor {c['anchor'] or '—'}")
+    for d in duplicates:
+        logger.warning(f"  ⚠️  one place under two names? {' = '.join(d['keys'])}: {d['reason']}")
+    return complexes, duplicates
 
 
 # ── build ───────────────────────────────────────────────────────────────────────
@@ -1186,18 +1456,21 @@ def _drop_shared_aliases(entities: dict[str, dict]) -> None:
 
 
 def build_bible(chapter_paths: list[Path], llm: BaseLLM, bible_dir: Path, workers: int, force: bool = False,
-                chunk_chars: int = CHUNK_CHARS, gleanings: int = GLEANINGS, world: str = '') -> tuple[dict, list[str]]:
-    """Map → timeline → resolve → enrich. Returns (bible, failed story chunk ids; a setup note that fails only
+                chunk_chars: int = CHUNK_CHARS, gleanings: int = GLEANINGS, world: str = '',
+                complexes: dict | None = None, guide: str = '') -> tuple[dict, list[str]]:
+    """Map → timeline → resolve → enrich → complexes. Returns (bible, failed story chunk ids; a setup note that fails only
     warns: not cached, the next run reads it again). Writes story_bible.json/.md.
     world: setting.md's real-world anchor; extraction and descriptions read the book in its era (part of the keys).
+    guide: custom_prompts/archivist_guide.md (`spirit`), read by extraction and descriptions (part of the keys).
+    complexes: custom_prompts/config.json's hand-set groups of places (`_fixed_complexes`), which win over the model.
     A chapter's setup appendix (<dir>/appendix/<id>.md, written by `logic`) is read as setup references:
     no time cues, the chapter's first period, outranked by story references."""
     order = [p.stem for p in chapter_paths]
     if len(set(order)) != len(order):
         raise ValueError(f"duplicate chapter ids: {sorted({c for c in order if order.count(c) > 1})}")
     texts = {p.stem: p.read_text(encoding='utf-8') for p in chapter_paths}
-    story = [replace(c, world=world) for ch in order for c in chunk_chapter(ch, texts[ch], chunk_chars)]
-    setup = [replace(c, chapter=p.stem, setup=True, world=world) for p in chapter_paths
+    story = [replace(c, world=world, guide=guide) for ch in order for c in chunk_chapter(ch, texts[ch], chunk_chars)]
+    setup = [replace(c, chapter=p.stem, setup=True, world=world, guide=guide) for p in chapter_paths
              if (a := p.parent / 'appendix' / f'{p.stem}.md').is_file()
              for c in chunk_chapter(f'{p.stem}@setup', a.read_text(encoding='utf-8'), chunk_chars)]
     if not story:
@@ -1253,7 +1526,7 @@ def build_bible(chapter_paths: list[Path], llm: BaseLLM, bible_dir: Path, worker
                 f"Pass 2: resolving names...")
     groups = _resolve(cands, llm, cache, force, previous['merges'])
 
-    subjects = {k: replace(_subject(k, g, cands, refs, periods), world=world) for k, g in groups.items()}
+    subjects = {k: replace(_subject(k, g, cands, refs, periods), world=world, guide=guide) for k, g in groups.items()}
     batched = _enrich_batches(list(subjects.values()), periods, order, texts, llm, cache, force, workers)
     logger.info(f"📖 Pass 3: enriching {len(groups)} entit(ies), biggest first...")
     rank = {p['id']: i for i, p in enumerate(periods)}
@@ -1266,8 +1539,15 @@ def build_bible(chapter_paths: list[Path], llm: BaseLLM, bible_dir: Path, worker
                                    lambda e: _entity_status(e, rank)), biggest)))
     _settings(entities, {k: s.first for k, s in subjects.items()}, periods)
     _drop_shared_aliases(entities)
+    _drop_bleed(entities)
     for e in entities.values():
         e['chapters'] = e['chapters'] or mentioned_chapters(e, texts, order)
+
+    logger.info("📖 Pass 4: complexes — places that are parts of one structure...")
+    groups, duplicates = _complexes(entities, order, llm, cache, force, world, complexes)
+    for k, c in groups.items():
+        for m in c['members']:
+            entities[m]['complex'] = k
 
     bible = {
         'version': VERSION,
@@ -1279,6 +1559,8 @@ def build_bible(chapter_paths: list[Path], llm: BaseLLM, bible_dir: Path, worker
                      for ch, path in zip(order, chapter_paths)],
         'entities': dict(sorted(entities.items(), key=lambda kv: (kv[1]['type'], kv[0]))),
         'conflicts_by_chapter': conflicts_by_chapter(entities, order),
+        'complexes': groups,
+        'duplicates': duplicates,
     }
     bible_dir.mkdir(parents=True, exist_ok=True)
     atomic_write(bible_dir / 'story_bible.json', json.dumps(bible, ensure_ascii=False, indent=1))
@@ -1326,6 +1608,13 @@ def render_markdown(bible: dict) -> str:
            "|---|---|---|---|---|---|---|"]
     out += [f"| {p['id']}{f' ↩ {detour(p)}' if detour(p) else ''} | {p['label']} | {p.get('setting', '')} | {p['season']} | {p['month']} | "
             f"{p['weather']} | {', '.join(chapters_of.get(p['id'], []))} |" for p in bible['periods']]
+    if bible.get('complexes'):
+        out += ["", "## Complexes", "", "| complex | kind | anchor | members | design |", "|---|---|---|---|---|"]
+        out += [f"| {c['name']} | {c['kind']} | {c['anchor']} | {', '.join(c['members'])} | {c['design'].replace('|', '/')} |"
+                for c in bible['complexes'].values()]
+    if bible.get('duplicates'):
+        out += ["", "Suspected duplicates (one place under two names: merge by hand or rebuild):", ""]
+        out += [f"- ⚠️ {' = '.join(d['keys'])}: {d['reason']}" for d in bible['duplicates']]
     for e in bible['entities'].values():
         early = {f['id'] for f in foreshadowed(e, rank)}
         out += ["", f"## {e['ref_name']} ({e['type']})", "",
@@ -1400,10 +1689,14 @@ def chapter_window(bible: dict, chapter: str) -> frozenset[int] | None:
 
 
 def chapter_texts(bible: dict) -> dict[str, str]:
-    """Chapter id → text for chapters whose file is unchanged since the bible was built (offsets hold)."""
+    """Chapter id → text for chapters whose file is unchanged since the bible was built (offsets hold). A file not at
+    its bible path is looked for by name in the working dir: a series dir that copied one episode next to the bible
+    (`s01e002.txt`, the bible's `book-split/s01e002.txt`) lost its excerpts and mention counts without a word."""
     out = {}
     for ch in bible['chapters']:
         path = Path(ch.get('path') or '')
+        if not path.is_file() and path.name and Path(path.name).is_file():
+            path = Path(path.name)
         if not path.is_file():
             continue
         text = path.read_text(encoding='utf-8')
@@ -1446,12 +1739,25 @@ def needs_ref(entity: dict, texts: dict[str, str] | None = None) -> bool:
             or entity['type'] in MENTIONS and mentions(entity, texts or {}) >= MENTIONS[entity['type']])
 
 
+def complex_of(bible: dict | None, entity: dict | None) -> dict | None:
+    """The complex (pass 4) a place entity belongs to, else None."""
+    return (bible or {}).get('complexes', {}).get((entity or {}).get('complex', ''))
+
+
+def shared_design(c: dict | None) -> str:
+    """The text every stage gives a member place of a complex: casting, detail-rooms, renders and QA read it alike."""
+    return (f"SHARED DESIGN — {c['name']} ({c['kind']}): every place of it shares this look; this one differs only "
+            f"in function, furniture and the wear of its use:\n{c['design']}") if c and c.get('design') else ''
+
+
 def place_block(bible: dict | None, base: str) -> str:
-    """detail-rooms context: the place's whole-book features."""
+    """detail-rooms context: the place's whole-book features and its complex's shared design."""
     entity = find_entity(bible, base)
     if not entity:
         if bible:
             logger.warning(f"  ⚠️  {base}: not in the story bible")
         return ''
+    design = shared_design(complex_of(bible, entity))
     return ("## STORY BIBLE — every feature the whole book uses in this place (each needs an entry; "
-            "variants are later states, not extra objects):\n" + entity_block(bible, entity))
+            "variants are later states, not extra objects):\n" + entity_block(bible, entity)
+            + (f"\n\n## {design}" if design else ''))

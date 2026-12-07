@@ -18,6 +18,7 @@ so nobody re-adds a downscale.
 """
 import sys
 import unittest
+from unittest import mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -106,6 +107,35 @@ class TrimBehaviourTests(unittest.TestCase):
         # The PREVIOUS PANELS block is empty (the panel's OWN visual_end
         # still appears in its own description - that is expected).
         self.assertIn("<PREV_PANELS>[]</PREV_PANELS>", captured["prompt"])
+
+
+class OneGeometryTruthTests(unittest.TestCase):
+    """A blocked panel's judge reads the 3D block alone, not the 2D ray beside it."""
+
+    def _prompt(self, block):
+        captured = {}
+
+        class _LLM:
+            def analyze_image(self, image=None, prompt=None, schema=None):
+                captured["prompt"] = prompt
+                return {"fidelity": 9, "character_consistency": 9, "composition_match": 9,
+                        "dramatic_intensity": 9, "artifacts": [], "needs_refinement": False, "reasoning": ""}
+
+        panel = {"panel_index": 1, "visual_start": "MS", "references": [], "location_references": []}
+        with mock.patch.object(critic, "_blocking_qa_block", return_value=(block, False, None, {})), \
+                mock.patch.object(critic, "_compute_background_ground_truth", return_value="\n2D-RAY-TRUTH\n"):
+            critic.analyze_panel(llm=_LLM(), panel_img=Image.new("RGB", (32, 32)), panel_meta=panel,
+                                 scene_meta={"scene_id": 1, "panels": [panel]}, ref_catalog={},
+                                 scene_id=1, panel_id=1, threshold=5)
+        return captured["prompt"]
+
+    def test_blocked_panel_drops_the_2d_ray(self):
+        prompt = self._prompt("\n## BLOCKING GROUND TRUTH\nAlisa frame-left\n")
+        self.assertIn("BLOCKING GROUND TRUTH", prompt)
+        self.assertNotIn("2D-RAY-TRUTH", prompt)
+
+    def test_unblocked_panel_keeps_the_2d_ray(self):
+        self.assertIn("2D-RAY-TRUTH", self._prompt(""))
 
 
 if __name__ == "__main__":

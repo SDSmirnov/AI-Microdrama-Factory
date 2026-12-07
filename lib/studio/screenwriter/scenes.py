@@ -15,9 +15,12 @@ from lib.studio.screenwriter.enforce import (
     canonical_panel_refs,
     frame_focus_holders,
     canonical_refs,
+    fill_places,
     unknown_ref_issues,
 )
 from lib.studio.screenwriter.episodes import (
+    active_lighting,
+    state_changes,
     _episode_type_block,
     _extract_episode_exit,
     _get_location_anchors,
@@ -31,6 +34,7 @@ from lib.studio.screenwriter.passes import (
     _pass2_visual,
     _pass3_motion_audio,
     _resolve_effective_char_info,
+    framed_state,
     pass2_frames,
 )
 
@@ -58,7 +62,8 @@ def generate_scene_4pass(
     logger.info(f"    🎬 4-pass generation: scene {scene_id}")
 
     character_info = _scope_refs_to_scene(character_info, ' '.join(
-        scene_spec.get(k) or '' for k in ('location', 'initial_disposition', 'scene_instructions')))
+        [*(scene_spec.get(k) or '' for k in ('location', 'initial_disposition', 'scene_instructions')),
+         *ledger.scene_places(scene_spec)]))  # every place of the environment keeps its refs and anchors
     canonical_contract(scene_spec, character_info)
     scene_cast = cast.scoped(character_info, scene_spec, prev_episode_exit)  # prompts only; checks see every ref
     location_anchors = _get_location_anchors(scene_cast)
@@ -79,12 +84,15 @@ def generate_scene_4pass(
     logger.info(f"      ✅ Pass 1 done ({len(p1.get('panels', []))} panel stubs)")
 
     def run_1a(correction=''):
-        return canonical_refs(_pass1a_state(scene_spec, p1, prompts, config, llm, scene_cast, location_anchors,
-                                            episode_context=episode_context, prev_episode_exit=prev_episode_exit,
-                                            correction=correction), character_info)
+        p1a = canonical_refs(_pass1a_state(scene_spec, p1, prompts, config, llm, scene_cast, location_anchors,
+                                           episode_context=episode_context, prev_episode_exit=prev_episode_exit,
+                                           correction=correction), character_info)
+        fill_places(p1a, scene_spec)
+        return p1a
 
     p1a = _enforce_lint(run_1a(), run_1a, lambda r: unknown_ref_issues(r, character_info)
-                         + panel_lint.state_issues(r, scene_id), 'Pass 1A')
+                         + panel_lint.state_issues(r, scene_id) + panel_lint.place_issues(r, scene_spec, scene_id),
+                         'Pass 1A')
     p1a = _enforce_ledger(p1a, run_1a, scene_spec, prev_episode_exit, ledger.vehicle_names(character_info),
                           character_info.get)
     frame_focus_holders(p1, p1a)
@@ -116,12 +124,17 @@ def generate_scene_4pass(
     p2 = run_2()
     if not p2:
         return None
-    frames, cars = pass2_frames(scene_spec, p1, p1a, p1b, character_info, config)
-    p2 = _enforce_lint(p2, run_2, lambda r: panel_lint.visual_issues(r, p1a, scene_id, frames, cars), 'Pass 2')
+    frames, cars, framing = pass2_frames(scene_spec, p1, p1a, p1b, character_info, config)
+    rules = (episode_context or {}).get('visual_continuity_rules', '')
+    light, changes = active_lighting(rules), state_changes(rules)
+    p2 = _enforce_lint(p2, run_2, lambda r: panel_lint.visual_issues(r, p1a, scene_id, frames, cars, p1)
+                       + panel_lint.light_issues(r, light, scene_id, changes), 'Pass 2')
     logger.info(f"      ✅ Pass 2 done ({len(p2.get('panels', []))} visuals)")
 
+    p1a_framed = framed_state(p1a, framing)
+
     def run_3(correction=''):
-        return _pass3_motion_audio(scene_spec, p1, p1a, p2, prompts, config, llm,
+        return _pass3_motion_audio(scene_spec, p1, p1a_framed, p2, prompts, config, llm,
                                    episode_context=episode_context, correction=correction,
                                    character_info=effective_char_info)
 
@@ -130,7 +143,7 @@ def generate_scene_4pass(
         return None
     source = ' '.join((episode_context or {}).get(k) or '' for k in ('raw_narrative', 'rewritten_condensed_narrative'))
     p3 = _enforce_lint(p3, run_3, lambda r: panel_lint.motion_issues(
-        r, scene_id, source, p1a, p1, lambda nick: cast.person(nick, character_info)), 'Pass 3')
+        r, scene_id, source, p1a_framed, p1, lambda nick: cast.person(nick, character_info)), 'Pass 3')
     logger.info(f"      ✅ Pass 3 done ({len(p3.get('panels', []))} motion/audio entries)")
 
     merged = _merge_scene_passes(scene_spec, p1, p1a, p2, p3, p1b_result=p1b)

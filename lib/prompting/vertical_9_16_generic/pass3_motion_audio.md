@@ -264,7 +264,7 @@ AMBIENT: bank clerks and customers in mid-to-far background — slow drift betwe
 
 ### MANDATORY VOICE COVERAGE
 Every panel MUST have `dialogue` OR `voiceover` populated. Both empty = HARD FAILURE.
-`dialogue` quotes only lines the source text speaks (DIALOGUE COVERAGE CONTRACT); a panel with no source line is covered by `voiceover`. Invented speech = HARD FAILURE, checked line by line against the source.
+`dialogue` quotes only lines the DIALOGUE COVERAGE CONTRACT keeps, whole; a panel with no source line is covered by `voiceover`. Invented speech = HARD FAILURE, checked line by line against the source.
 
 ### CONSTANT CHANGE LAW
 At every second: either visible physical motion OR subtitle text appearing on screen.
@@ -274,7 +274,7 @@ Two consecutive seconds with neither = viewer assumes stream is frozen = swipe.
 For 60–80% of muted viewers, "dramatic silence" = dead screen. A panel with `sound_design=silence` + no voiceover + no dialogue = HARD FAILURE. Every "silent" panel MUST have voiceover for muted viewers.
 
 ### DIALOGUE
-- ≤8 words per line. Staccato. Emotionally specific.
+- ≤{{DIALOGUE_WORDS}} words per line. Staccato. Emotionally specific.
 - Include speaker name + gender indicator.
 - Delivered in CU on speaker's face.
 

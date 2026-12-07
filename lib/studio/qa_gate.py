@@ -91,6 +91,9 @@ NEAR_SCALE = ("a close shot one step looser than asked, its bottom edge one body
               "medium close-up for a close-up), is one minor defect: it lowers fidelity and composition_match by "
               "one point and needs no refinement on its own.")
 
+# unnamed people a scene's background_activity puts in frame: no head-count error (Amontillado's carnival street)
+EXTRAS = 'the background extras a BGD line asks for'
+
 CRITICAL_TAGGING = f"""## CRITICAL TAGGING
 Prefix an artifact with "{CRITICAL_MARKER} " when it is one of these HARD-FAIL classes,
 because they leave the numeric scores high and would otherwise pass the panel with broken geometry:
@@ -99,7 +102,7 @@ because they leave the numeric scores high and would otherwise pass the panel wi
     win); a character or object is at the wrong relative size or distance; the camera position
     implies an impossible geometry. Not this class: {NEAR_SCALE}
   - CHARACTER PRESENCE: a character who should be in frame is completely absent; a character
-    appears twice; the wrong number of people are present
+    appears twice; the wrong number of people are present ({EXTRAS} not counted)
   - PROP PRESENCE: a required prop is missing; a prop is duplicated; an extra limb, duplicate
     weapon or duplicated object appears
   - ANATOMY / POSE: ask whether the pose is one a human body can hold in this place.
@@ -114,7 +117,8 @@ because they leave the numeric scores high and would otherwise pass the panel wi
     standing on nothing.
   - FRAME INVENTORY: against a BLOCKING block's Frame inventory line (and its sketch): a listed
     standing object (a chair, a table, a door, a console) missing, duplicated or on another frame
-    side; a seat listed empty drawn occupied; an extra seat; more or fewer people than its count.
+    side; a seat listed empty drawn occupied; an extra seat; more or fewer people than its count
+    ({EXTRAS} not counted).
     Furniture it does not list is not this class.
 Write the artifact text so the class is obvious, e.g.
   "{CRITICAL_MARKER} wrong shot scale: rendered as a full-body Wide Shot (WS) instead of the requested Medium Shot (MS)"

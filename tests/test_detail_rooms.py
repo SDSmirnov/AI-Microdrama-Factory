@@ -2,6 +2,7 @@
 import json
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 
@@ -129,11 +130,68 @@ class DetailRoomsCritiqueTests(unittest.TestCase):
         detail_room_refs('Story text.', llm, self.project)
         self.assertEqual(llm.calls, [])
 
+    def _views(self, *suffixes):
+        for suffix in suffixes:
+            self.vfe.with_name(f'hold-{suffix.lower()}.json').write_text(json.dumps(
+                {'name': f'Hold-{suffix}', 'type': 'Room', 'visual_desc': 'Raw.', 'style_reference': ''}))
+
+    def _detailed(self):
+        return {json.loads(f.read_text())['name'] for f in self.project.ref_dir.glob('hold-*.json')
+                if json.loads(f.read_text()).get('details_applied')}
+
+    def test_truth_scope_details_only_the_entrance_views(self):
+        # 6 calls a room instead of 18: room-plan and the screenplay need the vocabulary and the truth views only
+        self._views('View-To-Entrance', 'View-From-Left-Wall', 'View-By-Far-Wall')
+        llm = FakeLLM()
+        detail_room_refs('Story text.', llm, self.project, views='truth')
+        self.assertEqual(self._detailed(), {'Hold-View-From-Entrance', 'Hold-View-To-Entrance'})
+        self.assertEqual(len(llm.calls), 6)
+
+    def test_used_scope_adds_the_views_panels_name_from_the_saved_vocabulary(self):
+        self._views('View-To-Entrance', 'View-From-Left-Wall', 'View-By-Far-Wall')
+        detail_room_refs('Story text.', FakeLLM(), self.project, views='truth')
+        self.project.output_dir = self.project.ref_dir / 'render'
+        self.project.output_dir.mkdir()
+        (self.project.output_dir / 'animation_metadata.json').write_text(json.dumps({'scenes': [
+            {'panels': [{'location_references': ['Hold-View-From-Left-Wall']}]}]}))
+        llm = FakeLLM()
+        detail_room_refs('Story text.', llm, self.project, views='used')
+        self.assertNotIn(id(ROOM_VOCABULARY_SCHEMA), {id(sc) for sc, _ in llm.calls})
+        self.assertEqual(self._detailed(), {'Hold-View-From-Entrance', 'Hold-View-To-Entrance',
+                                            'Hold-View-From-Left-Wall'})
+
+    def test_forced_scope_unmarks_views_that_kept_the_old_vocabulary(self):
+        self._views('View-To-Entrance', 'View-By-Far-Wall')
+        detail_room_refs('Story text.', FakeLLM(), self.project)
+        detail_room_refs('Story text.', FakeLLM(), self.project, force=True, views='truth')
+        self.assertEqual(self._detailed(), {'Hold-View-From-Entrance', 'Hold-View-To-Entrance'})
+
     def test_failed_critic_keeps_drafts(self):
         detail_room_refs('Story text.', FakeLLM(critic_ok=False), self.project)
         data = self._saved()
         self.assertEqual(data['room_vocabulary'], DRAFT_VOCAB)
         self.assertEqual(data['visual_desc'], 'Draft without ids.')
+
+
+    def test_rooms_run_in_parallel_and_one_failure_spares_the_others(self):
+        """Rooms run AI_CONCURRENCY at a time; a room whose call raises is returned failed, the others are saved."""
+        self.project.max_workers = 4
+        (self.project.ref_dir / 'vault-view-from-entrance.json').write_text(json.dumps({
+            'name': 'Vault-View-From-Entrance', 'type': 'Room', 'visual_desc': 'VAULT', 'style_reference': ''}))
+        release = threading.Barrier(2, timeout=5)
+
+        class TwoRoomLLM(FakeLLM):
+            def make_json(self, prompt, schema):
+                if schema is ROOM_VOCABULARY_SCHEMA:
+                    release.wait()  # both rooms in flight at once, or the barrier times out
+                    if 'VAULT' in prompt:
+                        raise RuntimeError('provider error')
+                return super().make_json(prompt, schema)
+
+        with self.assertLogs('lib.studio.artist.room_detail', 'ERROR'):
+            failed = detail_room_refs('Story text.', TwoRoomLLM(), self.project)
+        self.assertEqual(failed, ['Vault'])
+        self.assertEqual(self._saved()['room_vocabulary'], CLEAN_VOCAB)
 
 
 if __name__ == '__main__':

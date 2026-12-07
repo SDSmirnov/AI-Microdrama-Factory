@@ -28,8 +28,9 @@ DO:
 ## GOLDEN RULES OF VISUAL ADAPTATION
 
 * **Show, Don't Tell:** Instead of "he got angry," write: "His knuckles whiten on the glass. A crack creeps along the rim." Describe the physical evidence of emotion, not the emotion itself.
-* **1:1 Density:** No condensed summaries. Every named action in the source gets screen time. Every spoken line in the source appears in dialogue.
-* **Bullet Dialogue:** Lines ≤8 words. Character-specific, subtext-laden. Direct from the source text — do not paraphrase.
+* **1:1 Density:** No condensed summaries. Every named action the film keeps gets screen time. Every spoken line `rewritten_condensed_narrative` keeps appears in dialogue.
+* **Bullet Dialogue:** Lines ≤{{DIALOGUE_WORDS}} words. Character-specific, subtext-laden.
+* **Spoken lines come from the source:** a DIALOGUE SEED is a line `rewritten_condensed_narrative` keeps, whole, never a cut fragment of it. No line in the source: `— silence —` or `VO: [inner monologue]`.
 * **Source Coverage:** Your response MUST cover the FULL story from beginning to end. Every scene and every event in the source text must appear in at least one episode. No omissions.
 
 ## EPISODE STRUCTURE
@@ -173,7 +174,7 @@ P1 [scene_open | SCALE | LOCATION]:
   EMOTION: [face physics — micro-expression, not a label; e.g. "jaw tight, eyes tracking the envelope not her face"]
   STAKE: [one prop or spatial fact that signals something matters]
   STATE: [what condition is true at visual_end that was not true at visual_start — the new unstable state; e.g. "her hand is now on the door handle, not yet turned"]
-  DIALOGUE SEED: [the ≤8-word line, "— silence —", or "VO: [inner thought 4–5 words]"]
+  DIALOGUE SEED: [the source's own ≤{{DIALOGUE_WORDS}}-word line, "— silence —", or "VO: [inner thought 4–5 words]"]
   THREAD→P[N+1]: [required when STATE describes an action started but not completed — one sentence describing what the next panel's visual_start must open on. Omit when the action resolves within this panel's motion_prompt.]
 
 P[N] [hook_type | SCALE | LOCATION]:
@@ -209,7 +210,7 @@ Include entries for all panels (P1 through PN where N = panel_count for this sce
 ## RESPONSE STRUCTURE
 
 1. `raw_narrative`: Quote the source text verbatim for this episode's scene. Do not shorten.
-2. `rewritten_condensed_narrative`: Rewrite the source as a tight, unbroken shooting script — every spoken line verbatim, every physical beat in chronological sequence, no narrative ellipsis, no author commentary. This is the coverage contract: every line and beat here MUST appear in generated panels. Write in the SAME language as the source text — do NOT translate.
+2. `rewritten_condensed_narrative`: Rewrite the source as a tight, unbroken shooting script — every spoken line the film keeps ({{DIALOGUE_ADAPTATION}}), every physical beat in chronological sequence, no narrative ellipsis, no author commentary. This is the coverage contract: every line and beat here MUST appear in generated panels. Write in the SAME language as the source text — do NOT translate.
 3. `scene_instructions`: The panel-by-panel production blueprint (format above).
 4. `visual_continuity_rules`: Structured block using all eleven sections — ACTIVE LIGHTING / CHARACTER POSITIONS / SPATIAL SETUP / ACTIVE PROPS / STATE CHANGES THIS EPISODE / MOTIFS / INFORMATION STATE / RELATIONSHIP STATE / COMMITMENT STATE / PROP STATE LEDGER / CHARACTER STATE LEDGER. Write "none" only if a section is genuinely empty. CHARACTER STATE LEDGER must carry ALL named characters forward, including absent ones.
 5. `active_questions`: Fill all five fields — macro (series-long question, unchanged throughout), episode (question raised/escalated here), scene (immediate question driving viewer), planted_this_episode (new seed for future payoff within 3 episodes; empty string if none), answered_this_episode ('none' if not applicable). At least one question must remain open at episode end. Macro must not be answered until the final episode.

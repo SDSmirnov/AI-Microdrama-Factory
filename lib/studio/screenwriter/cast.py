@@ -21,6 +21,12 @@ logger = logging.getLogger(__name__)
 ALIASES = 6  # other names shown per unit: enough to recognise it, short enough for a big cast
 TRUTH_VIEWS = ('-View-From-Entrance', '-View-Primary', '-Interior-From-Entrance', '-Exterior')
 KINDS = ('person', 'place', 'thing')
+# a place card describes the empty plate its views render ('EMPTY LOCATION — no people …; the street stands deserted',
+# 'Empty room, no people, architectural photography.'); read as story, it emptied Amontillado's carnival street
+_EMPTY_PLATE = re.compile(r'(?:[^.]|\.\d)*\b(?:no people|without people|empty (?:room|location|space|street))\b'
+                          r'(?:[^.]|\.\d)*\.\s*', re.I)
+EMPTY_PLATES = ("Place descriptions are the empty set as its reference views are rendered: who is there — revellers, "
+                "patrons, passers-by — comes from the story and the scene's background_activity, never from them.")
 
 
 def kind(info: dict) -> str:
@@ -80,9 +86,20 @@ def visible(refs: dict) -> dict:
     return {n: i for n, i in refs.items() if i.get('in_chapter') is not False}
 
 
+def baseline(info: dict) -> str:
+    """A ref's description for the screenwriter: a place's without its empty-plate sentences."""
+    desc = info.get('visual_desc') or info.get('video_visual_desc', '')
+    return _EMPTY_PLATE.sub(' ', desc).strip() if kind(info) == 'place' else desc
+
+
 def _common(info: dict) -> dict:
     return {'name': info.get('display_name', ''), 'aliases': (info.get('aliases') or [])[:ALIASES],
             'who': info.get('role') or info.get('logline_subject_info', '')}
+
+
+def _variations(refs: dict, members: list[str]) -> list[dict]:
+    return [{k: x for k, x in (('ref_name', v), ('when', refs[v].get('context', '')), ('setting', refs[v].get('setting', '')))
+             if x} for v in members[1:]]
 
 
 def entries(refs: dict, behaviour: bool = False) -> dict[str, list[dict]]:
@@ -91,21 +108,19 @@ def entries(refs: dict, behaviour: bool = False) -> dict[str, list[dict]]:
     for u, members in units(visible(refs)).items():
         head = refs[members[0]]
         k = kind(head)
+        if k != 'place' and u not in refs:  # variations whose base has no ref
+            continue
         if k == 'person':
-            if u not in refs:  # variations whose base has no ref
-                continue
             e = {'ref_name': u, **_common(head), 'setting': head.get('setting', ''),
-                 'variations': [{k: x for k, x in (('ref_name', v), ('when', refs[v].get('context', '')),
-                                                   ('setting', refs[v].get('setting', ''))) if x}
-                                for v in members[1:]]}
+                 'variations': _variations(refs, members)}
             if behaviour:
                 e['behaviour'] = ' | '.join(filter(None, (head.get('behavioral_signature'),
                                                           head.get('physical_vocabulary'))))
         elif k == 'place':
             e = {'place': u, 'type': head.get('type', ''), **_common(head), 'setting': head.get('setting', ''),
                  'views': members}
-        else:
-            e = {'ref_name': u, **_common(head), 'setting': head.get('setting', '')}
+        else:  # a thing's variations: its later states (a robot after it lost a leg)
+            e = {'ref_name': u, **_common(head), 'setting': head.get('setting', ''), 'variations': _variations(refs, members)}
         out[k].append({key: v for key, v in e.items() if v})
     return {k: v for k, v in out.items() if v}
 
@@ -119,7 +134,7 @@ def block(refs: dict, behaviour: bool = False) -> str:
 - People: every name field you write (characters, pov_character, actor name, character, visual_ref, targets) is a person's ref_name, copied exactly. A look of another time or setting takes that person's variation ref_name in visual_ref (its `when` and `setting` say which), else the base ref_name; never another person's variation.
 - A ref with a `setting` belongs to that world (era, technology, dress): a scene in it uses those refs, a scene in the book's own setting the refs without one. Anyone else: the name the text gives them, else a role word ('Waiter', 'Guard-2'); visual_ref '' — never an invented name.
 - Places: a scene's location names its place; location_references are that place's views, copied exactly. A listed place is never renamed or re-invented.
-- Things: a prop or reference with a card is its ref_name, copied exactly; any other object is a short noun.
+- Things: a prop or reference with a card is its ref_name, copied exactly — in a state one of its variations shows (its `when` says which), that variation's ref_name; any other object is a short noun.
 - Dialogue, voiceover and captions call people by `name` in {TARGET_LANGUAGE}.
 {json.dumps(roster, ensure_ascii=False, indent=1)}"""
 
@@ -175,10 +190,11 @@ def thing(name: str, refs: dict) -> str | None:
 
 
 def scoped(refs: dict, scene_spec: dict, prev_exit: dict | None = None) -> dict:
-    """The refs this scene's prompts show, per kind: the units its contract lists, its location, disposition and
-    instructions mention, or the previous scene ended with — they outrank the chapter scope; a kind with none of
+    """The refs this scene's prompts show, per kind: the units its contract lists, its location, environment places,
+    disposition and instructions mention, or the previous scene ended with — they outrank the chapter scope; a kind with none of
     them keeps the chapter's units."""
-    text = ' '.join(scene_spec.get(k) or '' for k in ('location', 'initial_disposition', 'scene_instructions'))
+    text = ' '.join([*(scene_spec.get(k) or '' for k in ('location', 'initial_disposition', 'scene_instructions')),
+                     *(((scene_spec.get('environment') or {}).get('places')) or [])])  # every place of its environment
     state = (prev_exit or {}).get('state') or {}
     listed = [i.get('character', '') for k in ('entry_state', 'exit_state') for i in scene_spec.get(k) or []] + \
         [a.get('name', '') for a in state.get('actors', [])] + [p.get('name', '') for p in state.get('props', [])]

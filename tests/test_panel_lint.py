@@ -5,6 +5,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from lib.core.prompts import DIALOGUE_ADAPTATION, _substitute, load_prompts, resolve_style_file
 from lib.studio import panel_lint
 from lib.studio.screenwriter.enforce import _enforce_lint
 
@@ -39,6 +40,22 @@ class VisualIssueTests(unittest.TestCase):
                                                                   {'name': 'Anna', 'in_frame': True}]}}]}
         issues = panel_lint.visual_issues(p2(('Anna: frame-LEFT\nMax: frame-RIGHT BG', 'Anna: frame-LEFT')), p1a, 1)
         self.assertEqual([(i.character, i.panel_index) for i in issues], [('Max', 1)])
+
+
+    def test_an_ecu_on_a_face_describes_nothing_below_the_chin(self):
+        def issues(target, text):
+            p1 = {'panels': [{'panel_index': 1, 'drama_requirements': {
+                'shot_scale': 'ECU', 'focus_priority': {'primary_target': target}}}]}
+            p1a = {'panels': [{'panel_index': 1, 'state': {'actors': [{'name': 'Alisa'}],
+                                                           'props': [{'name': 'Champagne-Flute'}]}}]}
+            return panel_lint.visual_issues(p2((text, 'Alisa: eyes narrow.')), p1a, 1, p1=p1)
+        bad = 'Alisa: FRONTAL→gaze:[Ruslan],chest->[Ruslan], eyes wide, both hands grip the glass'
+        self.assertEqual(len(issues("Alisa's eyes", bad)), 1)
+        self.assertEqual(len(issues('Alisa', bad)), 1)
+        self.assertEqual(issues("Alisa's eyes", 'Alisa: FRONTAL→gaze:[Ruslan],chest->[Ruslan], eyes wide'), [])
+        self.assertEqual(issues("Alisa's hands on the table", bad), [])
+        self.assertEqual(issues('the Champagne-Flute Alisa raises', bad), [])
+        self.assertEqual(panel_lint.visual_issues(p2((bad, '')), None, 1), [])  # no Pass 1 scale: unchecked
 
 
 class MotionIssueTests(unittest.TestCase):
@@ -121,6 +138,39 @@ class InventedDialogueTests(unittest.TestCase):
 
     def test_without_a_source_nothing_is_checked(self):
         self.assertEqual(panel_lint.motion_issues({'panels': [{'panel_index': 1, 'dialogue': 'A: Hi.'}]}, 1), [])
+
+
+class DialogueSeedSourceTests(unittest.TestCase):
+    def test_every_style_seeding_dialogue_asks_for_the_sources_words(self):
+        """invented_lines rejects Pass 3 dialogue the source lacks."""
+        styles = Path(__file__).resolve().parents[1] / 'lib' / 'prompting'
+        for style in sorted(p.parent.name for p in styles.glob('*/config.json')):
+            if 'DIALOGUE SEED' in (text := resolve_style_file(style, 'screenplay_episodes') or ''):
+                self.assertIn('Spoken lines come from the source', text, style)
+
+
+class DialogueWordsTests(unittest.TestCase):
+    LINE = {'panel_index': 1, 'dialogue': 'Montresor (m): I have my doubts, and I must satisfy them before the night ends.'}
+
+    def tearDown(self):
+        panel_lint.configure(None)
+
+    def over(self):
+        return [i for i in panel_lint.speech_issues(self.LINE, 1, set()) if 'words' in i.message]
+
+    def test_cap_follows_the_style_config(self):
+        self.assertTrue(self.over())  # 14 words over the default 8
+        panel_lint.configure({'dialogue': {'max_words_per_line': 14}})
+        self.assertFalse(self.over())
+
+    def test_prompts_state_the_styles_cap_and_adaptation_rule(self):
+        out = _substitute("≤{{DIALOGUE_WORDS}} words. {{DIALOGUE_ADAPTATION}}", {'dialogue': {'max_words_per_line': 14}})
+        self.assertEqual(out, f"≤14 words. {DIALOGUE_ADAPTATION}")
+        prompts, config = load_prompts('action_movie_16_9_wide')
+        self.assertIn("≤14 words per line", prompts['screenplay'])
+        self.assertIn("DIALOGUE ADAPTATION", prompts['screenplay_episodes'])
+        self.assertIn("HELD REACTION", prompts['pass3_motion_audio'])
+        self.assertFalse([k for k, v in prompts.items() if '{{DIALOGUE' in v])
 
 
 class EnforceLintTests(unittest.TestCase):

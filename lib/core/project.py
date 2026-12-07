@@ -93,6 +93,8 @@ def load_project(style: str = 'vertical_9_16_microdrama') -> tuple['Project', di
     project = Project()
     project.ensure_dirs()
     prompts, config = load_prompts(style=style)
-    from lib.studio.blocking import configure  # the style's per-orientation scale table (core must not import studio at load)
-    configure(config)
+    # the style's per-orientation scale table and spoken-line cap (core must not import studio at load)
+    from lib.studio import blocking, panel_lint
+    blocking.configure(config)
+    panel_lint.configure(config)
     return project, prompts, config

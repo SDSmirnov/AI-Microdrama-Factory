@@ -38,5 +38,32 @@ class AlignWithoutVideoDescTests(unittest.TestCase):
         self.assertIn('tall, grey suit', llm.prompt)
 
 
+class AlignKeepsTheCameraHeaderTests(unittest.TestCase):
+    """consistency rewrites visual text after annotate wrote its camera header."""
+    HEADER = 'MCU 50mm eye-level cam@bar-counter'
+
+    def _align(self, start, end):
+        class LLM:
+            def make_json(self, prompt, schema=None):
+                return {'panels': [{'panel_index': 1, 'visual_start': start, 'visual_end': end,
+                                    'lights_and_camera': 'warm key'}]}
+        panel = {'panel_index': 1, 'references': ['Alisa'],
+                 'visual_start': f'{self.HEADER}\nAlisa: grey eyes.', 'visual_end': f'{self.HEADER}\nAlisa: sits.'}
+        align_scene_prompts({'scene_id': 1, 'panels': [panel]}, {}, LLM())
+        return panel
+
+    def test_the_header_is_restored(self):
+        panel = self._align('Alisa: green eyes.', 'MS 35mm high-angle\nAlisa: sits, green eyes.')
+        self.assertEqual(panel['visual_start'], f'{self.HEADER}\nAlisa: green eyes.')
+        self.assertEqual(panel['visual_end'], f'{self.HEADER}\nAlisa: sits, green eyes.')
+        self.assertEqual(panel['lights_and_camera'], 'warm key')
+
+    def test_added_geometry_is_kept_out(self):
+        with self.assertLogs('lib.studio.director', 'WARNING'):
+            panel = self._align('Alisa: frame-left, green eyes.', 'Alisa: sits 1.2 m from the camera.')
+        self.assertEqual(panel['visual_start'], f'{self.HEADER}\nAlisa: grey eyes.')
+        self.assertEqual(panel['visual_end'], f'{self.HEADER}\nAlisa: sits.')
+
+
 if __name__ == '__main__':
     unittest.main()

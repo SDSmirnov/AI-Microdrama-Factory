@@ -4,6 +4,7 @@ import io
 import json
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -15,8 +16,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from lib.core.project import Project
 from lib.studio import artist, room_qa
 from lib.studio.artist.view_geometry import _view_rig
-from lib.studio.room_geometry import WALL_INSET_M
-from lib.studio.room_plan import _out_of_reach, run_room_plans, validate_plan
+from lib.studio.room_geometry import WALL_INSET_M, entrance_floor_m, flight_facing
+from lib.studio.room_plan import _level_issues, _out_of_reach, run_room_plans, validate_plan
 from lib.studio.room_sketch import _view_meta, build_sketch_spec
 
 W, D = 3.0, 3.5  # the Chiomonte grocery: crates left, counter right with the shopkeeper's aisle behind it
@@ -196,6 +197,56 @@ class VfeRigTests(unittest.TestCase):
         self.assertLess(meta['produce-crates-stack']['img_x'], 0.5)
 
 
+def shaft(steps_h=8.0, door_z=0.88, step_spot=(0.85, 0.3), steps_facing=-1):
+    """Amontillado's catacomb stair: entered from the palazzo at its head, 8 m above the floor of a 3 x 5 m shaft."""
+    return {'room_m': [3.0, 5.0], 'room_height_m': 10.3, 'objects': [
+        {'id': 'upper-archway', 'label': 'Upper Archway', 'x': 0.5, 'y': 0.0, 'z': door_z, 'width_x': 0.33,
+         'depth_y': 0.05, 'height_m': 2.2, 'opens': 'none', 'leaf_state': 'open'},
+        {'id': 'central-newel-column', 'label': 'Central Newel Column', 'x': 0.5, 'y': 0.3, 'z': 0.5, 'width_x': 0.33,
+         'depth_y': 0.2, 'height_m': 10.3},
+        {'id': 'spiral-stone-steps', 'label': 'Spiral Stone Steps', 'x': 0.85, 'y': 0.3, 'z': 0.39, 'width_x': 0.3,
+         'depth_y': 0.6, 'height_m': steps_h, 'facing_degrees_y': steps_facing},
+    ], 'zones': [
+        {'id': 'upper-steps-spot', 'label': 'Upper Steps Spot', 'x': step_spot[0], 'y': step_spot[1]},
+        {'id': 'foot-landing', 'label': 'Foot Landing', 'x': 0.5, 'y': 0.8},
+    ]}
+
+
+class RaisedEntranceTests(unittest.TestCase):
+    """The head of a stair shaft: the entrance is a level up and the flight runs down from it (Amontillado v3: the
+    plan stood the camera on the floor of the shaft and the steps climbed away; the view was rendered as upstairs)."""
+    VFE, VTE = 'Shaft-View-From-Entrance', 'Shaft-View-To-Entrance'
+
+    def test_the_entrance_floor_is_the_sill_a_flight_reaches(self):
+        self.assertAlmostEqual(entrance_floor_m(shaft()), 10.3 * 0.88 - 1.1)
+        self.assertEqual(entrance_floor_m(shaft(steps_h=2.5)), 0.0)  # no flight up there: a 3 m-room z, as in old anchors
+        self.assertEqual(entrance_floor_m(grocery()), 0.0)
+
+    def test_a_flight_reaching_the_entrance_runs_down_from_it(self):
+        steps = shaft()['objects'][2]
+        self.assertEqual(flight_facing(steps, shaft()), 180.0)  # foot toward the far wall
+        self.assertEqual(flight_facing({**steps, 'facing_degrees_y': 90}, shaft()), 90.0)  # a stated facing stands
+        self.assertIsNone(flight_facing(shaft(steps_h=2.5)['objects'][2], shaft(steps_h=2.5)))
+
+    def test_the_entrance_camera_stands_in_it_looking_down(self):
+        vfe, vte = build_sketch_spec(shaft(), [self.VFE, self.VTE], {})['views']
+        self.assertAlmostEqual(vfe['position_m'][2], entrance_floor_m(shaft()) + 1.55)
+        self.assertLess(vfe['target_m'][2], vfe['position_m'][2])
+        self.assertEqual(vte['position_m'][2], 1.55)
+        self.assertNotIn('target_m', vte)
+        self.assertNotIn('target_m', build_sketch_spec(grocery(), [VFE], {})['views'][0])
+
+    def test_the_plan_puts_spots_on_the_steps_and_the_flight_under_the_sill(self):
+        self.assertEqual(_level_issues(shaft(), 3.0, 5.0), [])
+        [issue] = _level_issues(shaft(step_spot=(0.33, 0.12)), 3.0, 5.0)
+        self.assertIn('upper-steps-spot', issue)
+        self.assertNotIn('foot-landing', issue)
+        [issue] = _level_issues(shaft(steps_facing=0), 3.0, 5.0)
+        self.assertIn('spiral-stone-steps faces the entrance', issue)
+        [issue] = _level_issues(shaft(steps_h=2.5, step_spot=(0.85, 0.1)), 3.0, 5.0)
+        self.assertIn('no stairs or landing reach it', issue)
+
+
 class PlanLLM:
     def __init__(self, plans):
         self.plans, self.prompts = list(plans), []
@@ -253,6 +304,28 @@ class RunPlansTests(unittest.TestCase):
         summary, llm = self.plan([grocery()], force=True)
         self.assertEqual(summary['planned'], ['Grocery'])
 
+
+    def test_rooms_are_planned_in_parallel_and_one_failure_spares_the_others(self):
+        """Each room takes several calls of up to 2 minutes: rooms run AI_CONCURRENCY at a time, and a room whose
+        call raises is reported failed while the others' plans are saved."""
+        data = json.loads(self.json.read_text())
+        (self.ref_dir / 'vault-view-from-entrance.json').write_text(json.dumps(
+            {**data, 'name': 'Vault-View-From-Entrance', 'visual_desc': 'VAULT'}))
+        release = threading.Barrier(2, timeout=5)
+
+        class TwoRoomLLM:
+            def make_json(self, prompt, schema=None):
+                if 'FAILED THESE CHECKS' not in prompt:
+                    release.wait()  # both rooms' first calls in flight at once, or the barrier times out
+                if 'VAULT' in prompt:
+                    raise RuntimeError('provider error')
+                return {**grocery(), 'zones': grocery()['zones'] or [{}]}
+
+        with self.assertLogs('lib.studio.room_plan', 'WARNING') as logs:
+            summary = run_room_plans(self.project, TwoRoomLLM(), {})
+        self.assertIn('Vault: no usable plan', '\n'.join(logs.output))
+        self.assertEqual((summary['planned'], summary['failed']), (['Grocery'], ['Vault']))
+        self.assertIn('anchor_points', json.loads(self.json.read_text()))
 
 def _png(colour=(90, 90, 90), size=(32, 32)):
     buf = io.BytesIO()
@@ -369,6 +442,35 @@ class DoorTests(unittest.TestCase):
         # A model slip: a left-wall door given 0.9 m of width_x instead of depth_y keeps its y1 hinge.
         spec = build_sketch_spec(self.door_room(x=0.0, y=0.5, width_x=0.9 / W, depth_y=0, hinge_side='y1'), [VFE], {})
         self.assertEqual((spec['objects'][0]['inward'], spec['objects'][0]['hinge_sign']), ([1, 0], 1))
+
+    def test_a_portal_mid_room_stands_open_in_a_partition_wall_to_wall(self):
+        # Amontillado palazzo suites: 'connecting-portals' on the axis was an unknown word, drawn as a solid block.
+        plan = self.door_room(id='connecting-portals', label='Connecting Portals', y=0.5, depth_y=0.2 / D)
+        spec = build_sketch_spec(plan, [VFE], {})
+        walls = sorted((o['center_m'], o['size_m']) for o in spec['objects'] if o['category'] == 'partition')
+        self.assertEqual([tuple(round(v, 3) for v in (c[0], s[0], s[2])) for c, s in walls],
+                         [(0.525, 1.05, 2.6), (1.5, 0.9, 0.6), (2.475, 1.05, 2.6)])
+        portal = next(o for o in spec['objects'] if o['id'] == 'connecting-portals')
+        self.assertEqual((portal['category'], portal['opens'], portal['inward'], portal['interior']),
+                         ('door', 'none', [0, 1], True))
+        self.assertEqual(validate_plan(plan, spec), ['no door on the entrance wall (y=0): the camera of '
+                                                     'View-From-Entrance stands in it'])
+        parts = self.parts(id='connecting-portals', label='Connecting Portals', y=0.5, depth_y=0.2 / D)
+        self.assertNotIn('void', parts)                      # the next hall shows through it
+
+    def test_a_partition_parts_the_walk_at_its_doorway_only(self):
+        plan = grocery()  # a wall across the shop at 2.6 m: through the archway, never past the counter's back aisle
+        plan['objects'].append(obj('storeroom-archway', 'Storeroom archway', 0.6, 1.5, 2.6, 2.7, h=2.0))
+        self.assertEqual(issues(plan), [
+            'grocery-counter and storeroom-archway-partition-1 occupy the same floor: 0.60 x 0.10 m around x=2.00 m, '
+            'y=2.65 m',
+            'no walkable path (0.4 m wide) from shop-entrance-doorway to: back-room-curtained-doorway'])
+
+    def test_a_floor_hatch_or_an_outdoor_gate_builds_no_wall(self):
+        hatch = self.door_room(id='cellar-hatch', label='Cellar hatch', y=0.5, depth_y=0.9 / D, height_m=0.1)
+        arch = self.door_room(id='garden-archway', label='Garden archway', y=0.5)
+        for spec in (build_sketch_spec(hatch, [VFE], {}), build_sketch_spec(arch, [], {}, outdoor=True)):
+            self.assertFalse([o for o in spec['objects'] if o['category'] == 'partition'])
 
     def test_open_up_and_over_panel_lies_under_the_lintel_inside(self):
         panel = self.parts(opens='up-and-over', leaf_state='open')['panel']

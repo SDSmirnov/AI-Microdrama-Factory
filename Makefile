@@ -8,6 +8,7 @@ BOOK_OUT       ?= book-split
 BOOK_RAW       ?= $(BOOK_OUT)/raw
 SPLIT_OUT      ?= $(BOOK_OUT)
 CHAPTERS       ?= $(sort $(wildcard $(BOOK_OUT)/*.txt))
+SPIRIT_TEXT    ?= $(or $(sort $(wildcard $(BOOK_RAW)/*.txt)),$(BOOK))
 SEASON         ?= 1
 STYLE          ?= vertical_9_16_long_arc
 SCENE     ?= all
@@ -47,7 +48,7 @@ NARRATIVE      ?=
 INDEX          ?=
 AR             ?= 16:9
 
-.PHONY: help init workdirs styles book logic-book bible casting detail-rooms refs room-plan car-sketches blocking-sketches positions continuity-check room-views screenplay scenes reverse-refine consistency storyboard rebuild-storyboard sheets-sketch-background-render animation \
+.PHONY: help init workdirs styles spirit book logic-book bible casting detail-rooms refs room-plan car-sketches blocking-sketches positions continuity-check room-views screenplay scenes reverse-refine consistency storyboard rebuild-storyboard sheets-sketch-background-render animation \
         autocut imgedit tts voiceover dub duck summary split-book panel-by-panel-with-qa extra-panel suno-prompt logic draft-with-sketches production full-frame quick-and-dirty-play symlink-lib \
         srt dynamic-subtitles dynamic-subtitles-overlay webserver lint test test-fast test-cov
 
@@ -73,14 +74,17 @@ workdirs:  ## Create video working directories
 styles:  ## Generate custom_prompts/ for STYLE preset (ANCHOR_ONLY=1: only setting.md's real-world anchor)
 	python cli.py --llm $(LLM) --style $(STYLE) styles $(NOVEL) $(if $(ANCHOR_ONLY),--anchor-only,)
 
+spirit:  ## Whole novel (SPIRIT_TEXT: BOOK_RAW/*.txt, else BOOK) → custom_prompts/{screenwriter,archivist}_guide.md (overwrites)
+	python cli.py --llm $(LLM) --style $(STYLE) spirit $(SPIRIT_TEXT)
+
 bible:  ## Whole-book story bible → story_bible/ (CHAPTERS="a.txt b.txt", default BOOK_OUT/*.txt; BIBLE_FORCE=1 ignores cache; BIBLE_CHUNK=20000 BIBLE_GLEANINGS=2)
 	python cli.py --llm $(LLM) --style $(STYLE) bible $(CHAPTERS) $(if $(BIBLE_FORCE),--force,) $(if $(BIBLE_CHUNK),--chunk-chars $(BIBLE_CHUNK),) $(if $(BIBLE_GLEANINGS),--gleanings $(BIBLE_GLEANINGS),)
 
 casting:  ## Reference JSONs: planned from the story bible when it has NOVEL's chapter, else from the text (CAST_ALL=1 CAST_NO_UPDATE=1)
 	python cli.py --llm $(LLM) --style $(STYLE) casting $(if $(CAST_ALL),--all,$(NOVEL)) $(if $(CAST_NO_UPDATE),--no-update,)
 
-detail-rooms:  ## Enrich room ref descriptions with named furniture, equipment, per-character anchors
-	python cli.py --llm $(LLM) --style $(STYLE) detail-rooms $(NOVEL) $(if $(FORCE),--force,)
+detail-rooms:  ## Enrich room ref descriptions with named furniture, equipment, per-character anchors (VIEWS=all|truth|used)
+	python cli.py --llm $(LLM) --style $(STYLE) detail-rooms $(NOVEL) $(if $(VIEWS),--views $(VIEWS),) $(if $(FORCE),--force,)
 
 refs:  ## Render missing/stale reference PNGs (NO_ROOMS=1 skips Room views; TYPES=Outdoor,Vehicle filters)
 	python cli.py --llm $(LLM) --style $(STYLE) refs $(if $(NO_ROOMS),--no-rooms,) $(if $(TYPES),--types $(TYPES),)
@@ -91,7 +95,8 @@ room-plan:  ## Floor plan first: checked VFE anchors from the description, *.pla
 room-views:  ## Truth-aware room + outdoor chains: truth view QA → anchors/sketch → derived views + QA (VIEWS=all|truth|used)
 	python cli.py --llm $(LLM) --style $(STYLE) room-views $(if $(ROOMS),--rooms $(ROOMS),) $(if $(VIEWS),--views $(VIEWS),) $(if $(NO_SKETCHES),--no-sketches,) $(if $(FORCE),--force,) $(if $(ALLOW_UNVERIFIED_VTE),--allow-unverified-vte,) $(if $(ALLOW_UNVERIFIED_VFE),--allow-unverified-vfe,)
 
-book:  ## Whole book: split-book into BOOK_RAW (once) → logic → bible → logic on bible conflicts → bible
+book:  ## Whole book: spirit (once) → split-book into BOOK_RAW (once) → logic → bible → logic on bible conflicts → bible
+	@[ -f custom_prompts/archivist_guide.md ] || $(MAKE) spirit
 	@ls $(BOOK_RAW)/*.txt >/dev/null 2>&1 || $(MAKE) split-book SPLIT_OUT=$(BOOK_RAW)
 	$(MAKE) logic-book
 	$(MAKE) bible
@@ -162,7 +167,7 @@ dub:  ## Smart-dub VIDEO → OUTPUT mp3 (optionally guided by CONTEXT file)
 	python cli.py dub $(VIDEO) $(OUTPUT) $(CONTEXT)
 
 duck:  ## Duck original audio in VIDEO wherever DUBBED track speaks → OUTPUT mp3
-	python cli.py duck $(VIDEO) $(DUBBED) $(OUTPUT)
+	python cli.py duck $(VIDEO) $(DUBBED) $(OUTPUT) $(if $(NO_SILENCE_WINDOWS),--no-silence-windows,)
 
 dynamic-subtitles:  ## Burn karaoke subtitles: INPUT=x.mp4 OUTPUT=x.sub.mp4 SRT=x.srt
 	python cli.py dynamic-subtitles $(INPUT) $(OUTPUT) --srt $(SRT)
@@ -198,11 +203,12 @@ quick-and-dirty-play:  ## Synthesize quickplay.json for multi-ref clips (Seedanc
 draft-with-sketches:  ## Geometry-first draft: rooms via room-plan → room-views, then screenplay → grid storyboard
 	@[ -z "$(CHAPTERS)" ] || $(MAKE) bible
 	$(MAKE) casting
-	$(MAKE) detail-rooms
+	$(MAKE) detail-rooms VIEWS=truth
 	$(MAKE) room-plan
 	$(MAKE) room-views VIEWS=truth
 	$(MAKE) refs NO_ROOMS=1
 	$(MAKE) screenplay
+	$(MAKE) detail-rooms VIEWS=used
 	$(MAKE) room-views VIEWS=used
 	$(MAKE) storyboard
 
@@ -211,16 +217,18 @@ panel-by-panel-with-qa:  ## Render panels one-by-one with inline QA+refine (SCEN
 
 # styles overwrites custom_prompts/, so it runs only on a fresh project. room-views renders and anchors rooms
 # and outdoor locations before the screenplay (it reads their anchors) but only their truth views; the derived
-# views the panels name render after it; the other refs render after consistency.
-production:  ## init → styles → bible → casting → detail-rooms → room-plan → room-views (truth) → screenplay → room-views (used) → consistency → refs → panel-by-panel QA
+# views the panels name are detailed and rendered after it; the other refs render after consistency.
+production:  ## init → styles → spirit → bible → casting → detail-rooms → room-plan → room-views (truth) → screenplay → room-views (used) → consistency → refs → panel-by-panel QA
 	$(MAKE) init
 	@[ -f custom_prompts/style.md ] || $(MAKE) styles
+	@[ -f custom_prompts/archivist_guide.md ] || $(MAKE) spirit
 	@[ -z "$(CHAPTERS)" ] || $(MAKE) bible
 	$(MAKE) casting
-	$(MAKE) detail-rooms
+	$(MAKE) detail-rooms VIEWS=truth
 	$(MAKE) room-plan
 	$(MAKE) room-views VIEWS=truth
 	$(MAKE) screenplay RESUME=1
+	$(MAKE) detail-rooms VIEWS=used
 	$(MAKE) room-views VIEWS=used
 	$(MAKE) consistency DRY_RUN=1
 	$(MAKE) refs NO_ROOMS=1

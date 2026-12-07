@@ -171,9 +171,12 @@ class MakefileProductionTests(unittest.TestCase):
         body = makefile.split('\nproduction:', 1)[1].split('\n\n', 1)[0]
         stages = [line.strip() for line in body.splitlines() if '$(MAKE)' in line]
         expected = [
-            'init', 'styles', 'bible', 'casting', 'detail-rooms', 'room-plan',
+            'init', 'styles', 'spirit', 'bible', 'casting',
+            'detail-rooms VIEWS=truth',  # the vocabulary room-plan anchors and the truth views' text
+            'room-plan',
             'room-views VIEWS=truth',  # truth views + anchors: the screenplay reads anchors, not derived PNGs
             'screenplay RESUME=1',
+            'detail-rooms VIEWS=used',  # then only the derived views the panels name
             'room-views VIEWS=used',  # then only the derived views the panels name
             'consistency DRY_RUN=1',
             'refs NO_ROOMS=1',  # screenplay already computes visual_disposition: no LLM disposition stages
@@ -182,6 +185,8 @@ class MakefileProductionTests(unittest.TestCase):
         self.assertEqual([s.split('$(MAKE) ', 1)[1] for s in stages], expected)
         # styles overwrites custom_prompts/: guarded to fresh projects only.
         self.assertIn('[ -f custom_prompts/style.md ] || $(MAKE) styles', body)
+        # spirit overwrites the guides: written once, before the bible reads them.
+        self.assertIn('[ -f custom_prompts/archivist_guide.md ] || $(MAKE) spirit', body)
         # bible reads the whole book: skipped when there are no chapter files.
         self.assertIn('[ -z "$(CHAPTERS)" ] || $(MAKE) bible', body)
 

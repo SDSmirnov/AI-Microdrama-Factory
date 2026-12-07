@@ -78,7 +78,12 @@ def known_refs(names: list[str], images: dict) -> list[str]:
 def _ref_label(name: str, ref_type: str, info: str) -> str:
     """Return a type-aware annotation label that follows its reference image."""
     if ref_type in ('Location', 'Room', 'Outdoor'):
-        return f"↑ SCENE ENVIRONMENT: \"{name}\" — match this background/location.\n{info}\n"
+        # the view was rendered once, in one light: copied, a midnight panel on the post came out in blue dusk and
+        # with the village lamps lit after its blackout (CRAB S3P3/P8)
+        return (f"↑ SCENE ENVIRONMENT: \"{name}\" — match this background/location: its layout, architecture and "
+                "materials. Its time of day, sky, light sources and exposure are this reference's own, not the "
+                "panel's: relight it by the panel's lighting (LIGHT line, lighting_master); a lamp, window or screen the "
+                f"panel does not light stays dark.\n{info}\n")
     if ref_type == 'Vehicle' and '-Interior-' in name:
         # An interior view has its own camera; copying it would override the panel's shot.
         return (f"↑ VEHICLE INTERIOR: \"{name}\" — match materials, trim, colours and tint only; "

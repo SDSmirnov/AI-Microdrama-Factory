@@ -9,10 +9,11 @@ import math
 import re
 from dataclasses import dataclass
 
-from lib.studio.ledger import _room_m, area_of, location_anchors  # noqa: F401  (re-exported)
+from lib.studio.ledger import _room_m, area_of, location_anchors, panel_place, terrain  # noqa: F401  (re-exported)
 from lib.studio.room_models import (DEFAULT_CATEGORY, DEFAULT_HEIGHT_M, FLOOR_STANDING, classify_object, is_sloped,
                                      is_spot, row_count, walkable_floor_m)
 from lib.studio.blocking import SCREEN_DEVICE
+from lib.studio.room_geometry import flight_facing
 from lib.studio.vehicle_geometry import SEATS
 
 log = logging.getLogger(__name__)
@@ -156,6 +157,24 @@ def legacy_placement(actor: dict, anchors: dict, others: list[str]) -> dict | No
     return None
 
 
+def _named_seat(actor: dict, placement: dict, anchors: dict) -> dict:
+    """A seated placement on a zone or a non-seat while the Pass 1A position seats them on a named seat: on that
+    seat. 'seated on [guo-improvised-seat-case] at [workstation-floor-zone]' placed at the zone put Guo straight
+    behind Chen's chair, on one line with him (CRAB S2)."""
+    if placement.get('target') or placement.get('posture') not in ('seated', 'lying'):
+        return placement
+    item = match_anchor(placement.get('anchor', ''), anchors)
+    if item and classify_object(item) in _SITTABLE and not any(item is z for z in anchors.get('zones', [])):
+        return placement
+    text = actor.get('position') or ''
+    for m in re.finditer(r'\[([^\]]+)\]', text):
+        seat = match_anchor(m[1], anchors, strict=True)
+        if seat and seat is not item and classify_object(seat) in _SITTABLE \
+                and not any(seat is z for z in anchors.get('zones', [])) and _relation(text, m.start()) in ('on', 'at', 'in'):
+            return {**placement, 'anchor': seat['id'], 'relation': 'on'}
+    return placement
+
+
 def _unit(vx: float, vy: float) -> tuple[float, float]:
     n = math.hypot(vx, vy) or 1.0
     return vx / n, vy / n
@@ -165,8 +184,8 @@ def _footprint(obj: dict, room_m) -> tuple[float, float]:
     return max(0.0, float(obj.get('width_x') or 0)) * room_m[0], max(0.0, float(obj.get('depth_y') or 0)) * room_m[1]
 
 
-def _facing_vec(obj: dict, toward_centre: tuple[float, float]) -> tuple[float, float]:
-    deg = obj.get('facing_degrees_y')
+def _facing_vec(obj: dict, toward_centre: tuple[float, float], anchors: dict | None = None) -> tuple[float, float]:
+    deg = flight_facing(obj, anchors) if anchors is not None else obj.get('facing_degrees_y')
     if isinstance(deg, (int, float)) and deg >= 0:
         rad = math.radians(deg)
         return math.sin(rad), -math.cos(rad)
@@ -258,7 +277,7 @@ def _place(p: dict, anchors: dict, room_m, placed: dict[str, _Spot]) -> _Spot | 
     if zone and relation in ('at', 'on'):
         return _Spot(*base, item['id'], to_centre, False)
     if relation == 'on' and walkable_floor_m(item) is not None:  # height: _underfoot
-        front = _facing_vec(item, to_centre)  # a flight's foot is its front
+        front = _facing_vec(item, to_centre, anchors)  # a flight's foot is its front
         if not is_sloped(item):
             return _Spot(*base, item['id'], front, True)
         run = abs(front[0]) * fw + abs(front[1]) * fd
@@ -296,7 +315,7 @@ def _underfoot(x: float, y: float, anchors: dict, room_m) -> float:
             continue
         along = 0.5
         if is_sloped(obj):
-            front = _facing_vec(obj, _unit(w / 2 - bx, d / 2 - by))
+            front = _facing_vec(obj, _unit(w / 2 - bx, d / 2 - by), anchors)
             run = abs(front[0]) * fw + abs(front[1]) * fd
             along = (run / 2 - (x - bx) * front[0] - (y - by) * front[1]) / run if run else 0.5
         best = max(best, walkable_floor_m(obj, along))
@@ -356,18 +375,33 @@ def names_person(name: str, text: str) -> bool:
     return any(re.search(rf'\b{re.escape(t)}\b', text) for t in re.split(r'[- ]+', name.lower()) if len(t) > 2 and t != 'the')
 
 
+_WORN_ON = (r"wrists?|neck|finger|hair|updo|bun|braid|head|ears?|earlobes?|lapels?"
+            # carried on the body: a radio in a breast pocket, a pouch on a vest (CRAB S1P4 framed Lin's face, not the radio)
+            r"|(?:\w+\s+)?pockets?|pouch(?:es)?|vest|belt|holster|chest|breast|jacket|shirt|coat|harness|shoulders?")
+BODY_WORDS = r"pockets?|pouch(?:es)?|vest|belt|holster|chest|breast|jacket|shirt|coat|harness"
+BODY_WORN = re.compile(rf"\b(?:{BODY_WORDS})\b", re.I)
+
+
 def prop_holder(state: dict, prop: str, field: str = 'position') -> str | None:
     """The actor who holds or wears this prop by its state position ('in the Bride's left fist', 'gripped by Max',
-    "worn on Evelin's frame", "on Max's left wrist"): a look at a dress someone wears is a look at them (WWIMF S1P8 faced away from her)."""
+    "worn on Evelin's frame", "on Max's left wrist", "in Lin's breast pocket"): a look at a dress someone wears is a
+    look at them (WWIMF S1P8 faced away from her)."""
     item = next((p for p in state.get('props') or [] if p.get('name') == prop), None)
     text = str((item or {}).get(field) or '').lower()
     return next((a['name'] for a in state.get('actors') or [] if a.get('name') and re.search(
-        rf"(?:{_name_words(a['name'])})'s\s+(?:\w+\s+)?(?:hands?|fists?|grip|fingers|arms|palms?)\b"
+        rf"{_name_ref(a['name'])}'s\s+(?:\w+\s+)?(?:hands?|fists?|grip|fingers|arms|palms?)\b"
         # worn: "on The-Man's left wrist", "set in Evelin's pinned updo" (not "beside Evelin's shoulder": a blade there)
-        rf"|\b(?:on|in|around)\s+(?:the[- ])?(?:{_name_words(a['name'])})'s\s+(?:\w+\s+)?(?:wrists?|neck|finger|hair|updo|bun|braid"
-        rf"|head|ears?|earlobes?|lapels?)\b"
-        rf"|\b(?:held|gripped|clutched|grasped|worn)\s+(?:\w+\s+)?(?:by|on)\s+(?:the\s+)?(?:{_name_words(a['name'])})\b",
+        rf"|\b(?:on|in|around)\s+(?:the[- ])?{_name_ref(a['name'])}'s\s+(?:\w+\s+)?(?:{_WORN_ON})\b"
+        rf"|\b(?:held|gripped|clutched|grasped|worn)\s+(?:\w+\s+)?(?:by|on)\s+(?:the\s+)?{_name_ref(a['name'])}(?![\w-])",
         text)), None)
+
+
+def worn_by(state: dict, prop: str) -> str | None:
+    """The actor who carries this prop on the body (a pocket, pouch, vest, belt, holster), not in a hand."""
+    item = next((p for p in state.get('props') or [] if p.get('name') == prop), None)
+    text = str((item or {}).get('position') or '')
+    return holder if (holder := prop_holder(state, prop)) and BODY_WORN.search(text) and not re.search(
+        r"\b(?:hands?|fists?|grip|fingers|palms?)\b", text, re.I) else None
 
 
 def _device_words(text: str) -> set[str]:
@@ -392,6 +426,12 @@ def screen_viewer(state: dict, device: str, names) -> str | None:
 
 def _name_words(name: str) -> str:
     return '|'.join(re.escape(t) for t in re.split(r'[- ]+', name.lower()) if len(t) > 2 and t != 'the') or '$^'
+
+
+def _name_ref(name: str) -> str:
+    """A mention of the person: one of their name words, alone or as a segment of a hyphenated ref name
+    ('L-N-Vey-M-N's vest' names L-N-Vey-M-N by 'vey')."""
+    return rf"(?<![\w-])(?:[a-z0-9]+-)*(?:{_name_words(name)})(?:-[a-z0-9]+)*"
 
 
 def _deg(vx: float, vy: float) -> float:
@@ -437,6 +477,7 @@ def resolve(panel: dict, anchors: dict) -> dict[str, Pose]:
             continue  # left the place ('in the outer hallway beyond [exit-doorway]'): no spot inside it
         p = a.get('placement') or legacy_placement(a, anchors, [n for n in names if n != a.get('name')])
         if p:
+            p = _named_seat(a, p, anchors)
             words = _own_words(a, names)
             side = {'left': -1, 'right': 1}.get((m := _SEAT_SIDE.search(words)) and m[1].lower(), 0)
             p = {**p, 'toward': _stated_direction(a, p, anchors, room_m), 'seat_side': side,
@@ -554,7 +595,7 @@ def coverage(scenes: list[dict], lookup) -> dict:
     stats = {'panels': 0, 'in_frame': 0, 'placed': 0, 'placement': 0, 'text': 0, 'unresolved': []}
     for scene in scenes:
         for panel in scene.get('panels', []):
-            anchors = location_anchors((panel.get('location_references') or [scene.get('location', '')])[0], lookup)
+            anchors = location_anchors(panel_place(panel, scene), lookup)
             if not anchors:
                 continue
             stats['panels'] += 1

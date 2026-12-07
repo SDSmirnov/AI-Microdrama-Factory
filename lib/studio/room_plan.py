@@ -9,18 +9,19 @@ import math
 import re
 import textwrap
 from collections import deque
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 
 from PIL import Image, ImageDraw, ImageFont
 
 from lib.core.utils import atomic_write, safe_name
-from lib.studio.room_models import CATEGORY_HEX, ZERO_FOOTPRINT, classify_object, is_spot
+from lib.studio.room_geometry import LEVEL_M, door_sill_m, flight_facing, reaches
+from lib.studio.room_models import CATEGORY_HEX, PARTITION, WALL_TOL_M, ZERO_FOOTPRINT, classify_object, is_sloped, is_spot
 
 logger = logging.getLogger(__name__)
 
 VFE = 'View-From-Entrance'
 BODY_M = 0.2          # half a person's width: aisles narrower than 0.4 m are walls
-WALL_TOL_M = 0.2      # doors and windows within this of a wall are on it
 OVERLAP_M = 0.05      # interpenetration both ways beyond this is a clash
 AISLE_M = 0.6  # floor a person stands in: behind a counter, beside a table
 REACH_M = 0.4         # a spot counts as reached from a free cell this close
@@ -46,7 +47,40 @@ PLAN_RULES = (
     "of it: people press its buttons from the seat.\n"
     "- If the description puts two objects in the same floor space, shorten or shift the less important one and "
     "say so in its notes.\n"
+    "- An entrance above the floor (the head of a stair shaft, a gallery door): set its z so its sill stands at that "
+    "height, and let a flight or landing reach the sill. A flight's facing_degrees_y points to its foot, so a flight "
+    "running down from the entrance faces away from it (180 when it runs toward the far wall). Spots on the steps "
+    "stand inside the flight's footprint.\n"
 )
+
+_ON_STEPS = re.compile(r'\b(?:steps?|stairs?|treads?|flight)\b')
+
+
+def _level_issues(anchors: dict, w: float, d: float) -> list[str]:
+    """An entrance above the floor that no flight or landing reaches, a flight that climbs away from it, a spot on
+    the steps off every flight."""
+    issues = []
+    objects = anchors.get('objects', [])
+    flights = [o for o in objects if is_sloped(o)]
+    if (sill := door_sill_m(anchors)) > LEVEL_M:
+        reach = [o for o in objects if reaches(o, sill)]
+        if not reach:
+            issues.append(f"the entrance's sill stands {sill:.1f} m above the floor and no stairs or landing reach it: "
+                          "nobody can step in. Lower its z to the floor, or let a flight or landing reach the sill")
+        for o in reach:
+            if o in flights and (facing := flight_facing(o, anchors)) is not None and _angle_gap(facing, 0) < 45:
+                issues.append(f"{o['id']} faces the entrance (facing_degrees_y={facing:g}): its foot is at the entrance "
+                              f"wall and it climbs away, but the entrance is {sill:.1f} m up; it runs down from it")
+
+    def on_flight(z: dict) -> bool:
+        x, y = _num(z.get('x')) * w, _num(z.get('y')) * d
+        return any(abs(x - _num(o.get('x')) * w) <= _num(o.get('width_x')) * w / 2 + BODY_M
+                   and abs(y - _num(o.get('y')) * d) <= _num(o.get('depth_y')) * d / 2 + BODY_M for o in flights)
+    off = [z['id'] for z in anchors.get('zones', []) if flights and z.get('id')
+           and _ON_STEPS.search(f"{z['id']} {z.get('label') or ''}".lower().replace('-', ' ')) and not on_flight(z)]
+    if off:
+        issues.append(f"spots on the steps stand off the flight's footprint, move them onto it: {', '.join(off)}")
+    return issues
 
 
 def _num(v) -> float:
@@ -140,8 +174,10 @@ def _on_wall(x: float, y: float, w: float, d: float) -> tuple[str, float]:
 
 
 def _inside_point(x: float, y: float, w: float, d: float) -> tuple[float, float]:
-    """The floor spot just inside an opening."""
-    wall, _ = _on_wall(x, y, w, d)
+    """The floor spot just inside an opening; an interior doorway's own floor."""
+    wall, gap = _on_wall(x, y, w, d)
+    if gap > WALL_TOL_M:
+        return x, y
     step = BODY_M + CELL_M
     return {'left': (step, y), 'right': (w - step, y), 'entrance': (x, step), 'far': (x, d - step)}[wall]
 
@@ -255,7 +291,10 @@ def validate_plan(anchors: dict, spec: dict, vocabulary: list[dict] | None = Non
                           f"(x {x0:.2f}–{x1:.2f} m, y {y0:.2f}–{y1:.2f} m)")
 
     openings = [o for o in spec['objects'] if o['category'] in ('door', 'window')]
+    in_partitions = {o['doorway'] for o in spec['objects'] if o['category'] == PARTITION}
     for o in openings:
+        if o['id'] in in_partitions:  # an interior doorway: the sketch builds the wall it stands in
+            continue
         wall, gap = _on_wall(*o['center_m'][:2], w, d)
         if gap > WALL_TOL_M:
             issues.append(f"{o['id']} ({o['category']}) stands {gap:.2f} m from the nearest wall ({wall}); "
@@ -292,6 +331,7 @@ def validate_plan(anchors: dict, spec: dict, vocabulary: list[dict] | None = Non
                 if _in_swing(_footprint(o), hinge, free, inward, width):
                     issues.append(f"{o['id']} stands in the swing of {door['id']} ({width:.2f} m leaf opening inward)")
 
+    issues += _level_issues(anchors, w, d)
     entrances = [o for o in openings if o['category'] == 'door' and _on_wall(*o['center_m'][:2], w, d)[0] == 'entrance']
     if not entrances:
         issues.append("no door on the entrance wall (y=0): the camera of View-From-Entrance stands in it")
@@ -434,20 +474,68 @@ def plan_path(ref_dir, vfe_name: str):
     return ref_dir / f"{safe_name(vfe_name)}.plan.png"
 
 
-def run_room_plans(project, llm, config: dict, rooms=None, force: bool = False, attempts: int = 2) -> dict:
-    """Write a checked floor plan into each room's View-From-Entrance anchors.
-
-    Rooms that already carry anchor_points (a plan, or anchors read from rendered views) are kept unless force.
-    A plan that still fails its checks after `attempts` is saved with its issues and reported.
-    """
-    from lib.studio.artist import load_character_refs, remake_room_refs
+def _plan_room(project, llm, config: dict, name: str, info: dict, attempts: int):
+    """One room's checked plan, saved into its VFE → its issues, or None when no usable plan came back."""
     from lib.studio.artist.room_anchors import _generate_room_anchors
     from lib.studio.room_sketch import build_sketch_spec
+
+    base = name[: -len(VFE) - 1]
+    vocabulary = info.get('room_vocabulary') or []
+    places = placeable(vocabulary)
+    named, context = (''.join(f"  [{p.get('id')}] {p.get('description', '')}\n" for p in vocabulary
+                              if (p in places) == placed) for placed in (True, False))
+    rules = (PLAN_RULES + (f"\nNAMED POSITIONS:\n{named}" if named else '')
+             + (f"\nROOM-WIDE (size, light and atmosphere for the whole room; no object or zone):\n{context}"
+                if context else ''))
+    extra, best = rules, None
+    for attempt in range(1, attempts + 1):
+        anchors = _generate_room_anchors(info, llm, extra=extra)
+        try:
+            spec = build_sketch_spec(anchors, [name], config, info.get('visual_desc', '')) if anchors else None
+        except ValueError as exc:
+            anchors, spec, issues = None, None, [str(exc)]
+        else:
+            issues = validate_plan(anchors, spec, vocabulary) if spec else ['no layout returned']
+        logger.info(f"  📐 {base}: plan attempt {attempt} — {len(issues)} issue(s)")
+        if spec and (best is None or len(issues) < len(best[2])):
+            best = (anchors, spec, issues)
+        if not issues:
+            break
+        previous = f"\nYOUR PREVIOUS LAYOUT:\n{json.dumps(anchors, separators=(',', ':'), ensure_ascii=False)}\n" if anchors else '\n'
+        extra = (rules + previous + "IT FAILED THESE CHECKS — return it corrected: fix every one, keep everything "
+                 "else unchanged:\n" + ''.join(f"- {i}\n" for i in issues))
+    if best is None:
+        logger.warning(f"  ⚠️  {base}: no usable plan")
+        return None
+    anchors, spec, issues = best
+    render_plan_png(spec, anchors, plan_path(project.ref_dir, name), base, issues)
+    json_path = project.ref_dir / f"{safe_name(name)}.json"
+    data = json.loads(json_path.read_text(encoding='utf-8'))
+    data['anchor_points'] = anchors
+    data['floor_plan'] = {'issues': issues, 'generated_at': datetime.now(timezone.utc).isoformat(timespec='seconds')}
+    if (project.ref_dir / f"{safe_name(name)}.png").exists():
+        data['needs_regenerate'] = True  # the image predates its layout
+    atomic_write(json_path, json.dumps(data, indent=2, ensure_ascii=False))
+    project.character_info[name] = data
+    for issue in issues:
+        logger.warning(f"  ⚠️  {base} plan: {issue}")
+    return issues
+
+
+def run_room_plans(project, llm, config: dict, rooms=None, force: bool = False, attempts: int = 2) -> dict:
+    """Write a checked floor plan into each room's View-From-Entrance anchors, AI_CONCURRENCY rooms at a time.
+
+    Rooms that already carry anchor_points (a plan, or anchors read from rendered views) are kept unless force.
+    A plan that still fails its checks after `attempts` is saved with its issues and reported; a room whose
+    calls raise is logged and counted failed, the others go on.
+    """
+    from lib.studio.artist import load_character_refs, remake_room_refs
 
     remake_room_refs(llm, project)
     load_character_refs(project)
     wanted = {r.lower() for r in rooms} if rooms else None
     summary = {'planned': [], 'with_issues': {}, 'failed': [], 'skipped': []}
+    todo = []
     for name, info in sorted(project.character_info.items()):
         if info.get('type') != 'Room' or not name.endswith(f'-{VFE}'):
             continue
@@ -456,48 +544,24 @@ def run_room_plans(project, llm, config: dict, rooms=None, force: bool = False, 
             continue
         if info.get('anchor_points') and not force:
             summary['skipped'].append(base)
-            continue
-        vocabulary = info.get('room_vocabulary') or []
-        places = placeable(vocabulary)
-        named, context = (''.join(f"  [{p.get('id')}] {p.get('description', '')}\n" for p in vocabulary
-                                  if (p in places) == placed) for placed in (True, False))
-        rules = (PLAN_RULES + (f"\nNAMED POSITIONS:\n{named}" if named else '')
-                 + (f"\nROOM-WIDE (size, light and atmosphere for the whole room; no object or zone):\n{context}"
-                    if context else ''))
-        extra, best = rules, None
-        for attempt in range(1, attempts + 1):
-            anchors = _generate_room_anchors(info, llm, extra=extra)
-            try:
-                spec = build_sketch_spec(anchors, [name], config, info.get('visual_desc', '')) if anchors else None
-            except ValueError as exc:
-                anchors, spec, issues = None, None, [str(exc)]
-            else:
-                issues = validate_plan(anchors, spec, vocabulary) if spec else ['no layout returned']
-            logger.info(f"  📐 {base}: plan attempt {attempt} — {len(issues)} issue(s)")
-            if spec and (best is None or len(issues) < len(best[2])):
-                best = (anchors, spec, issues)
-            if not issues:
-                break
-            previous = f"\nYOUR PREVIOUS LAYOUT:\n{json.dumps(anchors, separators=(',', ':'), ensure_ascii=False)}\n" if anchors else '\n'
-            extra = (rules + previous + "IT FAILED THESE CHECKS — return it corrected: fix every one, keep everything "
-                     "else unchanged:\n" + ''.join(f"- {i}\n" for i in issues))
-        if best is None:
-            logger.warning(f"  ⚠️  {base}: no usable plan")
+        else:
+            todo.append((name, info))
+
+    def plan(item):
+        try:
+            return _plan_room(project, llm, config, *item, attempts)
+        except Exception:  # one room's failure leaves the others' plans saved
+            logger.exception(f"  ❌ {item[0]}: planning failed")
+            return None
+
+    with ThreadPoolExecutor(max_workers=max(1, min(len(todo), project.max_workers))) as ex:
+        results = list(ex.map(plan, todo))
+    for (name, _), issues in zip(todo, results):
+        base = name[: -len(VFE) - 1]
+        if issues is None:
             summary['failed'].append(base)
             continue
-        anchors, spec, issues = best
-        render_plan_png(spec, anchors, plan_path(project.ref_dir, name), base, issues)
-        json_path = project.ref_dir / f"{safe_name(name)}.json"
-        data = json.loads(json_path.read_text(encoding='utf-8'))
-        data['anchor_points'] = anchors
-        data['floor_plan'] = {'issues': issues, 'generated_at': datetime.now(timezone.utc).isoformat(timespec='seconds')}
-        if (project.ref_dir / f"{safe_name(name)}.png").exists():
-            data['needs_regenerate'] = True  # the image predates its layout
-        atomic_write(json_path, json.dumps(data, indent=2, ensure_ascii=False))
-        project.character_info[name] = data
         summary['planned'].append(base)
         if issues:
             summary['with_issues'][base] = issues
-            for issue in issues:
-                logger.warning(f"  ⚠️  {base} plan: {issue}")
     return summary

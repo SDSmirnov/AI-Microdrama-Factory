@@ -37,6 +37,7 @@ def _cell(path: Path | None, w: int, h: int) -> Image.Image:
 def compose(grids: list[list], ratios: list[float], cols: int = COLS, row_h: int = ROW_H) -> Image.Image:
     """Grids of (path, caption) side by side, `cols` cells wide; cell k of every grid shares a row."""
     widths = [round(row_h * r) for r in ratios]
+    cols = 2 if max(map(len, grids)) in [4,6] else 3
     rows = math.ceil(max(map(len, grids)) / cols)
     sheet = Image.new('RGB', (cols * sum(widths) + GUTTER * (len(grids) - 1), rows * (row_h + CAP)), 'white')
     draw, font = ImageDraw.Draw(sheet), ImageFont.load_default(size=20)

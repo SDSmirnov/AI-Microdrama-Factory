@@ -157,7 +157,14 @@ PROMPT_FILES = ['style', 'casting', 'imagery', 'setting',
                 'refinement_arc_rule',
                 'motion_dynamics',
                 'animation_prohibitions',
-                'pass1_architecture', 'pass1a_state', 'pass1b_disposition', 'pass2_visual', 'pass3_motion_audio']
+                'pass1_architecture', 'pass1a_state', 'pass1b_disposition', 'pass2_visual', 'pass3_motion_audio',
+                'screenwriter_guide', 'archivist_guide']  # the two guides: custom_prompts/ only, written by `spirit`
+
+
+def spirit_block(guide: str) -> str:
+    """A `spirit` guide as a prompt block, '' without one."""
+    return (f"\n\nSTORY SPIRIT — what this adaptation must keep, written from the whole novel; it outranks generic "
+            f"rules where they would lose it:\n{guide.strip()}\n") if guide.strip() else ''
 
 
 def video_max_seconds() -> int:
@@ -176,11 +183,34 @@ def video_max_seconds() -> int:
     return caps_for(default_video_model()).ref_max_seconds
 
 
-def _substitute(text: str) -> str:
+# words in one spoken line unless the style's dialogue.max_words_per_line says otherwise: a vertical microdrama's
+# staccato; a widescreen adaptation needs room for a whole sentence (8 cut Poe's lines to stubs: Amontillado)
+DIALOGUE_WORDS = 8
+
+
+# How the screenplay turns the source's speech into the film's: one rule for the episode pass, Pass 1 and Pass 3.
+# Every line kept verbatim under a word cap left one move, cutting words, and Poe's lines lost their subjects
+# ('And I must satisfy them', the doubts cut: Amontillado); select whole beats, then keep each line whole.
+DIALOGUE_ADAPTATION = (
+    "DIALOGUE ADAPTATION: the film runs minutes, not the book's length. Keep the beats the story needs and drop a "
+    "minor beat whole (a digression, a repeated joke, a pun) rather than trimming every line of it. A kept line is "
+    "the source's own: quote it, or condense it into one complete sentence in the speaker's voice and words. Never "
+    "cut a sentence to a fragment whose subject, object or antecedent the viewer has not seen or heard, nor keep a "
+    "joke without its setup. Invent no line the source lacks.")
+
+
+def dialogue_words(config: dict | None) -> int:
+    """The style's word cap for one spoken line (config.json dialogue.max_words_per_line)."""
+    return int(((config or {}).get('dialogue') or {}).get('max_words_per_line') or DIALOGUE_WORDS)
+
+
+def _substitute(text: str, config: dict | None = None) -> str:
     """Fill the runtime placeholders a prompt file may carry."""
     return (text
             .replace("{target_language}", TARGET_LANGUAGE)
-            .replace("{{VIDEO_MAX_SECONDS}}", str(video_max_seconds())))
+            .replace("{{VIDEO_MAX_SECONDS}}", str(video_max_seconds()))
+            .replace("{{DIALOGUE_WORDS}}", str(dialogue_words(config)))
+            .replace("{{DIALOGUE_ADAPTATION}}", DIALOGUE_ADAPTATION))
 
 
 def _deep_merge(base: dict, override: dict) -> dict:
@@ -277,23 +307,6 @@ def load_prompts(style: str = 'vertical_9_16_microdrama') -> tuple[dict, dict]:
 
     logger.info(f"📂 Loading prompts from {style_dir}/")
 
-    # Load base prompts through the style's `extends` chain
-    names = prompt_names(style)
-    prompts = {}
-    for name in names:
-        text = resolve_style_file(style, name)
-        if text is None:
-            logger.debug(f"  {name}.md not in {style_dir.name}/ (expected from custom_prompts/)")
-        prompts[name] = _substitute(text or "")
-
-    # Apply custom_prompts/ overrides (complete replacement per file)
-    if CUSTOM_PROMPTS_DIR.exists():
-        for name in names:
-            override_path = CUSTOM_PROMPTS_DIR / f"{name}.md"
-            if override_path.exists():
-                logger.info(f"  📝 Override: {name}.md from custom_prompts/")
-                prompts[name] = _substitute(override_path.read_text(encoding='utf-8'))
-
     config = resolve_style_config(style)
     if not config:
         logger.warning(f"  ⚠️  config.json not found in {style_dir}, using defaults")
@@ -306,6 +319,24 @@ def load_prompts(style: str = 'vertical_9_16_microdrama') -> tuple[dict, dict]:
         logger.info("  📝 Override: config.json from custom_prompts/")
         config = _deep_merge(config, custom_config)
 
+    # Load base prompts through the style's `extends` chain
+    names = prompt_names(style)
+    prompts = {}
+    for name in names:
+        text = resolve_style_file(style, name)
+        if text is None:
+            logger.debug(f"  {name}.md not in {style_dir.name}/ (expected from custom_prompts/)")
+        prompts[name] = _substitute(text or "", config)
+
+    # Apply custom_prompts/ overrides (complete replacement per file)
+    if CUSTOM_PROMPTS_DIR.exists():
+        for name in names:
+            override_path = CUSTOM_PROMPTS_DIR / f"{name}.md"
+            if override_path.exists():
+                logger.info(f"  📝 Override: {name}.md from custom_prompts/")
+                prompts[name] = _substitute(override_path.read_text(encoding='utf-8'), config)
+
+    prompts['screenplay'] += spirit_block(prompts.get('screenwriter_guide', ''))  # every screenwriting call's system
     _apply_env_overrides(config)
     return prompts, config
 
@@ -388,6 +419,37 @@ def scene_setting(scene: dict | None) -> str:
     what = f"This scene is {DETOUR_KINDS[kind]}. " if kind else ''
     return (f"SCENE SETTING — {what}{setting or 'The book setting, at that time.'} It overrides the book setting for "
             "era, place, dress, hair, technology and the rules of reality; everyone appears in their look of that time.")
+
+
+MEDIA = ('air', 'water', 'vacuum')  # an Outdoor place's medium (casting); with `ground`, its terrain
+
+# under water there is no sun line (blocking.sun_line): this is the light instead
+_WATER_LIGHT = (" No sunlight: light is only what the scene names (floodlights, bioluminescence), fading with distance "
+                "into the water's colour, particles hanging in every beam.")
+_MOTION = {
+    (False, 'vacuum'): "Open space: no gravity, no up or down. People and objects drift with full inertia, keep "
+                       "turning once turned and stop only by grabbing or pushing off something or by thrusters; loose "
+                       "cloth, cables and hair stay where they float.",
+    (True, 'vacuum'): "An airless low-gravity surface: slow, high, bounding steps; dust flies in clean arcs and drops "
+                      "without drifting; no wind moves anything.",
+    (False, 'water'): "Open water, no bottom in sight: people and craft hang and drift, buoyant; drag slows every move, "
+                      "hair and cloth float and sway, bubbles rise from breath." + _WATER_LIGHT,
+    (True, 'water'): "Under water on the bottom: drag slows every move, hair and cloth float and sway, bubbles rise "
+                     "from breath and vents; a step lifts silt that hangs in the water." + _WATER_LIGHT,
+    (False, 'air'): "Nothing underfoot: people and craft fly or fall through the air; nobody stands.",
+}
+_SOUND = {
+    'vacuum': "Vacuum carries no sound: outside a hull or helmet nothing is heard; only what a helmet or cabin carries "
+              "— breath, suit hum, radio voices, a knock felt through a hull touched.",
+    'water': "Under water: every sound muffled and low; sonar pings, hull creaks, breathing gear and bubbles carry; no "
+             "airborne sound.",
+}
+
+
+def place_physics(ground: bool = True, medium: str = 'air') -> tuple[str, str]:
+    """(motion, sound) rules of a place's terrain for panel renders, Pass 3 and video prompts; ('', '') on ground in
+    air, a street's: the video prompt's grounded PHYSICS RULES stand."""
+    return _MOTION.get((bool(ground), medium), ''), _SOUND.get(medium, '')
 
 
 def scene_arc(scene: dict | None) -> str:

@@ -5,6 +5,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+import requests
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from lib.llm.base import JSON_ATTEMPTS, reask_on_bad_json
@@ -31,6 +33,56 @@ class ReaskTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             reask_on_bad_json(call, "m")
         self.assertEqual(call.call_count, 1)
+
+
+
+def _reply(finish: str, reasoning: int, content: str = '{"a": 1}') -> dict:
+    return {"model": "m", "choices": [{"finish_reason": finish, "message": {"content": content}}],
+            "usage": {"completion_tokens_details": {"reasoning_tokens": reasoning}}}
+
+
+class OverthoughtTest(unittest.TestCase):
+    """A reply cut off after the model thought past its cap is asked again with the overspend added."""
+
+    def _post(self, *replies):
+        llm = OpenRouterLLM(api_key="k", text_model="m", image_model="i")
+        post = mock.patch.object(llm, "_post_openrouter", side_effect=list(replies)).start()
+        self.addCleanup(mock.patch.stopall)
+        return llm, post
+
+    def test_cut_off_past_the_cap_asks_again_with_the_overspend(self):
+        # gemini-4-hydrogen, 2026-12-09: 12k reply + 4k cap, thought 9850 and cut the JSON off
+        llm, post = self._post(_reply("length", 9850, '{"time": {"cues": ['), _reply("stop", 9000))
+        self.assertEqual(llm.make_json("p", max_tokens=12_000, reasoning_tokens=4_000), {"a": 1})
+        self.assertEqual([c.args[0]["max_tokens"] for c in post.call_args_list], [16_000, 16_000 + 5_850])
+
+    def test_cut_off_within_the_cap_is_a_loop_not_retried_here(self):
+        llm, post = self._post(_reply("length", 3_000, "{"), _reply("stop", 3_000))
+        self.assertEqual(llm.make_json("p", max_tokens=12_000, reasoning_tokens=4_000), {"a": 1})
+        self.assertEqual([c.args[0]["max_tokens"] for c in post.call_args_list], [16_000, 16_000])
+
+    def test_whole_or_uncapped_replies_are_sent_once(self):
+        llm, post = self._post(_reply("stop", 9_850), _reply("length", 9_850))
+        self.assertEqual(llm.make_text("p", max_tokens=12_000, reasoning_tokens=4_000), '{"a": 1}')
+        self.assertEqual(llm.make_text("p", max_tokens=12_000), '{"a": 1}')
+        self.assertEqual(post.call_count, 2)
+
+    def test_make_text_retries_too(self):  # logic goes through make_text
+        llm, post = self._post(_reply("length", 10_000, "cut"), _reply("stop", 10_000, "whole"))
+        self.assertEqual(llm.make_text("p", max_tokens=32_000, reasoning_tokens=8_000), "whole")
+        self.assertEqual(post.call_args_list[1].args[0]["max_tokens"], 42_000)
+
+
+    def test_a_refused_budget_keeps_the_cut_off_reply_for_the_reask(self):
+        refused = requests.HTTPError("400", response=mock.Mock(status_code=400))
+        llm, post = self._post(_reply("length", 40_000, "{"), refused, _reply("stop", 3_000))
+        self.assertEqual(llm.make_json("p", max_tokens=32_000, reasoning_tokens=8_000), {"a": 1})
+        self.assertEqual(post.call_count, 3)
+
+    def test_other_http_errors_still_raise(self):
+        llm, _ = self._post(_reply("length", 9_850, "{"), requests.HTTPError("403", response=mock.Mock(status_code=403)))
+        with self.assertRaises(requests.HTTPError):
+            llm.make_text("p", max_tokens=12_000, reasoning_tokens=4_000)
 
 
 if __name__ == "__main__":

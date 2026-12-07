@@ -26,7 +26,7 @@ After editing, each panel ≈ 3s of screen time. Total series duration: __ARC_DU
 
 ## SCENE STRUCTURE
 
-Each episode contains 1–3 scenes. A scene is a single location/action unit with its own `panel_count`.
+Each episode contains 1–3 scenes. A scene is a single environment/action unit (one place, or the places of one environment: see SETTING AND DETOURS) with its own `panel_count`.
 
 Assign `panel_count` per scene based on dramatic pacing:
 
@@ -142,7 +142,8 @@ Record chosen type in hook_type: cliffhanger/response_freeze, cliffhanger/revela
 ## GOLDEN RULES OF TEXT
 
 * **Show, Don't Tell:** Instead of "he got angry," write: "Gelsen grips the glass so hard his knuckles turn white. A crack creeps across the glass."
-* **Bullet Dialogue:** ≤8 words per line. Staccato. Subtext-laden. Cut before resolution.
+* **Bullet Dialogue:** ≤{{DIALOGUE_WORDS}} words per line. Staccato. Subtext-laden. Cut before resolution.
+* **Spoken lines come from the source:** a DIALOGUE SEED is a line `rewritten_condensed_narrative` keeps, whole, never a cut fragment of it. No line in the source: `— silence —` or `VO: [inner monologue]`.
 * **Dialogue Exchange Rule — confrontation zones (confrontation_build through cliffhanger):**
   When the source contains a multi-turn exchange (A: challenge → B: response → A: counter), the DIALOGUE SEED must capture BOTH sides of each turn, not just the initiating line. A seed that shows only one side produces a panel where the question hangs unanswered on screen — broken dialogue the viewer reads as a production error.
   Format for exchange seeds: `A: "line" / B: "line"` — the scene generator will assign the right face CU for each.
@@ -190,20 +191,20 @@ CHARACTER STATE LEDGER:
 ## RESPONSE STRUCTURE
 
 1. Quote raw narrative text verbatim for context — do not shorten. Store in `raw_narrative`.
-1b. Write `rewritten_condensed_narrative`: rewrite the episode's source text as a tight, unbroken dramatic script — every spoken line verbatim, every physical beat in chronological sequence, no narrative ellipses, no author commentary. This is the dialogue and action coverage contract: every line and beat here MUST appear in the generated panels. Write in the SAME language as the source text — do NOT translate.
+1b. Write `rewritten_condensed_narrative`: rewrite the episode's source text as a tight, unbroken dramatic script — every spoken line the film keeps ({{DIALOGUE_ADAPTATION}}), every physical beat in chronological sequence, no narrative ellipses, no author commentary. This is the dialogue and action coverage contract: every line and beat here MUST appear in the generated panels. Write in the SAME language as the source text — do NOT translate.
 2. Screenplay instructions drive AI image generation and animation. Be very direct and verbose.
 3. Mark hook_type for: cold_open, verbal_hook, emotional_capture, tension_peak (intermediate), cliffhanger (final) panels.
 4. In each scene, P⌈N×0.78⌉ is the pivot panel (e.g. P7 for N=9, P5 for N=6, P10 for N=12): ECU reaction shot, no dialogue, voiceover MANDATORY 4–5 words, duration 3–4s.
 5. **visual_continuity_rules** — use the mandatory structured format defined in the Continuity section above. Fill ALL sections: ACTIVE LIGHTING / CHARACTER POSITIONS / SPATIAL SETUP / ACTIVE PROPS / STATE CHANGES THIS EPISODE / MOTIF / INFORMATION STATE / RELATIONSHIP STATE / COMMITMENT STATE / PROP STATE LEDGER / CHARACTER STATE LEDGER. Write "none" only if genuinely empty.
 6. **active_questions** — fill all five fields: macro (series-long question, unchanged), episode (question raised/escalated this episode), scene (immediate question driving viewer through), planted_this_episode (new seed for future payoff, empty string if none), answered_this_episode ('none' if not applicable). At least one question must remain open at episode end. Macro must not be answered until the final episode.
 7. Every episode except the last ends on tension_peak. The last episode ends on cliffhanger.
+8. **episode_type and pov_character:** Set `episode_type: "pov"` for all episodes. Set `pov_character` to the ref name of the character whose perspective the episode follows, never empty. Do not use `arc_open`/`arc_mid`/`arc_close` or multi-POV types — this style is single-POV throughout.
+9. SCREENPLAY_INSTRUCTIONS FORMAT SPEC — mandatory for all episodes. (Transition episodes: visual rhyme and sonic texture only — no per-panel structure needed.)
 10. **background_activity** — REQUIRED for every scene; always output all four fields. Make an explicit decision: set `density="none"` for private/empty locations (apartment at night, interrogation room, abandoned warehouse, after-hours office); set density to any other value for public/semi-public spaces (café, bank, office floor, restaurant, street, waiting room).
     - `crowd_type`: who populates the background (e.g. "café patrons at nearby tables, a barista behind the counter"); empty string when density="none"
     - `density`: "none" | "sparse" (1–2 visible) | "moderate" (3–5) | "busy" (active crowd) | "crowded" (packed)
     - `movement`: ambient motion arc, e.g. "slow drift, occasional order placed, low murmur"; empty string when density="none"
     - `focal_plane`: depth/focus hint, e.g. "mid-to-far ground, soft focus"; empty string when density="none"
-8. **episode_type and pov_character:** Set `episode_type: "pov"` for all episodes. Set `pov_character: ""`. Do not use `arc_open`/`arc_mid`/`arc_close` or multi-POV types — this style is single-POV throughout.
-9. SCREENPLAY_INSTRUCTIONS FORMAT SPEC — mandatory for all episodes. (Transition episodes: visual rhyme and sonic texture only — no per-panel structure needed.)
 
 FORBIDDEN in scene_instructions: shorthand codes. These communicate nothing to the scene generator and produce panels that fail QA:
   ✗ Beat labels without content: "first_escalation", "rising_action", "pivot", "tension_peak"
@@ -234,7 +235,7 @@ P1 [hook_type | SCALE | LOCATION]:
   EMOTION: [physics of the primary face — micro-expression, not a label; e.g. "jaw set, lips compressed, eyes tracking her hands not her face"]
   STAKE OBJECT: [one prop or environmental detail that carries the scene's subtext]
   STATE: [what changes from visual_start to visual_end — dramatic meaning, not the action]
-  DIALOGUE SEED: [the ≤8-word line, or "— silence —", or "VO: [inner monologue 4–5 words]"]
+  DIALOGUE SEED: [the source's own ≤{{DIALOGUE_WORDS}}-word line, or "— silence —", or "VO: [inner monologue 4–5 words]"]
   THREAD→P[N+1]: [required when STATE describes an action started but not completed within this panel — one sentence: what the next panel's visual_start must open on to resolve this thread. Omit when action resolves within this panel's motion_prompt.]
 
 P⌈N×0.78⌉ [pivot | ECU | LOCATION]:  ← e.g. P7 for N=9, P5 for N=6, P10 for N=12

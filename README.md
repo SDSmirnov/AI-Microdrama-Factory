@@ -6,6 +6,24 @@
 INPUT(Story.TXT) | OUTPUT(Movie.MP4)
 ```
 
+## Show, don't tell
+
+<img width="500" alt="00-view-scenes" src="https://github.com/user-attachments/assets/ceb25fd7-2ece-48d9-bd35-8b8c7d7a1b56" />
+<img width="500" alt="01-view-3d-blocking" src="https://github.com/user-attachments/assets/dab94c53-e7e6-413d-99d4-00d62c5decea" />
+<img width="500" alt="02-view-casting-rooms" src="https://github.com/user-attachments/assets/f941a2bc-745b-4866-87fd-d48b485f9ed3" />
+<img width="500" alt="04-view-casting-variants" src="https://github.com/user-attachments/assets/071a3f10-6d42-4797-bec1-481cb24a0ac9" />
+
+## Demo "Digital Doppelganger" (9:16) & "Terracota Crab" (16:9)
+
+
+https://github.com/user-attachments/assets/ced53825-0c5b-46dd-8854-505efd2720aa
+
+
+
+https://github.com/user-attachments/assets/fa2bb572-fdfe-4779-aed9-e3565eb43ae5
+
+
+
 ## ACHTUNG / DISCLAIMER
 
 WARNING DISCLAIMER #1: This is an experimental pipeline, not a magic "Make me an Oscar-winning movie while I drink my coffee" red button. Be prepared for manual edits, re-generations, and unexpected API costs.

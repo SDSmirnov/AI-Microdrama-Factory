@@ -9,7 +9,7 @@ from lib.studio.artist.view_geometry import (
     _VIEW_CAMERA, _VIEW_FACING_WALL, _VIEW_POSITION_LABEL, view_camera,
     _is_wall_camera, _project_image_x, _view_hfov, _view_rig,
 )
-from lib.studio.room_geometry import resolve_room_height_m
+from lib.studio.room_geometry import CAMERA_HEIGHT_M, entrance_floor_m, resolve_room_height_m
 
 logger = logging.getLogger(__name__)
 
@@ -155,6 +155,11 @@ def _anchor_visibility_block(anchor_points: dict, view_suffix: str, camera_ancho
         'CAMERA SETUP:',
         f"  Position: room_x={cx:.2f}, room_y={cy:.2f}{pos_m}  — {'this shot camera' if camera_xy else pos_label}",
         f'  Facing:   {facing}',
+        *([f'  Height:   the entrance opens {sill:.1f} m above the floor; the camera stands in it at eye level, '
+           f'{sill + CAMERA_HEIGHT_M:.1f} m up, looking DOWN into the place below: the floor lies far beneath the lens, and stairs '
+           'that reach the entrance run DOWN from it, never up']
+          if (sill := entrance_floor_m(anchor_points) if view_suffix == 'View-From-Entrance' and not camera_xy else 0.0)
+          else []),
         *([] if camera_xy else [f'  H-FOV:    ~{hfov:.0f}°']),
         *([f'  Cut:      the room is cut {camera_inset_m:.1f} m inside the camera wall — that wall '
            'and everything before the cut are hidden; depth 0 is the cut']

@@ -14,7 +14,7 @@ from lib.studio.screenwriter.episodes import (
     analyze_episodes_master,
 )
 from lib.studio.screenwriter.renumber import renumber
-from lib.studio.screenwriter import reversal
+from lib.studio.screenwriter import cast, reversal
 from lib.studio.screenwriter.reversal import apply_reversal_pass
 from lib.studio.screenwriter.scenes import analyze_scenes_for_episode
 
@@ -220,22 +220,33 @@ def run_scenes_pipeline(
 # Scene merge / upsert
 # ---------------------------------------------------------------------------
 def merge_scenes(old_metadata: dict, new_scenes: list, new_ep_ids: set, output_dir: Path,
-                 rewritten: set | None = None) -> list:
+                 rewritten: set | None = None, refs: dict | None = None) -> list:
     """Upsert new_scenes (the whole of episodes new_ep_ids) into old_metadata['scenes'], renumbered in story
     order: files of kept scenes follow their new id. Old files of the `rewritten` episodes (default: all of
     new_ep_ids) are set aside; an episode re-read from its checkpoint, or only re-reversed, keeps them."""
     old_scenes = old_metadata.get('scenes', [])
     kept = sorted((s for s in old_scenes if s.get('episode_id') not in new_ep_ids), key=lambda s: s['scene_id'])
     return steady_voices(renumber(old_scenes, kept + list(new_scenes), output_dir,
-                                  fresh=new_ep_ids if rewritten is None else rewritten))
+                                  fresh=new_ep_ids if rewritten is None else rewritten), refs)
 
 
 _GENDER_TAG = re.compile(r'\((?:(м)(?:уж\w*)?|(ж)(?:ен\w*)?|(m)(?:ale)?|(f)(?:emale)?)\.?\)(?=\s*:)', re.I)
 
 
-def steady_voices(scenes: list) -> list:
-    """One voice per character across episodes, written apart: their first voiceover gender and age stay, and
-    dialogue gender tags ('(муж.)', '(male)') shrink to one letter."""
+_REF_VOICE = re.compile(r'^\s*(male|female)\b\W*(\d{1,3})\b', re.I)
+
+
+def ref_voice(info: dict | None) -> dict:
+    """{'gender', 'age'} a character ref's `voice` opens with ('male, 34, calm baritone…'); {} without one."""
+    m = _REF_VOICE.match(str((info or {}).get('voice') or ''))
+    return {'gender': m[1].lower(), 'age': m[2]} if m else {}
+
+
+def steady_voices(scenes: list, refs: dict | None = None) -> list:
+    """One voice per character across episodes, written apart: the ref's own voice (gender, age) when it states one,
+    else their first voiceover gender and age stay; a nick and a ref name of one person are one voice (CRAB: Lin was
+    21 as 'Lin Wei-min' and 24 as 'L-N-Vey-M-N', the 26-year-old Chen 28 and then 48). Dialogue gender tags
+    ('(муж.)', '(male)') shrink to one letter."""
     first: dict[str, dict] = {}
     for scene in scenes:
         for panel in scene.get('panels', []):
@@ -243,9 +254,15 @@ def steady_voices(scenes: list) -> list:
                 panel['dialogue'] = _GENDER_TAG.sub(lambda m: f'({next(filter(None, m.groups())).lower()})',
                                                     panel['dialogue'])
             voice = panel.get('voiceover_settings') or {}
+            if not (actor := voice.get('actor')):
+                continue
+            key = (cast.person(actor, refs) if refs else None) or actor
+            if refs and (own := ref_voice(refs.get(key))):
+                voice.update(own)  # the cast voice wins, placeholders included: the video prompt reads them
+                continue
             # the schema requires every field, so a panel without voiceover carries placeholders, not a voice
-            if (panel.get('voiceover') or '').strip() and (actor := voice.get('actor')):
-                voice.update(first.setdefault(actor, {k: voice[k] for k in ('gender', 'age') if voice.get(k)}))
+            if (panel.get('voiceover') or '').strip():
+                voice.update(first.setdefault(key, {k: voice[k] for k in ('gender', 'age') if voice.get(k)}))
     return scenes
 
 

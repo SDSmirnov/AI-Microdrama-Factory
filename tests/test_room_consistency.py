@@ -3,6 +3,7 @@ import io
 import json
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -250,9 +251,8 @@ class QaLoopTests(_ProjectMixin, unittest.TestCase):
         data = json.loads(self.vte_json.read_text())
         data['qa_corrections'] = ['Stale fix A.', 'Stale fix B.']
         self.vte_json.write_text(json.dumps(data))
-        llm = SameScoreLLM([
-            _qa(6, regeneration_prompt='Fix one.'), _qa(6),
-            _qa(6, regeneration_prompt='Fix two.'), _qa(6),
+        llm = SameScoreLLM([  # the better re-render replaces the live PNG; its verdict asks for fix two
+            _qa(6, regeneration_prompt='Fix one.'), _qa(7, regeneration_prompt='Fix two.'), _qa(7),
         ])
         room_qa.run_view_qa_loop(
             self.project, llm, self.vte, config={}, threshold=9,
@@ -293,11 +293,66 @@ class QaLoopTests(_ProjectMixin, unittest.TestCase):
             self.project, llm, self.vte, config={}, threshold=9,
             max_attempts=2, edit_attempts=0,
         )
-        self.assertEqual(summary['status'], 'failed')
+        self.assertEqual((summary['status'], summary['warnings']), ('accepted', ['stop_after_max_attempts']))
         self.assertEqual(self.vte_png.read_bytes(), before)
         data = json.loads(self.vte_json.read_text())
-        self.assertEqual(data['qa']['status'], 'failed')
+        self.assertEqual((data['qa']['status'], data['qa']['warnings']), ('accepted', ['stop_after_max_attempts']))
         self.assertTrue(data['qa_corrections'])
+
+    def test_an_accepted_view_is_not_rejudged_until_its_image_changes(self):
+        """room-views judged a view that had spent its attempts again on every run, three attempts at a time."""
+        class SameScoreLLM(FakeQA):
+            def make_image(self, prompt, refs=None, **kwargs):
+                return _png_bytes((99, 99, 99))
+
+        room_qa.run_view_qa_loop(self.project, SameScoreLLM([_qa(6)] * 9), self.vte, config={}, threshold=9,
+                                 max_attempts=2, edit_attempts=0)
+        idle = FakeQA([])
+        summary = room_qa.run_view_qa_loop(self.project, idle, self.vte, config={}, threshold=9, max_attempts=2)
+        self.assertEqual((summary['status'], idle.prompts), ('accepted', []))
+        self.vte_png.write_bytes(_png_bytes((1, 2, 3)))  # re-rendered (FORCE=1): judged afresh
+        changed = FakeQA([_qa(10)])
+        self.assertEqual(room_qa.run_view_qa_loop(self.project, changed, self.vte, config={}, threshold=9)['status'],
+                         'passed')
+        self.assertEqual(json.loads(self.vte_json.read_text())['qa']['warnings'], [])
+
+    def test_a_failed_record_from_before_accepted_is_settled_while_its_png_is_untouched(self):
+        data = json.loads(self.vte_json.read_text())
+        data['qa'] = {'status': 'failed', 'attempts': 3, 'updated_at': '2099-01-01T00:00:00+00:00'}
+        self.vte_json.write_text(json.dumps(data))
+        idle = FakeQA([])
+        self.assertEqual(room_qa.run_view_qa_loop(self.project, idle, self.vte, config={}, threshold=9)['status'],
+                         'accepted')
+        qa = json.loads(self.vte_json.read_text())['qa']
+        self.assertEqual((qa['status'], qa['warnings'], idle.prompts), ('accepted', ['stop_after_max_attempts'], []))
+        self.assertIn('png_sha256', qa)
+        data['qa']['updated_at'] = '2001-01-01T00:00:00+00:00'  # the PNG changed after that QA: judged again
+        self.vte_json.write_text(json.dumps(data))
+        fresh = FakeQA([_qa(10)])
+        room_qa.run_view_qa_loop(self.project, fresh, self.vte, config={}, threshold=9)
+        self.assertEqual(len(fresh.prompts), 1)
+
+    def test_an_unchanged_live_image_is_judged_once(self):
+        """Judging the same PNG again each attempt only drew another score (a corridor: 8, then 6)."""
+        class WorseLLM(FakeQA):
+            def make_image(self, prompt, refs=None, **kwargs):
+                return _png_bytes((99, 99, 99))
+
+        llm = WorseLLM([_qa(6, regeneration_prompt='Fix.'), _qa(5), _qa(5), _qa(5)])
+        room_qa.run_view_qa_loop(self.project, llm, self.vte, config={}, threshold=9, max_attempts=3, edit_attempts=0)
+        self.assertEqual(len(llm.prompts), 3)  # the live once, two re-renders; never the live again
+
+    def test_a_view_down_a_long_room_is_judged_by_wall_order(self):
+        anchors = {'anchor_points': {'room_m': [2, 9]}}
+        self.write_view(self.vfe, (10, 10, 10), **anchors)
+        llm = FakeQA([_qa(10)])
+        room_qa.run_view_qa_loop(self.project, llm, self.vte, config={}, threshold=9)
+        self.assertIn('LONG SPACE', llm.prompts[0])
+        self.write_view(self.vfe, (10, 10, 10), anchor_points={'room_m': [5, 6]})
+        self.vte_png.write_bytes(_png_bytes((5, 5, 5)))
+        square = FakeQA([_qa(10)])
+        room_qa.run_view_qa_loop(self.project, square, self.vte, config={}, threshold=9)
+        self.assertNotIn('LONG SPACE', square.prompts[0])
 
     def test_accept_persists_without_rendering(self):
         llm = FakeQA([_qa(9)])
@@ -395,6 +450,28 @@ class OrchestrationTests(_ProjectMixin, unittest.TestCase):
         room_qa.run_room_views(self.project, llm, {}, rooms=[self.base], use_sketches=False,
                                pass_threshold=9, max_attempts=1, views='used')
         self.assertEqual(self._derived_pngs(), set())
+
+    def test_rooms_run_in_parallel_and_one_crash_spares_the_others(self):
+        """Truth views of different rooms are rendered and judged at once (AI_IMAGE_CONCURRENCY); a room whose QA
+        raises is reported crashed and stops its own chain only."""
+        anchors = {'room_m': [4.0, 6.0], 'objects': [], 'zones': []}
+        self.write_view('Vault-View-From-Entrance', (10, 10, 10), size=(40, 30), anchor_points=anchors)
+        self.write_view('Vault-View-To-Entrance', (20, 20, 20), size=(40, 30))
+        both_vfe = threading.Barrier(2, timeout=5)
+
+        def qa_loop(project, llm, view_name, **kw):
+            if view_name.endswith('View-From-Entrance'):
+                both_vfe.wait()  # both rooms' VFE in flight at once, or the barrier times out
+                if view_name.startswith('Vault'):
+                    raise RuntimeError('provider error')
+            return {'view': view_name, 'status': 'passed'}
+
+        with mock.patch.object(room_qa, 'run_view_qa_loop', qa_loop), self.assertLogs('lib.studio.room_qa', 'ERROR'):
+            summary = room_qa.run_room_views(self.project, self.ImageLLM([]), {}, rooms=[self.base, 'Vault'],
+                                             use_sketches=False, pass_threshold=9, max_attempts=1)
+        self.assertEqual(summary['rooms']['Vault']['error'], 'crashed')
+        self.assertEqual(summary['passed_vte'], [self.base])
+        self.assertEqual(self._derived_pngs(), set(room_qa.DERIVED_SUFFIXES))
 
     def test_unverified_vte_blocks_derived_views(self):
         # VFE passes; max_attempts=1: a failing VTE score never gets a render/retry.

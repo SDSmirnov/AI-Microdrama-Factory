@@ -101,7 +101,7 @@ def cmd_screenplay(args):
     incomplete, fresh = data.pop('incomplete_episodes', []), set(data.pop('fresh_episodes', []))
     meta_path = project.output_dir / "animation_metadata.json"
     data['scenes'] = steady_voices(renumber(_read_metadata(meta_path).get('scenes', []), data['scenes'],
-                                            project.output_dir, fresh))
+                                            project.output_dir, fresh), project.character_info)
     data.setdefault('config', config)
     atomic_write(meta_path, json.dumps(data, ensure_ascii=False, indent=2))
     for scene in data['scenes']:
@@ -153,7 +153,8 @@ def cmd_scenes(args):
     logger.info(f"\n✅ Done. {len(all_scenes)} scene(s) processed.")
     if all_scenes:
         new_ep_ids = {s.get('episode_id') for s in all_scenes if s.get('episode_id')}
-        metadata['scenes'] = merge_scenes(metadata, all_scenes, new_ep_ids, project.output_dir, rewritten=fresh)
+        metadata['scenes'] = merge_scenes(metadata, all_scenes, new_ep_ids, project.output_dir, rewritten=fresh,
+                                         refs=project.character_info)
         metadata.setdefault('config', config)
         atomic_write(meta_path, json.dumps(metadata, ensure_ascii=False, indent=2))
         logger.info(f"✅ animation_metadata.json updated: {len(metadata['scenes'])} total scene(s)")
@@ -299,13 +300,16 @@ def cmd_suno_prompt(args):
         sys.exit(1)
 
     episodes_raw = episodes_path.read_text(encoding='utf-8')
+    meta_path = project.output_dir / "animation_metadata.json"
+    scenes = json.loads(meta_path.read_text(encoding='utf-8'))['scenes'] if meta_path.exists() else []
+    seconds = sum(p.get('duration') or 0 for s in scenes for p in s['panels']) or 90
 
-    prompt = f"""Need single Suno Instrumental prompt for this episode, for full 90 seconds.
+    prompt = f"""Need single Suno Instrumental prompt for this episode, for full {seconds:g} seconds.
 {episodes_raw}
 
 Generate ONE Suno AI music prompt (instrumental only, no vocals) that:
 - Fits the overall tone, locations, and emotional arc of the full episode
-- Is 90 seconds long (specify tempo, structure, and dynamic arc)
+- Is {seconds:g} seconds long (specify tempo, structure, and dynamic arc)
 - Uses Suno-compatible style tags: genre, instruments, mood, tempo, energy progression
 - Starts with a hook, builds through the episode, ends with a resolution or cliffhanger sting
 - Is concise: 1-3 sentences or a comma-separated tag list that Suno understands
@@ -365,7 +369,8 @@ def cmd_reverse_refine(args):
     metadata = _read_metadata(meta_path)
 
     new_ep_ids = {s.get('episode_id') for s in all_scenes if s.get('episode_id')}
-    metadata['scenes'] = merge_scenes(metadata, all_scenes, new_ep_ids, project.output_dir, rewritten=set())
+    metadata['scenes'] = merge_scenes(metadata, all_scenes, new_ep_ids, project.output_dir, rewritten=set(),
+                                         refs=project.character_info)
     metadata.setdefault('config', config)
     atomic_write(meta_path, json.dumps(metadata, ensure_ascii=False, indent=2))
     logger.info(f"✅ animation_metadata.json updated: {len(metadata['scenes'])} total scene(s)")

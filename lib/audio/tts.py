@@ -9,6 +9,7 @@ import logging
 import os
 from pathlib import Path
 
+from lib.core.utils import cue_words, delivery
 from lib.llm.gemini import GeminiLLM
 
 logger = logging.getLogger(__name__)
@@ -120,7 +121,15 @@ def generate_speech(
 
     voice_map: override the default VOICE_MAP (e.g. pass OPENROUTER_VOICE_MAP
                when using OpenRouterLLM).  If None, VOICE_MAP is used.
+    Written laughter and stage marks ('Ha! ha! ha!', '(смеётся)') are read aloud as words: they leave the text
+    and join the tone (`utils.delivery`); a line of nothing else has no words to speak and returns False.
     """
+    text, cues = delivery(text)
+    if not text:
+        logger.warning("TTS: no words to speak, only %s", ", ".join(cues) or "an empty line")
+        return False
+    if cues:
+        tone = ", ".join(filter(None, [tone if tone and tone != "neutral" else "", cue_words(cues)]))
     if llm is None:
         llm = _default_llm(api_key)
 

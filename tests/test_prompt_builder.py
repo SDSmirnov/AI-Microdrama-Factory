@@ -16,7 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from lib.animation.refs import RefBite
 from lib.animation.prompt_builder import (
-    POSITIVE_PHOTO_LOCKS, VoiceBite, build_video_prompt, detect_pov_character,
+    POSITIVE_PHOTO_LOCKS, SFX_ONLY, VoiceBite, build_video_prompt, detect_pov_character,
 )
 
 
@@ -151,8 +151,8 @@ class AudioTests(unittest.TestCase):
                                     _bites(), [], 6)
         audio = prompt.split("AUDIO:")[1].split("POSITIVE LOCKS:")[0]
         self.assertIn("Reporter: This is the wedding of the year!", audio)
-        self.assertIn("SFX only", prompt)
-        self.assertIn("No music", prompt)
+        self.assertTrue(prompt.startswith(SFX_ONLY))
+        self.assertNotIn("No music", audio)  # said once, at the top
         self.assertIn("1 second of silence", prompt)
         self.assertIn("no ad-libs in any language", prompt)
 
@@ -196,6 +196,39 @@ class AudioTests(unittest.TestCase):
     def test_no_dialogue_no_speaker_lock(self):
         prompt = build_video_prompt(_panel(dialogue="", voiceover=""), _bites(), [], 6)
         self.assertNotIn("Exactly", prompt)
+
+    def test_laughter_becomes_a_delivery_cue(self):
+        """Amontillado: 'Ha! ha! ha! — he! he! he!' was spoken as the words 'he, he'."""
+        prompt = build_video_prompt(_panel(dialogue="Groom (m): Ha! ha! ha! — he! he! he! — a capital joke."),
+                                    _bites(), [], 6)
+        audio = prompt.split("AUDIO:")[1].split("POSITIVE LOCKS:")[0]
+        self.assertIn("Groom (m), laughing, chuckling: a capital joke.", audio)
+        self.assertNotIn("he!", audio)
+        self.assertIn("Exactly 1 person speaks in this clip (Groom)", prompt)
+
+    def test_laughter_only_line_is_no_speech_for_the_locks(self):
+        prompt = build_video_prompt(_panel(dialogue="Groom (m): Ha! ha! ha!"), _bites(), [], 6)
+        audio = prompt.split("AUDIO:")[1].split("POSITIVE LOCKS:")[0]
+        locks = prompt.split("POSITIVE LOCKS:")[1]
+        self.assertIn("Groom (m), non-verbal only, no words: laughs", audio)
+        self.assertNotIn("1 second of silence", audio)
+        self.assertNotIn("Speaker-count lock", locks)
+        self.assertIn("Silence lock: nobody speaks", locks)
+        self.assertIn("Only exception: Groom makes the non-verbal sounds in AUDIO, without words.", locks)
+
+    def test_laughter_only_beside_a_speaker_is_excepted_from_the_speaker_lock(self):
+        prompt = build_video_prompt(_panel(dialogue="Reporter (f): (смеётся) Хватит.\nGroom (m): Ха-ха-ха!"),
+                                    _bites(), [], 6)
+        self.assertIn("Reporter (f), смеётся: Хватит.", prompt)
+        self.assertIn("Exactly 1 person speaks in this clip (Reporter)", prompt)
+        self.assertIn("Only exception: Groom makes", prompt)
+
+    def test_off_screen_laughter_only_takes_no_lip_lock(self):
+        voices = [VoiceBite("", "Groom", "", "off_screen", descriptor="male voice, off-screen")]
+        prompt = build_video_prompt(_panel(dialogue="Groom (m): Ha! ha!"), _bites(), voices, 6)
+        self.assertIn("OFF-SCREEN, lips in frame do not move: Groom, non-verbal only, no words: laughs", prompt)
+        self.assertNotIn("Lip lock", prompt)
+        self.assertIn("Silence lock", prompt)
 
 
 class PositiveLocksTests(unittest.TestCase):

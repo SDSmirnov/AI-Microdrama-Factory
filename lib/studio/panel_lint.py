@@ -2,12 +2,11 @@
 import re
 from collections.abc import Callable
 
-from lib.core.prompts import CAR_SEATED, video_max_seconds
+from lib.core.prompts import CAR_SEATED, DIALOGUE_WORDS, dialogue_words, video_max_seconds
 from lib.core.utils import speaker_lines
-from lib.studio.ledger import Issue
+from lib.studio.ledger import Issue, area_of, environment_kind, scene_places
 
 VOICE_CHARS_PER_SEC = 24  # screenplay.md VOICE BUDGET
-DIALOGUE_WORDS = 8  # screenplay.md DIALOGUE IS PERFORMANCE: ≤8 words per line
 # the styles' hard caps (pass1_architecture.md) and the schema's duration description: a 7 s cold open, a 13 s
 # verbal hook and an 8 s pivot (Doppelganger S1) held a monologue the clip could not
 HOOK_MAX_SECONDS = {'cold_open': 4, 'verbal_hook': 4, 'pivot': 4}
@@ -30,6 +29,9 @@ _POSTURE_DONE = re.compile(rf'{_POSTURE.pattern}|\b(?:seated|kneeling|crouching|
 # below an ECU's frame: the video model pulls back to show them
 _BELOW_CHIN = re.compile(r'\b(?:shoulders?|arms?|hands?|fingers?|knuckles?|wrists?|elbows?|chest|ribcage|ribs|torso'
                          r'|waist|hips?|legs?|knees?|feet|foot|weight\s+(?:shifts?|transfers?))\b', re.I)
+_FACE = re.compile(r'\b(?:face|eyes?|gaze|lips|mouth|brows?|forehead|jaw|cheeks?|tears?|expression|pupils?|eyelids?'
+                   r'|lashes|stare)\b', re.I)
+_CHEST_TOKEN = re.compile(r'chest->\[?[^,\]\s]*\]?', re.I)  # ACTOR line orientation, not a body in frame
 # 'lips part 3 mm' (Lincor S1, every panel): the video model renders no millimetre; a lens, film or calibre is no move
 _MILLIMETRES = re.compile(r'\b\d+(?:[.,]\d+)?\s?mm\b(?!\s*(?:lens|prime|focal|equivalent|film|pistol|handgun|gun|rifle'
                           r'|round|bullet|shell|cartridge|calib(?:er|re)))', re.I)
@@ -138,6 +140,29 @@ def state_issues(p1a: dict | None, scene_id) -> list[Issue]:
     return issues
 
 
+def place_issues(p1a: dict | None, scene: dict, scene_id) -> list[Issue]:
+    """Pass 1A in a scene of several places: each panel's place is one of them; in an area or a cross-cut nobody
+    changes place, so a cross-cut's two groups share no one."""
+    places = scene_places(scene)
+    if len(places) < 2:
+        return []
+    own, where, issues = {area_of(p).lower(): p for p in places}, {}, []
+    for p in (p1a or {}).get('panels', []):
+        place = own.get(area_of((p.get('state') or {}).get('place') or '').lower())
+        if not place:
+            issues.append(Issue(scene_id, p.get('panel_index'), '', f"place {(p.get('state') or {}).get('place')!r} "
+                                f"is none of the scene's places: {', '.join(places)}"))
+            continue
+        for a in (p.get('state') or {}).get('actors') or []:
+            where.setdefault(a.get('name') or '', {}).setdefault(place, p.get('panel_index'))
+    if (kind := environment_kind(scene)) in ('area', 'crosscut'):
+        issues += [Issue(scene_id, min(seen.values()), name, f"is in {', '.join(seen)} (panels "
+                         f"{', '.join(map(str, seen.values()))}): in {'an area' if kind == 'area' else 'a cross-cut'} "
+                         "each person stays in one place; list a panel's actors only where they are")
+                   for name, seen in where.items() if name and len(seen) > 1]
+    return issues
+
+
 def _hook(panel: dict) -> str:
     return (panel.get('hook_type') or '').split('/')[0].strip().lower()  # 'cold_open/revelation'
 
@@ -174,11 +199,17 @@ def architecture_issues(p1: dict | None, scene_id) -> list[Issue]:
          for p in panels if _setup(p)[0] in ('CU', 'ECU') and _move(p) in _CLOSE_MOVES]
 
 
+def configure(config: dict | None) -> None:
+    """Apply the style's dialogue.max_words_per_line, the cap its prompts state ({{DIALOGUE_WORDS}})."""
+    global DIALOGUE_WORDS
+    DIALOGUE_WORDS = dialogue_words(config)
+
+
 def speech_issues(panel: dict, scene_id, out_of_frame: set[str],
                   speaker: Callable[[str], str | None] | None = None) -> list[Issue]:
     """Pass 3 dialogue the video model voices wrong: two speakers on one line (one voice read both), a line over
-    DIALOGUE_WORDS, any dialogue on a pivot panel (voiceover only), a speaker Pass 1A puts out of frame (the face in
-    frame mouthed their line: Doppelganger S1P7). `speaker` maps a dialogue nick to its character ref."""
+    DIALOGUE_WORDS, any dialogue on a pivot panel (voiceover only), a speaker out of frame (the face in frame mouthed
+    their line: Doppelganger S1P7). `speaker` maps a dialogue nick to its character ref."""
     idx, dialogue = panel.get('panel_index'), panel.get('dialogue') or ''
     lines = speaker_lines(dialogue)
     issues = []
@@ -189,25 +220,37 @@ def speech_issues(panel: dict, scene_id, out_of_frame: set[str],
     for head, text in lines:
         name = re.sub(r"\s*\([^)]*\)\s*$", '', head)
         if (words := len(text.split())) > DIALOGUE_WORDS:
-            issues.append(Issue(scene_id, idx, name, f"dialogue line has {words} words, over {DIALOGUE_WORDS}: cut it "
-                                                     "or split it across panels"))
+            issues.append(Issue(scene_id, idx, name, f"dialogue line has {words} words, over {DIALOGUE_WORDS}: condense "
+                                                     "it into a shorter complete sentence or split it across panels at a "
+                                                     "sentence end, never into a fragment"))
         if name and speaker and (who := speaker(name)) in out_of_frame:
-            issues.append(Issue(scene_id, idx, who, f"{name} speaks, but Pass 1A puts {who} out of frame: move the "
+            issues.append(Issue(scene_id, idx, who, f"{name} speaks, but the shot keeps {who} out of frame: move the "
                                                     "line to a panel that shows them, or make it voiceover"))
     return issues
 
 
+def _face_ecu(p1_panel: dict, state: dict) -> str | None:
+    """An ECU's target when it is a face; an ECU of hands or a prop frames them."""
+    scale, _, target = _setup(p1_panel)
+    target, st = (target or '').lower(), state.get('state') or {}
+    named = lambda items, *keys: any(n.lower() in target for x in items for k in keys if (n := x.get(k)))
+    if scale != 'ECU' or _BELOW_CHIN.search(target) or named(st.get('props', []), 'name'):
+        return None
+    return target if _FACE.search(target) or named(st.get('actors', []), 'name', 'visual_ref') else None
+
+
 def visual_issues(p2: dict | None, p1a: dict | None, scene_id,
                   frames: dict[int, tuple[str | None, set[str]]] | None = None,
-                  cars: dict[int, set[str]] | None = None) -> list[Issue]:
+                  cars: dict[int, set[str]] | None = None, p1: dict | None = None) -> list[Issue]:
     """Pass 2: forbidden fluids in visual_start/visual_end; on a blocked panel, frame sides, millimetres, distances
     from the lens or a cam@ header (the block owns the frame's geometry); an ACTOR line for someone Pass 1A put out of frame or
     the computed BLOCKING says not to draw, or none for the person the blocking frames the shot on (`frames`:
     {panel: (subject, not drawn)}; WWIMF S1P3 described the Bride's face in a close-up computed on the Man, and the
     render followed the text; `cars`: {panel: occupants the VEHICLE BLOCKING does not draw}, whose over-the-shoulder
     partner and seat-camera framing Pass 2 copies whatever Pass 1A flagged); a prop the panel's action uses hidden out of frame at its start (the video model
-    would have to invent it)."""
+    would have to invent it); an ECU on a face describing a body below the chin (the image pulls back to show it)."""
     states, frames, cars, riders = _by_index(p1a), frames or {}, cars or {}, seated(p1a)
+    skeletons = _by_index(p1)
     # a blocked panel's framing is the camera's (frames, cars), not Pass 1A's flag
     out_of_frame = {i: {a['name'] for a in (p.get('state') or {}).get('actors', [])
                         if a.get('name') and a.get('in_frame') is False}
@@ -216,12 +259,16 @@ def visual_issues(p2: dict | None, p1a: dict | None, scene_id,
     for p in (p2 or {}).get('panels', []):
         idx = p.get('panel_index')
         subject, undrawn = frames.get(idx, (None, cars.get(idx, set())))
+        face = _face_ecu(skeletons.get(idx) or {}, states.get(idx) or {})
         for field in ('visual_start', 'visual_end', 'lights_and_camera'):
             text = p.get(field) or ''
             if words := _found(_FLUIDS, text):
                 issues.append(Issue(scene_id, idx, '', f"{field} shows unrenderable fluids {words}: use body mechanics"))
             if field != 'lights_and_camera':
                 issues += twist_issues(text, riders.get(idx, set()), scene_id, idx, field)
+            if face and field != 'lights_and_camera' and (words := _found(_BELOW_CHIN, _CHEST_TOKEN.sub('', text))):
+                issues.append(Issue(scene_id, idx, '', f"{field} of an ECU on {face} describes {words}, below the "
+                                                       "brow-to-chin frame: describe the face only"))
             if idx in frames and field != 'lights_and_camera' and (words := _found(_GEOMETRY, text)):
                 issues.append(Issue(scene_id, idx, '', f"{field} writes camera geometry {words} the BLOCKING owns: "
                                                        "GEOMETRY-FREE FORMAT, look, expression and action only"))
@@ -241,6 +288,58 @@ def visual_issues(p2: dict | None, p1a: dict | None, scene_id,
                     and name.lower() in action:
                 issues.append(Issue(scene_id, idx, name, f"visual_start hides {name} out of frame, but the panel's "
                                                          "action uses it: show it in frame from the first frame"))
+    return issues
+
+
+# Artificial light sources a blackout or 'no streetlights' turns off, by kind: the words that name one lit
+_LIGHT_KINDS = {
+    'streetlights': r"street\s*-?\s*(?:lights?|lamps?)|sodium(?:-vapou?r)?|lamp-?posts?|street\s+lighting",
+    'windows': r"lit windows?|window (?:light|glow)|lights? in (?:the )?windows?",
+    'neon': r"neon",
+}
+_BLACKOUT = re.compile(r"\b(?:black-?out|power (?:cut|outage|failure)|grid (?:down|dead)|no (?:power|electricity))\b", re.I)
+_DARK = r"(?:dark|off|out|extinguished|dead|unlit|switched off|gone)"
+_NEGATED = re.compile(r"\b(?:no|without|unlit|dead|dark|darkened|extinguished|black(?:ed)?(?:-out)?|absent|zero)\W+(?:\w+\W+){0,3}$", re.I)
+
+
+def dark_lights(active_lighting: str) -> list[str]:
+    """The light kinds an episode's ACTIVE LIGHTING turns off: a blackout turns off all of them; 'no streetlights',
+    'streetlights … completely dark' one kind."""
+    if _BLACKOUT.search(active_lighting or ''):
+        return list(_LIGHT_KINDS)
+    off = []
+    for kind, words in _LIGHT_KINDS.items():
+        if re.search(rf"\b(?:no|without)\s+(?:\w+\s+){{0,2}}(?:{words})", active_lighting, re.I) or re.search(
+                rf"(?:{words})\w*(?:\s+[\w-]+){{0,5}}?\s+(?:are|is|were|was|go|went|stay|remain)?\s*(?:completely\s+|all\s+|fully\s+)?{_DARK}\b",
+                active_lighting, re.I):
+            off.append(kind)
+    return off
+
+
+def light_issues(p2: dict | None, active_lighting: str, scene_id, changes: str = '') -> list[Issue]:
+    """Pass 2: lighting_master, lights_and_camera or a visual lighting a source the episode's ACTIVE LIGHTING keeps
+    dark (CRAB S3: 'inland sodium streetlight back-scatter' after the village blacked out in S1), unless the text
+    itself says it is dark ('dead streetlights'), or the episode's own STATE CHANGES turn it off on screen (CRAB S1:
+    the streetlights go out wave by wave; before that they burn)."""
+    kinds = [k for k in dark_lights(active_lighting) if not re.search(rf"\b(?:{_LIGHT_KINDS[k]})", changes or '', re.I)
+             and not (k != 'streetlights' and _BLACKOUT.search(changes or ''))]
+    if _BLACKOUT.search(changes or ''):
+        kinds = []
+    if not kinds or not p2:
+        return []
+    fields = [(None, 'lighting_master', p2.get('lighting_master') or '')] + [
+        (p.get('panel_index'), f, p.get(f) or '') for p in p2.get('panels', [])
+        for f in ('lights_and_camera', 'visual_start', 'visual_end')]
+    issues = []
+    for idx, field, text in fields:
+        for kind in kinds:
+            lit = [m[0] for m in re.finditer(rf"\b(?:{_LIGHT_KINDS[kind]})\w*", text, re.I)
+                   if not _NEGATED.search(text[:m.start()][-60:])
+                   and not re.match(rf"\w*(?:\s+[\w-]+){{0,3}}?\s+(?:are|is|stand|stay|remain)?\s*{_DARK}\b", text[m.end():], re.I)]
+            if lit:
+                issues.append(Issue(scene_id, idx if idx is not None else 'scene', '',
+                                    f"{field} lights {sorted(set(lit))}, but ACTIVE LIGHTING keeps them dark "
+                                    f"({active_lighting[:120]}): light the frame only by sources that are on"))
     return issues
 
 
@@ -290,6 +389,10 @@ def motion_issues(p3: dict | None, scene_id, source: str = '', p1a: dict | None 
                 issues.append(Issue(scene_id, idx, '', f"dialogue + voiceover is {chars} chars, over the "
                                                        f"{VOICE_CHARS_PER_SEC * seconds:g}-char budget of a {seconds:g}s clip"))
     return issues
+
+
+def geometry(text: str) -> set[str]:
+    return set(_found(_GEOMETRY, text))
 
 
 def issues_block(issues: list[Issue]) -> str:

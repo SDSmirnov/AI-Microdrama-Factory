@@ -14,7 +14,7 @@
 - SPATIAL CONSISTENCY LAW: Characters keep their positions relative to each other and to the room until an action explicitly moves them. A spatial flip without a corresponding move in motion_prompt is a hard failure.
 - PHYSICAL REALISM: Bodies have weight, weapons have recoil and finite ammunition, people tire, injuries persist. No teleportation, no instantaneous state changes.
 - VOICE SERVES THE FILM: Dialogue comes from the source. Voiceover is used only where the source gives a character's thought, 4–5 words at most. A panel may have neither — action, sound and silence carry it.
-- DIALOGUE IS PERFORMANCE: ≤8 words per line. Staccato. Emotionally specific.
+- DIALOGUE IS PERFORMANCE: ≤{{DIALOGUE_WORDS}} words per line. Staccato. Emotionally specific.
 - VOICE BUDGET: 24 chars/sec × panel duration = hard character limit shared by dialogue + voiceover combined. 6s panel = 144 chars total. Exceed it and TTS truncates.
 - CONSTANT CHANGE LAW: At every second of every panel something changes on screen or on the soundtrack: physical motion, a camera move, a spoken line, or a deliberate sound event. Two consecutive motionless, eventless seconds = dead screen.
 

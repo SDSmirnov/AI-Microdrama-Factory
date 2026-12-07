@@ -1,8 +1,9 @@
 """Scene passes: 1 architecture, 1A state, 1B placement, 2 visual, 3 motion and audio, and their merge."""
+import copy
 import json
 import logging
 
-from lib.core.prompts import CAR_SEATED, TARGET_LANGUAGE, scene_arc, scene_setting
+from lib.core.prompts import CAR_SEATED, DIALOGUE_ADAPTATION, TARGET_LANGUAGE, place_physics, scene_arc, scene_setting
 from lib.core.schemas import (
     PASS1_SCHEMA,
     PASS1A_SCHEMA,
@@ -11,12 +12,40 @@ from lib.core.schemas import (
     PASS3_SCHEMA,
 )
 from lib.llm.base import BaseLLM
+from lib.studio.ledger import environment_kind, scene_places, terrain
 from lib.studio.blocking_sketch import block_text, panel_blocking
 from lib.studio.room_blocking import RoomBlocking, repoint_camera, subject, world_disposition
 from lib.studio.screenwriter import cast, reversal
 from lib.studio.screenwriter.episodes import _episode_narrative_block
 
 logger = logging.getLogger(__name__)
+
+_ENVIRONMENT_RULES = {
+    'complex': "people may walk from one place to another: the change of place is a move in motion_action, through "
+               "the opening between them",
+    'area': "each person stays in one place for the whole scene; the camera cuts between them",
+    'crosscut': "two groups at one time; each person stays in their own place, nobody is in both",
+}
+
+
+def environment_block(scene_spec: dict, lighting: bool = False) -> str:
+    """The scene's places for every pass; '' for a single-place scene. lighting: Pass 2 writes each place's light."""
+    if len(places := scene_places(scene_spec)) < 2:
+        return ''
+    kind = environment_kind(scene_spec)
+    light = ("\nlighting_master: one sentence per place, named; each panel's lights_and_camera is its own place's."
+             if lighting else '')
+    return (f"SCENE ENVIRONMENT ({kind}): {', '.join(places)}. Each panel is in ONE of these places (state.place, "
+            f"verbatim); its actors are the people there, and their positions use that place's ROOM ANCHOR POINTS. "
+            f"{_ENVIRONMENT_RULES[kind]}.{light}")
+
+
+def terrain_block(scene_spec: dict, character_info: dict | None) -> str:
+    """Motion and sound of each scene place that is no ground under air (open space, under water): Pass 3 writes
+    motion_prompt and sound_design in it."""
+    lines = [f"{place}: {' '.join(filter(None, physics))}" for place in scene_places(scene_spec)
+             if any(physics := place_physics(*terrain(place, (character_info or {}).get)))]
+    return "PLACE PHYSICS — motion_prompt and sound_design obey it:\n" + '\n'.join(lines) if lines else ''
 
 
 def _pass1_architecture(
@@ -55,6 +84,7 @@ def _pass1_architecture(
 {episode_type_block}
 {prev_exit_block}
 TARGET SCENE: {scene_id} — {scene_spec.get('location', '')}
+{environment_block(scene_spec)}
 PANEL COUNT: Generate EXACTLY {panel_count} panel stubs.
 OUTPUT: "scenes" holds exactly ONE scene — this target scene. Stop after its panels; never write a second scene.
 
@@ -137,6 +167,7 @@ def _pass1a_state(
 {declared_block}
 
 SCENE: {scene_spec.get('location', '')}
+{environment_block(scene_spec)}
 PANEL COUNT: {panel_count} panels — produce EXACTLY {panel_count} panel state entries.
 
 INITIAL DISPOSITION (scene open — map every positional term to a named ROOM ANCHOR POINT above; anchor-relative relations only, no coordinates):
@@ -231,6 +262,7 @@ def _pass1b_disposition(
 {drama_block}
 
 SCENE: {scene_spec.get('location', '')}
+{environment_block(scene_spec)}
 PANEL COUNT: {panel_count} panels — produce EXACTLY {panel_count} entries.
 
 INITIAL DISPOSITION:
@@ -333,19 +365,35 @@ def _turn_views(scene_spec: dict, p1_scene: dict, p1a_result: dict | None, p1b_r
 
 
 def pass2_frames(scene_spec: dict, p1_scene: dict, p1a_result: dict | None, p1b_result: dict | None,
-                 character_info: dict, config: dict) -> tuple[dict[int, tuple[str | None, set[str]]], dict[int, set[str]]]:
+                 character_info: dict, config: dict
+                 ) -> tuple[dict[int, tuple[str | None, set[str]]], dict[int, set[str]], dict[int, tuple[set, set]]]:
     """({panel index: (subject, actors its BLOCKING says not to draw)} for the room panels Pass 2 got blocking for,
-    {panel index: occupants not to draw} for the car panels): their framing is the block's, not Pass 1A's flag."""
+    {panel index: occupants not to draw} for the car panels, {panel index: (drawn, not drawn)} for both): their
+    framing is the block's, not Pass 1A's flag."""
     aspect = (config.get('image_generation') or {}).get('aspect_ratio', '9:16')
     by_index = [{p.get('panel_index'): p for p in (r or {}).get('panels', [])} for r in (p1a_result, p1b_result)]
-    frames, cars = {}, {}
+    frames, cars, framing = {}, {}, {}
     for skeleton in p1_scene.get('panels', []):
         panel = {**skeleton, **by_index[0].get(idx := skeleton.get('panel_index'), {}), **by_index[1].get(idx, {})}
         if isinstance(b := panel_blocking(panel, scene_spec, character_info.get, aspect), RoomBlocking):
             frames[idx] = subject(panel, b), set(b.hidden)
+            framing[idx] = set(b.framed), set(b.hidden)
         elif b:
             cars[idx] = set(b.hidden)
-    return frames, cars
+            framing[idx] = {o.name for o in b.occupants} - cars[idx], cars[idx]
+    return frames, cars, framing
+
+
+def framed_state(p1a_result: dict | None, framing: dict) -> dict | None:
+    """A copy of Pass 1A with the blocking's in_frame flags, for Pass 3; annotate reads Pass 1A's own as the intent."""
+    result = copy.deepcopy(p1a_result)
+    for panel in (result or {}).get('panels', []):
+        drawn, hidden = framing.get(panel.get('panel_index'), ((), ()))
+        for actor in (panel.get('state') or {}).get('actors', []):
+            keys = {actor.get('name'), actor.get('visual_ref')}
+            if keys & {*drawn, *hidden}:
+                actor['in_frame'] = bool(keys & set(drawn))
+    return result
 
 
 def _pass2_blocking_block(scene_spec: dict, p1_scene: dict, p1a_result: dict | None, p1b_result: dict | None,
@@ -445,15 +493,11 @@ def _pass2_visual(
     panel_count = scene_spec.get('panel_count', 9)
 
     # Character refs — visual deviations only (canonical appearance is in reference images)
-    char_lines = []
-    for name, info in (character_info or {}).items():
-        desc = info.get('visual_desc') or info.get('video_visual_desc', '')
-        if desc:
-            char_lines.append(f"- {name}: {desc}")
-        else:
-            char_lines.append(f"- {name}")
+    char_lines = [f"- {name}: {desc}" if (desc := cast.baseline(info)) else f"- {name}"
+                  for name, info in (character_info or {}).items()]
     char_block = (
-        "CHARACTER/LOCATION REFERENCE BASELINE — write ONLY deviations from these in visual_start/visual_end:\n"
+        "CHARACTER/LOCATION REFERENCE BASELINE — write ONLY deviations from these in visual_start/visual_end. "
+        f"{cast.EMPTY_PLATES}\n"
         + "\n".join(char_lines)
     ) if char_lines else ""
 
@@ -547,6 +591,7 @@ def _pass2_visual(
 {rules}
 
 SCENE: {scene_spec.get('location', '')}
+{environment_block(scene_spec, lighting=True)}
 PANEL COUNT: {panel_count} panels — produce EXACTLY {panel_count} visual entries.
 
 INITIAL DISPOSITION (all actors present at scene start — P1 non-ECU visual_start MUST include ALL of them):
@@ -623,8 +668,9 @@ def _pass3_motion_audio(
     # For Pass 3, condensed narrative is the dialogue coverage contract — surface it prominently
     cn = (episode_context or {}).get('rewritten_condensed_narrative', '')
     cn_block = (
-        f"DIALOGUE COVERAGE CONTRACT — every spoken line here MUST appear verbatim in `dialogue`/`voiceover` fields.\n"
-        f"Do NOT invent lines not present here. Do NOT drop lines present here.\n{cn}"
+        f"DIALOGUE COVERAGE CONTRACT — every spoken line here (already selected and adapted for the film) MUST appear "
+        f"whole in `dialogue`/`voiceover` fields, never cut to a fragment. Do NOT invent lines not present here. "
+        f"Do NOT drop lines present here.\n{DIALOGUE_ADAPTATION}\n{cn}"
         if cn else ""
     )
 
@@ -641,6 +687,8 @@ def _pass3_motion_audio(
     prompt = f"""{rules}
 
 {scene_setting(scene_spec)}
+
+{terrain_block(scene_spec, character_info)}
 
 {car_seated(p1a_result)}
 
@@ -679,7 +727,8 @@ def _setup(text: str, cap: int = 200) -> str:
     return text if len(text) <= cap else text[:cap].rsplit(' ', 1)[0] + '…'
 
 
-SCENE_CONTRACT = ('transition_in', 'detour', 'flashback', 'setting', 'initial_disposition', 'entry_state', 'exit_state')
+SCENE_CONTRACT = ('transition_in', 'detour', 'flashback', 'setting', 'environment', 'initial_disposition', 'entry_state',
+                  'exit_state')
 
 
 def _merge_scene_passes(

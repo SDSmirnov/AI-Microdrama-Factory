@@ -35,6 +35,17 @@ def scene(sid, *panels, **extra):
     return {'scene_id': sid, 'location': CAR, 'panels': list(panels), **extra}
 
 
+class AreaTests(unittest.TestCase):
+    def test_strips_only_a_view_suffix(self):
+        """A place named '…-Interior-Crypt' keeps its name: cut to 'Montresor-Catacombs', its panels read the
+        gallery's anchors and placed nobody (Amontillado S6-S7)."""
+        for ref, place in (('Montresor-Catacombs-Interior-Crypt-View-From-Entrance', 'Montresor-Catacombs-Interior-Crypt'),
+                           ('Montresor-Catacombs-Interior-Crypt', 'Montresor-Catacombs-Interior-Crypt'),
+                           ('Maybach-Interior-To-Entrance', 'Maybach'), ('Maybach-exterior', 'Maybach'),
+                           ('Ocean-View-Hotel-View-Ortho-Primary', 'Ocean-View-Hotel')):
+            self.assertEqual(ledger.area_of(ref), place)
+
+
 class PanelTests(unittest.TestCase):
     def test_seat_change_needs_a_move(self):
         s = scene(1, panel(1, actor('Girl', seat='rear-right')), panel(2, actor('Girl', seat='rear-center')))
@@ -182,6 +193,14 @@ class DeclaredTests(unittest.TestCase):
         ep.update(pov_character='Evelin', visual_continuity_rules=ep['visual_continuity_rules'] + ')\nCHARACTER STATE LEDGER:\n')
         self.assertEqual(ledger.screenplay_issues({'episodes': [ep]}), [])
 
+    def test_no_style_asks_for_an_empty_pov_character(self):
+        """The check above rejects it: a paid retry on every first draft."""
+        styles = Path(__file__).resolve().parents[1] / 'lib' / 'prompting'
+        for path in styles.glob('*/screenplay_episodes*.md'):
+            for line in path.read_text(encoding='utf-8').splitlines():
+                if 'episode_type: "pov"' in line:
+                    self.assertNotIn('pov_character: ""', line, path)
+
 
 class ScreenwriterWiringTests(unittest.TestCase):
     SPEC = {'scene_local_id': 2, 'location': CAR}
@@ -287,10 +306,10 @@ class SettingTests(unittest.TestCase):
             'Dzhukich-Office-View-From-Entrance': {'type': 'Room'}, 'Main-Street-View-Primary': {'type': 'Outdoor'},
             'Bar-View-From-Entrance': {'type': 'Room'}, 'Kestrel-Launcher': {'type': 'Object'}}
 
-    def issues(self, location, *tags, refs=REFS, disposition=''):
+    def issues(self, location, *tags, refs=REFS, disposition='', env=None):
         beats = ' '.join(f'P{i} [narrative | WS | {t}]: ACTION: …' for i, t in enumerate(tags, 1))
         play = {'episodes': [{'episode_id': 2, 'scenes': [{'scene_local_id': 1, 'location': location,
-                                                           'scene_instructions': beats,
+                                                           'scene_instructions': beats, 'environment': env,
                                                            'initial_disposition': disposition}]}]}
         return [i for i in ledger.screenplay_issues(play, refs) if i.panel_index == 'scene']
 
@@ -304,6 +323,35 @@ class SettingTests(unittest.TestCase):
 
     def test_a_car_intercuts_with_its_street(self):
         self.assertEqual(self.issues('Main-Street', 'Main-Street', 'Taxi-Interior-From-Entrance', 'Taxi'), [])
+
+    def test_a_cabin_cuts_to_the_place_its_vehicle_moves_through_as_an_area(self):
+        """Microplastic EP2: the riders in the bathyscaphe's cockpit, the vessel in the abyss outside."""
+        refs = {**self.REFS, 'Pirrus-Odin-Bridge-View-From-Entrance': {'type': 'Room'},
+                'Pirrus-Odin-Hold-View-From-Entrance': {'type': 'Room'}}
+        beats = ('Pirrus-Odin-Bridge', 'Pirrus-Odin-Exterior', 'Main-Street-View-Primary')
+        self.assertEqual(len(self.issues('Pirrus-Odin-Bridge', *beats, refs=refs)), 1)  # single: one place
+        area = {'kind': 'area', 'places': ['Pirrus-Odin-Exterior', 'Main-Street']}
+        self.assertEqual(self.issues('Pirrus-Odin-Bridge', *beats, refs=refs, env=area), [])
+        [outside] = self.issues('Pirrus-Odin-Bridge', *beats, 'Bar', refs=refs, env=area)
+        self.assertIn('outside the scene', outside.message)
+        [two] = self.issues('Pirrus-Odin-Bridge', refs=refs, env={'kind': 'area', 'places': ['Pirrus-Odin-Hold']})
+        self.assertIn('2 interiors', two.message)
+
+    def test_a_complex_is_rooms_of_one_building(self):
+        refs = {**self.REFS, 'Hall-View-From-Entrance': {'type': 'Room', 'complex': 'villa'},
+                'Bath-View-From-Entrance': {'type': 'Room', 'complex': 'villa'},
+                'Pirrus-Odin-Bridge-View-From-Entrance': {'type': 'Room'}}
+        walk = {'kind': 'complex', 'places': ['Hall', 'Bath']}
+        self.assertEqual(self.issues('Hall', 'Hall', 'Bath', refs=refs, env=walk), [])
+        [other] = self.issues('Hall', refs=refs, env={'kind': 'complex', 'places': ['Bar']})
+        self.assertIn('share no complex', other.message)
+        ship = {'kind': 'complex', 'places': ['Pirrus-Odin-Exterior']}  # named under one vessel
+        self.assertEqual(self.issues('Pirrus-Odin-Bridge', refs=refs, env=ship), [])
+
+    def test_a_crosscut_is_two_places(self):
+        self.assertEqual(self.issues('Bar', refs=self.REFS, env={'kind': 'crosscut', 'places': ['Dzhukich-Office']}), [])
+        [three] = self.issues('Bar', env={'kind': 'crosscut', 'places': ['Dzhukich-Office', 'Main-Street']})
+        self.assertIn('3 place(s)', three.message)
 
     def test_objects_and_unknown_tags_are_no_places(self):
         self.assertEqual(self.issues('Bar', 'Bar', 'Kestrel-Launcher', 'dim amber key light', 'Bar-View-To-Entrance'), [])

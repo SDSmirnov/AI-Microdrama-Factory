@@ -14,8 +14,8 @@ The same reference images go out as with the full prompt; only the text changes.
 """
 import re
 
-from lib.animation.prompt_builder import (_SCALE_WORDS, _parse_header, _shot_list, ambient_sounds, background_motion,
-                                          camera_move, clean_motion, off_screen, without_ambient)
+from lib.animation.prompt_builder import (SFX_ONLY, _SCALE_WORDS, _parse_header, _shot_list, ambient_sounds,
+                                          background_motion, camera_move, clean_motion, off_screen, place_terrain, without_ambient)
 from lib.animation.voices import _on_screen
 from lib.core.prompts import scene_setting
 
@@ -80,16 +80,18 @@ def lean_video_prompt(panel: dict, refs: list, speech: str, duration: int, scene
             "people or objects" + (f"; {', '.join(away)} stay{'s' * (len(away) == 1)} out of the shot" if away else '')
             + ('' if len(panel.get('shots') or []) > 1 else '; no cut') + '.')
     camera = camera_move(panel).removeprefix('Camera move: ')
+    motion, sound = place_terrain(panel)
     blocks = [
         ('SHOT', _shot(panel, duration)),
         ('CAMERA', camera),
         ('', scene_setting(scene)),  # carries its own SCENE SETTING heading
         ('WHO', '\n'.join(_who(panel, refs, with_refs))),
-        ('ACTION, in order', f"{action}\nThe whole action fits the {duration} s."),
+        ('ACTION, in order', f"{action}\n{motion + chr(10) if motion else ''}The whole action fits the {duration} s."),
         ('MEANWHILE, in place', background_motion(panel)),
         ('', speech),
-        ('SOUND', f"{ambient_sounds(panel) or 'ambient only'}. No music."),
+        ('SOUND', f"{ambient_sounds(panel) or 'ambient only'}." + (f' {sound}' if sound else '')),
         ('KEEP', keep),
         ('AVOID', AVOID),
     ]
-    return '\n\n'.join(f'{head}: {body}' if head else body for head, body in blocks if body and body.strip()) + '\n'
+    return '\n\n'.join([SFX_ONLY, *(f'{head}: {body}' if head else body for head, body in blocks
+                                      if body and body.strip())]) + '\n'

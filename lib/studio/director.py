@@ -14,6 +14,8 @@ from typing import Dict, List
 from lib.core.schemas import UPDATED_REF_SCHEMA, SCENE_REWRITE_SCHEMA
 from lib.core.utils import DEFAULT_OUTPUT_DIR, DEFAULT_REF_DIR, atomic_write, ref_jsons, safe_name
 from lib.llm.base import BaseLLM
+from lib.studio.panel_lint import geometry
+from lib.studio.room_blocking import with_header
 
 logger = logging.getLogger(__name__)
 
@@ -239,13 +241,26 @@ def align_scene_prompts(scene: Dict, all_refs_data: Dict, llm: BaseLLM) -> Dict:
     if aligned_data and 'panels' in aligned_data:
         aligned_map = {p['panel_index']: p for p in aligned_data['panels']}
         for panel in scene['panels']:
-            if panel['panel_index'] in aligned_map:
-                panel['visual_start'] = aligned_map[panel['panel_index']]['visual_start']
-                panel['visual_end'] = aligned_map[panel['panel_index']]['visual_end']
-                if lc := aligned_map[panel['panel_index']].get('lights_and_camera'):
+            if aligned := aligned_map.get(panel['panel_index']):
+                for field in ('visual_start', 'visual_end'):
+                    _align_field(scene['scene_id'], panel, field, aligned.get(field) or '')
+                if lc := aligned.get('lights_and_camera'):
                     panel['lights_and_camera'] = lc
 
     return scene
+
+
+def _align_field(scene_id, panel: dict, field: str, text: str) -> None:
+    """Keeps annotate's camera header line; no lint runs after consistency."""
+    old = panel.get(field) or ''
+    if not text.strip():
+        return
+    if 'cam@' in (header := next(iter(old.strip().splitlines()), '')):
+        text = with_header(text, header)
+        if added := geometry(text) - geometry(old):
+            logger.warning(f"   ⚠️  S{scene_id} P{panel['panel_index']} {field}: alignment adds geometry {sorted(added)}, kept out")
+            return
+    panel[field] = text
 
 
 def run_continuity_pass(

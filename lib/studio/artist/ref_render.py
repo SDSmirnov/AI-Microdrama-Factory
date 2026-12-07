@@ -18,6 +18,9 @@ from lib.studio.room_geometry import behind_camera_rule, resolve_room_height_m, 
 
 logger = logging.getLogger(__name__)
 
+STYLE_ANCHOR_RULE = ("match its materials, colours, wear, lighting fixtures, era and design language. Not its layout, "
+                     "objects, camera or size: this is a different place.")
+
 
 def _render_single_ref(char: dict, config: dict, project: Project, llm: BaseLLM,
                        force: bool = False, output_path: Path | None = None):
@@ -42,6 +45,7 @@ def _render_single_ref(char: dict, config: dict, project: Project, llm: BaseLLM,
     refs = []
     opened_imgs = []
     truth_labels: list[str] = []
+    plan_sketch = False
 
     ref_type = char.get('type', 'Character')
     style_ref = char.get('style_reference', '')
@@ -74,7 +78,7 @@ def _render_single_ref(char: dict, config: dict, project: Project, llm: BaseLLM,
                 )
                 truth_labels.append('View-From-Entrance')
         elif view_suffix == 'View-From-Entrance':
-            if char.get('floor_plan') and sketch_png.exists():
+            if plan_sketch := bool(char.get('floor_plan') and sketch_png.exists()):
                 _attach(sketch_png, "IMAGE 1 — FLOOR-PLAN SKETCH of this exact camera: match camera angle, lens, "
                                     "perspective, occlusion and every object's position, footprint and height; "
                                     "ignore its lines and flat colours.\n")
@@ -135,6 +139,18 @@ def _render_single_ref(char: dict, config: dict, project: Project, llm: BaseLLM,
                 f"↑ Visual style reference for \"{style_ref}\" — match this aesthetic.\n"
             )
 
+    style_anchor = None
+    if view_suffix in ('View-From-Entrance', 'View-Primary') and (is_room or is_outdoor_view):
+        from lib.studio.room_qa import style_anchor_png
+        if style_anchor := style_anchor_png(project, char):
+            img = Image.open(style_anchor)
+            opened_imgs.append(img)
+            refs += [img, f"IMAGE {len(refs) // 2 + 1} — STYLE ANCHOR ({char['style_anchor']}, another place of the "
+                          f"same {char.get('complex') or 'complex'}): {STYLE_ANCHOR_RULE}\n"]
+        elif char.get('style_anchor'):
+            logger.warning(f"    ⚠️  {name}: style anchor {char['style_anchor']} has no passed image — "
+                           "styled by the shared design text alone")
+
     anchor_points: dict = {}
     framing_note = ''
     room_height = None
@@ -186,7 +202,8 @@ def _render_single_ref(char: dict, config: dict, project: Project, llm: BaseLLM,
         from lib.studio.room_qa import compose_render_desc, with_sun
         render_desc = with_sun(project, name, compose_render_desc(char), anchor_points, view_suffix)
     else:
-        render_desc = char.get('visual_desc', '')
+        from lib.studio.room_qa import with_design
+        render_desc = with_design(char, char.get('visual_desc', ''))
     if char.get('setting'):  # a ref of another era or world (bible casting): the description alone may not say so
         render_desc = f"SETTING: {char['setting']}. {render_desc}"
 
@@ -194,7 +211,9 @@ def _render_single_ref(char: dict, config: dict, project: Project, llm: BaseLLM,
         if is_room and view_suffix == 'View-From-Entrance' and refs:
             consistency_rules = ("GEOMETRY CONTRACT: the attached sketch is the room's floor plan seen from this "
                                  "camera. Walls, openings and furniture stand exactly where it draws them; materials, "
-                                 "colours and lighting come from the description. ")
+                                 "colours and lighting come from the description. " if plan_sketch else '') + (
+                                 "STYLE CONTRACT: the style anchor gives only the look; the layout is this "
+                                 "description's. " if style_anchor else '')
         elif is_room and view_suffix != 'View-From-Entrance':
             spatial = _VIEW_RENDER_CONSISTENCY.get(view_suffix, '')
             if view_suffix == 'View-To-Entrance':
@@ -246,11 +265,14 @@ def _render_single_ref(char: dict, config: dict, project: Project, llm: BaseLLM,
             f"CINEMATIC LOCATION REFERENCE: {name}. "
             f"{render_desc}. "
             f"{anchor_block}"
-            "Location-scout photograph from eye height, empty — no people, no moving traffic. "
-            "SINGLE IMAGE, single camera angle. "
+            + ("Location-scout photograph from eye height, empty — no people, no moving traffic. "
+               if char.get('ground') is not False else  # open sky, space or water: nothing to stand on
+               "Background plate of the open expanse itself, seen from where the action floats: nothing underfoot at "
+               "the camera, distant ground only as described; empty — no people, no craft. ")
+            + "SINGLE IMAGE, single camera angle. "
             "DO NOT invent buildings, landmarks or street furniture not described above. "
             f"{behind_camera_rule(view_suffix)} {NO_LABEL_TEXT} "
-            f"{_VIEW_RENDER_CONSISTENCY.get(view_suffix, '') if refs else ''}"
+            f"{_VIEW_RENDER_CONSISTENCY.get(view_suffix, '') if refs and not style_anchor else ''}"
         )
     else:
         prompt_text = (

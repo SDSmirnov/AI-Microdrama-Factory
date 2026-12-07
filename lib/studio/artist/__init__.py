@@ -59,6 +59,7 @@ from lib.studio.artist.catalog import (
     auto_cast_characters,
 )
 from lib.studio.artist.ref_render import (
+    STYLE_ANCHOR_RULE,
     _render_single_ref,
     _topo_sort_refs,
     render_character_refs,
@@ -79,7 +80,11 @@ from lib.studio.artist.room_detail import (
     HAND_PROP_RULE,
     SEAT_ROWS_RULE,
     SPOT_RULE,
+    TRUTH_SUFFIXES,
     _HANDLED,
+    _design_section,
+    _detail_room,
+    _in_scope,
     _drop_hand_props,
     _prop_keys,
     _name_words,

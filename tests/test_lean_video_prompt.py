@@ -36,7 +36,7 @@ class LeanVideoPromptTests(unittest.TestCase):
 
     def test_each_fact_once(self):
         p = self.prompt()
-        self.assertTrue(p.startswith("SHOT: close-up, 172mm, low-angle — one take, 6 s."))
+        self.assertTrue(p.startswith("BACKGROUND SOUNDS: SFX ONLY, NO MUSIC\n\nSHOT: close-up, 172mm, low-angle — one take, 6 s."))
         self.assertEqual(p.count("172mm"), 1)
         self.assertEqual(p.count("Пойдём"), 1)
         for gone in ("STYLE PREFIX", "OPTICS", "SPATIAL BLOCKING", "PHYSICS", "LIGHT:", "Landmarks"):
@@ -74,12 +74,14 @@ class LeanVideoPromptTests(unittest.TestCase):
 
     def test_voiceover_is_no_sound_effect(self):
         p = self.prompt({**PANEL, "sound_design": "engine hum, interior voiceover with dry cold clarity"})
-        self.assertIn("SOUND: engine hum. No music.", p)
+        self.assertIn("SOUND: engine hum.", p)
 
     def test_speech_sound_keep(self):
         p = self.prompt()
         self.assertIn('Alisa (frame-center, female voice, in her late 20s): "Пойдём."', p)
-        self.assertIn("SOUND: crisp stiletto tap. No music.", p)
+        self.assertIn("SOUND: crisp stiletto tap.", p)
+        self.assertTrue(p.startswith("BACKGROUND SOUNDS: SFX ONLY, NO MUSIC\n\n"))
+        self.assertNotIn("No music", p)
         self.assertIn("Mihail stays out of the shot", p)
         self.assertIn("CAMERA: None — a locked-off tripod", p)
         silent = {**PANEL, "dialogue": ""}

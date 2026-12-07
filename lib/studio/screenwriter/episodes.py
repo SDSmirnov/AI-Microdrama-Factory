@@ -18,14 +18,29 @@ logger = logging.getLogger(__name__)
 _ARC_TYPES = {'arc_open', 'arc_mid', 'arc_close'}
 
 DETOUR_RULE = (
-    "SETTING AND DETOURS: a scene is one setting — one place, one time, one reality. Any change of setting starts a new "
-    "scene. A scene is set where its people are, in the innermost place that holds them: Jack and Rose in a car in "
+    "SETTING AND DETOURS: a scene is one setting — one environment, one time, one reality. Any change of time or "
+    "reality, and any place outside its environment, starts a new scene. Its environment (kind and places, location "
+    "first) is one of: single — one place; complex — rooms of one building or vessel that people walk through (a "
+    "party hall, the corridor, the bathroom door: the walk is the scene); area — open places in sight of each other "
+    "plus at most one interior people watch from or ride in, nobody changing place (an observation post and the beach "
+    "it watches; a bathyscaphe's cockpit, the vent field outside and its Exterior); crosscut — exactly two places at "
+    "the same time, two groups, nobody in both (the two ends of one phone call). An environment scene is one scene "
+    "toward the episode's limit, and its panel beats name only its places. A scene's location is its main place: "
+    "where it opens, whose light leads. A scene is set where its people are, in the innermost place that holds them: Jack and Rose in a car in "
     "the cargo hold of a ship at sea are in the car (location the car's reference; the hold, the ship and the sea are "
     "what its windows show, what is heard and how it moves). People riding a vehicle stay in its scene while it "
     "passes a station, platform, tunnel, bridge or street: those are window views, and someone out there — a drunk "
     "shouting on the platform the train leaves — is seen and heard through the window, from inside, never a scene of "
     "their own while the passage follows the riders or their vehicle. A scene at a place outside the vehicle needs "
-    "the passage to leave the riders: they get out, or it follows someone else with no rider in it. A passage shown as events outside the story's present is a detour, its own "
+    "the passage to leave the riders: they get out, or it follows someone else with no rider in it. The riders' scene "
+    "may cut outside to show their vehicle in what it moves through, with no one out there: its Exterior reference, or "
+    "the Outdoor reference of that place (a bathyscaphe over the vents in the abyss, a ship in a meteor stream), as an "
+    "area environment. "
+    "People outside a "
+    "vehicle or building — on foot, in suits, in free flight — are never set in its rooms, not even the one they are "
+    "headed for: until they are inside, location = the Outdoor reference of where they are, else the vehicle's or "
+    "building's Exterior reference, else '' (a place no reference shows). "
+    "A passage shown as events outside the story's present is a detour, its own "
     "scene, never panels inside a present scene: detour = flashback (an earlier time, a recalled scene), foresight (a future: a premonition, a "
     "prophecy, a plan played out) or vision (a dream, a fantasy, a hallucination); location = the reference of the "
     "place where it happens (from the references below; '' when none fits); setting = its world when it differs from "
@@ -143,7 +158,6 @@ def _get_location_anchors(character_info: dict) -> dict:
 
 
 _LOCATION_TYPES = frozenset({'room', 'vehicle', 'outdoor', 'location'})
-_VIEW_SUFFIX_RE = re.compile(r'-(?:View-.+|Interior-.+|Exterior)$')
 # Words too generic to tell one location ref from another.
 _LOCATION_STOPWORDS = frozenset({'room', 'interior', 'exterior', 'the', 'and'})
 
@@ -163,7 +177,7 @@ def _scope_refs_to_scene(character_info: dict, scene_text: str) -> dict:
     words = set(re.findall(r'[a-z0-9]{3,}', (scene_text or '').lower()))
 
     def _matches(name: str) -> bool:
-        tokens = set(re.findall(r'[a-z0-9]{3,}', _VIEW_SUFFIX_RE.sub('', name).lower()))
+        tokens = set(re.findall(r'[a-z0-9]{3,}', ledger.area_of(name).lower()))
         tokens = (tokens - _LOCATION_STOPWORDS) or tokens
         return bool(tokens) and tokens <= words
 
@@ -255,15 +269,12 @@ def analyze_episodes_master(text: str, prompts: dict, config: dict, llm: BaseLLM
             if cast.kind(info) == 'place' and name not in heads:  # one description per place: its truth view
                 continue
 
-            desc = info.get('visual_desc') or info.get('video_visual_desc', '')
-            if desc:
-                lines.append(f"- {name}: {desc}")
-            else:
-                lines.append(f"- {name}")
+            desc = cast.baseline(info)
+            lines.append(f"- {name}: {desc}" if desc else f"- {name}")
         char_refs_block = cast.block(character_info) + (
             "\n\nCHARACTER/LOCATION REFERENCES — for screenplay planning and visual_continuity_rules only "
             "(use exact descriptions to prevent hallucination). Panel visual_start/visual_end must describe "
-            "only scene-specific deviations, not repeat these baselines:\n" + "\n".join(lines)
+            f"only scene-specific deviations, not repeat these baselines. {cast.EMPTY_PLATES}\n" + "\n".join(lines)
         )
         location_anchors = _get_location_anchors(cast.visible(character_info))
         if location_anchors:
@@ -346,7 +357,7 @@ def _episode_narrative_block(episode_context: dict | None) -> str:
     parts = []
     cn = episode_context.get('rewritten_condensed_narrative', '')
     if cn:
-        parts.append(f"CONDENSED NARRATIVE (verbatim dialogue + action coverage contract):\n{cn}")
+        parts.append(f"CONDENSED NARRATIVE (dialogue + action coverage contract):\n{cn}")
     meta = []
     pov = episode_context.get('pov_character', '')
     daytime = episode_context.get('daytime', '')
@@ -356,7 +367,28 @@ def _episode_narrative_block(episode_context: dict | None) -> str:
         meta.append(f"DAYTIME: {daytime}")
     if meta:
         parts.insert(0, " | ".join(meta))
+    rules = episode_context.get('visual_continuity_rules', '')
+    if light := active_lighting(rules):
+        # Pass 2 writes lighting_master and every visual: without this line it relit the blacked-out village with
+        # sodium streetlights (CRAB S3), since only Pass 1 had the continuity rules
+        changes = state_changes(rules)
+        parts.append(f"ACTIVE LIGHTING (the light state this episode ends in — lighting_master, lights_and_camera and "
+                     f"every visual keep to it; a light source it calls dark, off or absent stays dark"
+                     f"{', except before a change listed below happens on screen' if changes else ''}): {light}"
+                     + (f"\nSTATE CHANGES THIS EPISODE:\n{changes}" if changes else ''))
     return "\n\n".join(parts)
+
+
+def active_lighting(rules: str) -> str:
+    """The ACTIVE LIGHTING line of visual_continuity_rules, '' when it has none."""
+    m = re.search(r'ACTIVE LIGHTING:\s*([^\n]+)', rules or '')
+    return m[1].strip() if m else ''
+
+
+def state_changes(rules: str) -> str:
+    """The STATE CHANGES THIS EPISODE section of visual_continuity_rules (its bullets up to the next heading)."""
+    m = re.search(r'STATE CHANGES THIS EPISODE:\s*(.*?)(?=\n[A-Z][A-Z /]{3,}:|\Z)', rules or '', re.S)
+    return m[1].strip() if m else ''
 
 
 def _extract_episode_exit(scenes_data: dict) -> dict | None:

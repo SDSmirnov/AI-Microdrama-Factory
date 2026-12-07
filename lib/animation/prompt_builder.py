@@ -20,8 +20,9 @@ import re
 from dataclasses import dataclass
 
 from lib.animation.refs import RefBite  # noqa: F401 (re-export)
-from lib.core.prompts import on_screen, scene_arc, scene_setting
-from lib.core.utils import speaker_lines
+from lib.core.prompts import on_screen, place_physics, scene_setting
+from lib.core.utils import cue_words, delivery, speaker_lines
+from lib.studio.ledger import area_of, panel_place
 from lib.studio.positions import prop_holder
 
 logger = logging.getLogger(__name__)
@@ -153,16 +154,18 @@ def _norm_name(name: str) -> str:
     return re.sub(r"[^a-z0-9а-я]", "", (name or "").lower().replace("ё", "е"))
 
 
-def build_spatial_map(scene: dict, catalog) -> str:
-    """Item 8a: the scene's landmarks; a scene-wide compass or other panels' placements contradict the clip's own."""
+def build_spatial_map(scene: dict, catalog, panel: dict | None = None) -> str:
+    """Item 8a: the landmarks of the panel's place (a scene may cut between places: ledger.scene_places), else of
+    the scene's dominant place; a scene-wide compass or other panels' placements contradict the clip's own."""
     panels = sorted((scene or {}).get("panels", []),
                     key=lambda p: p.get("panel_index", 0))
-    locations = [p.get("location_references") or [] for p in panels]
-    flat = [loc for locs in locations for loc in locs if loc]
+    if panel is not None:
+        here = area_of(panel_place(panel, scene))
+        panels = [p for p in panels if area_of(panel_place(p, scene)) == here] or [panel]
+    flat = [loc for p in panels for loc in p.get("location_references") or [] if loc]
     if not flat:
         return ""
-    # Dominant location ref of the scene (scenes are single-location).
-    loc = max(set(flat), key=flat.count)
+    loc = max(set(flat), key=flat.count)  # the place's dominant view ref
 
     info, _ = (catalog.lookup(loc) if catalog else (None, None))
     anchor = None
@@ -282,6 +285,10 @@ _VOICE_SOUND = re.compile(r"\b(?:voice\w*|speech|speak\w*|whisper\w*|murmur\w*|t
                           r"vocal\w*|narrat\w*)\b", re.I)  # crowd chatter and laughter stay: ambience
 
 
+# every video prompt opens with it (the full one after its STYLE PREFIX), as the original x.ai prompt did
+SFX_ONLY = "BACKGROUND SOUNDS: SFX ONLY, NO MUSIC"
+
+
 def ambient_sounds(panel: dict) -> str:
     """sound_design minus any voice: a voice among the sounds is a second voice outside the speaker lock ('Quiet
     velvety feminine voice', 'smooth male baritone': Billionaire S3P4, S1P2); the voice lines own speech."""
@@ -289,11 +296,34 @@ def ambient_sounds(panel: dict) -> str:
                      if x and not _VOICE_SOUND.search(x))
 
 
+def _talk(panel: dict) -> list:
+    """[(head, spoken text, delivery cues)] per dialogue line (`utils.delivery`)."""
+    return [(head, *delivery(text)) for head, text in _split_dialogue(panel.get("dialogue", ""))]
+
+
+def spoken(panel: dict) -> bool:
+    """Any word in the panel's dialogue or voiceover; laughter and stage marks are none."""
+    return bool(delivery(panel.get("voiceover") or "")[0] or any(words for _, words, _ in _talk(panel)))
+
+
+def wordless(panel: dict) -> list:
+    """Who only laughs or makes a stage-marked sound and says no word: a sound in AUDIO, no speaker in the locks."""
+    talk = _talk(panel)
+    said = {_speaker_of(h) for h, words, _ in talk if h and words}
+    vo, vo_cues = delivery(panel.get("voiceover") or "")
+    return list(dict.fromkeys([_speaker_of(h) for h, words, cues in talk if h and cues and not words
+                               and _speaker_of(h) not in said] + (["the narrator"] if vo_cues and not vo else [])))
+
+
+def _nonverbal(who: str, cues: list) -> str:
+    return f"{who}, non-verbal only, no words: {', '.join(cues)}"
+
+
 def _audio_block(panel: dict, voices: list) -> tuple:
-    """(audio_text, speaker_names_in_order_or_None)"""
+    """(audio_text, speaker_names_in_order_or_None). Laughter and stage marks leave the spoken text as delivery
+    cues ('Fortunato (m), laughing: …'); a line of nothing else is a non-verbal line, its speaker no speaker."""
     sound = ambient_sounds(panel)
-    sound_line = (f"Background sounds: {sound}. SFX only. No music."
-                  if sound else "Background sounds: ambient SFX only. No music.")
+    sound_line = f"Background sounds: {sound or 'ambient'}."
     lines = [sound_line]
     # Voice casting first (Item 5b OpenRouter route: prose descriptors, no
     # native <AUDIO_N> slots) — speaker lines below stay untouched.
@@ -302,28 +332,30 @@ def _audio_block(panel: dict, voices: list) -> tuple:
             lines.append(f"Voice: {v.speaker or 'narrator'}: {v.descriptor}")
     speakers = []
     away = {v.speaker for v in voices if v.kind == "off_screen"}
-    for head, text in _split_dialogue(panel.get("dialogue", "")):
+    for head, text, cues in _talk(panel):
         tag = _voice_tag_for(head, voices)
         prefix = f"{tag} " if tag else ""
+        how = f", {cue_words(cues)}" if cues else ""
         if head and _speaker_of(head) in away:
-            lines.append(f"{prefix}OFF-SCREEN VOICE ({_speaker_of(head)} speaks it, lips in frame do not move): {text}")
-            continue
-        lines.append(f"{prefix}{head}: {text}" if head else text)
-        if head:  # else a continuation line, not another speaker
-            speakers.append(_speaker_of(head))
-    vo = (panel.get("voiceover") or "").strip()
-    vo_tags = [v for v in voices if v.kind == "voiceover"]
-    if vo:
-        vo_tag = vo_tags[0].tag if vo_tags else ""
-        if vo_tags and vo_tags[0].speaker:
-            lines.append(
-                f"{vo_tag} OFF-SCREEN VOICE OVER ({vo_tags[0].speaker} speaks it, "
-                "lips do not move): " + f"\"{vo}\"")
+            lines.append(f"{prefix}OFF-SCREEN VOICE ({_speaker_of(head)} speaks it{how}, lips in frame do not move): {text}"
+                         if text else f"{prefix}OFF-SCREEN, lips in frame do not move: {_nonverbal(_speaker_of(head), cues)}")
+        elif not text:
+            lines.append(prefix + _nonverbal(head or "the same person", cues))
         else:
-            lines.append(f"{vo_tag} OFF-SCREEN VOICE OVER (lips do not move): \"{vo}\"")
-    rules = ("At least 1 second of silence after each spoken line; "
-             "no ad-libs in any language.")
-    return "\n".join(lines) + "\n" + rules, speakers
+            lines.append(f"{prefix}{head}{how}: {text}" if head else text)
+            if head:  # else a continuation line, not another speaker
+                speakers.append(_speaker_of(head))
+    vo, vo_cues = delivery(panel.get("voiceover") or "")
+    vo_tags = [v for v in voices if v.kind == "voiceover"]
+    if vo or vo_cues:
+        vo_tag = vo_tags[0].tag if vo_tags else ""
+        who = vo_tags[0].speaker if vo_tags else ""
+        lips = ", ".join(filter(None, [who and f"{who} speaks it", cue_words(vo_cues), "lips do not move"]))
+        lines.append(f"{vo_tag} OFF-SCREEN VOICE OVER ({lips}): \"{vo}\"" if vo else
+                     f"{vo_tag} OFF-SCREEN VOICE OVER, lips do not move: {_nonverbal(who or 'narrator', vo_cues)}")
+    rules = ("\nAt least 1 second of silence after each spoken line; no ad-libs in any language."
+             if spoken(panel) else '')
+    return "\n".join(lines) + rules, speakers  # a silent clip's Silence lock is its only word on speech
 
 
 def _hard_prohibitions(prompts: dict = None) -> str:
@@ -410,6 +442,9 @@ def _positive_locks(panel: dict, refs: list, voices: list, speakers: list) -> st
     multi = len(panel.get("shots") or []) > 1
     locks = [POSITIVE_PHOTO_LOCKS_MULTISHOT if multi else POSITIVE_PHOTO_LOCKS]
     n_speakers = len(dict.fromkeys(speakers)) if speakers else 0
+    mute = wordless(panel)  # laughter-only lines: a sound, not speech
+    sounds = (f" Only exception: {', '.join(mute)} {'make' if len(mute) > 1 else 'makes'} the non-verbal sounds in "
+              "AUDIO, without words." if mute else "")
     if n_speakers:
         names = ", ".join(dict.fromkeys(speakers))
         locks.append(
@@ -417,15 +452,15 @@ def _positive_locks(panel: dict, refs: list, voices: list, speakers: list) -> st
             f"{'s' if n_speakers > 1 else ''} "
             f"{'speak' if n_speakers > 1 else 'speaks'} in this clip "
             f"({names}). "
-            "Every other visible person stays silent; their lips do not move."
+            "Every other visible person stays silent; their lips do not move." + sounds
             + (" This holds in EVERY shot of the clip."
                if len(panel.get("shots") or []) > 1 else ""))
-    elif any(v.kind == "off_screen" for v in voices):
+    elif any(v.kind == "off_screen" and v.speaker not in mute for v in voices):
         locks.append("Lip lock: every line is spoken off-screen; no visible person's lips move.")
-    elif not any((panel.get(k) or "").strip() for k in ("dialogue", "voiceover")):
+    elif not spoken(panel):
         # nothing to say: an empty AUDIO left the model to invent speech (Doppelganger S1P8: an English line)
         locks.append("Silence lock: nobody speaks in this clip, on screen or off; mouths stay closed except to "
-                     "breathe; no voices, whispers or narration in any language.")
+                     "breathe; no voices, whispers or narration in any language." + sounds)
     for b in refs:
         if b.role == "location":
             locks.append(
@@ -626,6 +661,11 @@ def _motion_cadence(duration: int, multi_shot: bool = False) -> str:
     )
 
 
+def place_terrain(panel: dict) -> tuple[str, str]:
+    """(motion, sound) lines of the panel's place when it is no ground under air (`annotate` writes `terrain`)."""
+    return place_physics(**panel.get('terrain') or {})
+
+
 def _physics_rules(panel: dict) -> str:
     """PHYSICS RULES — grounded weight and object interaction.
 
@@ -636,6 +676,8 @@ def _physics_rules(panel: dict) -> str:
     The idea: name the SPECIFIC physical interactions in this shot and say
     they have weight. Without it, characters slide and props float.
     """
+    if motion := place_terrain(panel)[0]:  # "Nothing floats" in open space fought the place
+        return f"{motion} Everything keeps real inertia and mass; no clipping through surfaces."
     actors = panel.get("state", {}).get("actors", []) or []
     named = [a.get("name") for a in actors if a.get("in_frame") and a.get("name")]
     if named:
@@ -756,20 +798,26 @@ def simple_video_prompt(panel: dict, speech: str) -> str:
     intent = (panel.get('motion_intent') or '').strip()
     return (
         f"{ANIMATION_PROHIBITIONS}"
-        f"BACKGROUND SOUNDS: SFX ONLY, NO MUSIC\n\n"
+        f"{SFX_ONLY}\n\n"
         f"VIDEO INSTRUCTIONS: Filming Action Movie. Smooth transition, high temporal consistency.\n"
         f"STYLE: Hyper-realistic cinematic photography, shot on Arri Alexa Mini LF with 50mm lens.\n\n"
         f"START: {panel.get('visual_start', '')}\n\n"
         f"CAMERA: {panel.get('lights_and_camera', '')}\n\n"
         + (f"MOTION INTENT: {intent}\n\n" if intent else '')
         + f"ANIMATION: {clean_motion(panel.get('motion_prompt')) or 'Animate this.'}\n\n"
-        f"{speech}\n"
+        + ''.join(f"{line}\n\n" for line in place_terrain(panel) if line)
+        + f"{speech}\n"
     )
 
 
-def _scene_setup(scene: dict | None) -> str:
-    where = ((scene or {}).get('location') or '').strip()
-    parts = [p for p in (f"Scene at {where}." if where else '', scene_arc(scene)) if p]
+def _scene_setup(scene: dict | None, panel: dict | None = None) -> str:
+    """The scene's place and logline; the turn named only on its own panel: 'The scene turns at P4' in P1's clip
+    invited the turn's events early (CRAB S1P1: the streetlights' death and the radio's silence)."""
+    scene = scene or {}
+    where = (scene.get('location') or '').strip()
+    turn = scene.get('turn_panel')
+    at_turn = "This shot is the scene's turn." if turn and turn == (panel or {}).get('panel_index') else ''
+    parts = [p for p in (f"Scene at {where}." if where else '', (scene.get('scene_logline') or '').strip(), at_turn) if p]
     return ' '.join(parts) + ' ' if parts else ''
 
 
@@ -802,6 +850,8 @@ def build_video_prompt(panel: dict, refs: list, voices: list,
     pd = {"panel": panel, "visual_start": vs, "header": header, "vs_clean": vs_clean,
           "anchor_refs": anchor_refs, "spatial_map": spatial_map}
     audio_text, speakers = _audio_block(panel, voices)
+    if sound := place_terrain(panel)[1]:
+        audio_text = f"{audio_text}\n{sound}".strip()
 
     dialogue_present = bool((panel.get("dialogue") or "").strip())
     lock_text = _positive_locks(panel, refs, voices,
@@ -821,7 +871,7 @@ def build_video_prompt(panel: dict, refs: list, voices: list,
         blocks.append(("STYLE PREFIX", style_prefix))
     blocks += [
         ("SCENE CONTEXT",
-         _scene_setup(scene) +
+         _scene_setup(scene, panel) +
          f"This shot: {(panel.get('motion_intent') or '').strip()} "
          f"({emotion_range(panel.get('emotional_beat'))})".rstrip()
          + (f" {era}" if era else "")),
@@ -848,7 +898,9 @@ def build_video_prompt(panel: dict, refs: list, voices: list,
         ("POSITIVE LOCKS", lock_text),
         ("HARD PROHIBITIONS", _hard_prohibitions(prompts).rstrip()),
     ]
-    prompt = "\n\n".join(f"{name}: {body}" for name, body in blocks)
+    lines = [f"{name}: {body}" for name, body in blocks]
+    lines.insert(bool(style_prefix), SFX_ONLY)  # right after the STYLE PREFIX, which primes everything after it
+    prompt = "\n\n".join(lines)
     logger.debug("built video prompt (%d chars) for panel %s",
                  len(prompt), panel.get('panel_index'))
     return prompt

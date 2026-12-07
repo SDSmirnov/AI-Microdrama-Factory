@@ -15,6 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from lib.animation.prompt_builder import build_video_prompt
 from lib.animation.refs import RefBite
 from lib.animation.voices import resolve_voice
+from lib.core.utils import delivery
 
 
 def _panel(dialogue="Ху (мужской): Опять учения.", settings=None):
@@ -234,6 +235,23 @@ class SimpleSpeechTests(unittest.TestCase):
         self.assertIn("Ruslan-Vikontov (off-screen, no lips in frame move, male voice", simple_speech(panel, BILLIONAIRE))
         self.assertNotIn("Only the speaking person's lips move", simple_speech(panel, BILLIONAIRE))
 
+    def test_laughter_leaves_the_line_as_a_delivery_cue(self):
+        from lib.animation.voices import simple_speech
+        panel = {**_panel("Руслан (м): Ха-ха-ха! Девушка глубокая.", {}), "visual_start": "MS\nRuslan-Vikontov: frame-left"}
+        speech = simple_speech(panel, BILLIONAIRE)
+        self.assertIn('Ruslan-Vikontov (frame-left, male voice, ~55 years old, laughing): "Девушка глубокая."', speech)
+        self.assertNotIn("Ха", speech)
+
+    def test_laughter_only_line_is_a_wordless_sound_not_silence(self):
+        from lib.animation.voices import SILENCE, WORDLESS, simple_speech
+        panel = {**_panel("Руслан (м): Ха! ха! ха! — хе! хе! хе!", {}), "visual_start": "MS\nRuslan-Vikontov: frame-left"}
+        speech = simple_speech(panel, BILLIONAIRE)
+        self.assertTrue(speech.startswith(WORDLESS), speech)
+        self.assertIn("non-verbal only, no words: laughs, chuckles", speech)
+        self.assertNotIn('"', speech)
+        self.assertNotIn(SILENCE, speech)
+        self.assertNotIn("lips move", speech)
+
     def test_geometry_free_start_still_puts_the_speaker_on_screen(self):
         """Billionaire S3P3: START lines with no frame side (the blocking holds them) read as off-screen."""
         from lib.animation.voices import simple_speech
@@ -248,3 +266,28 @@ class SimpleSpeechTests(unittest.TestCase):
         panel = {**_panel("", ALISA_SETTINGS), "voiceover": "Мне нужен ты весь."}
         self.assertIn('OFF-SCREEN NARRATOR FEMALE VOICE OVER (in her late 20s, pensive)', simple_speech(panel, BILLIONAIRE))
         self.assertEqual(simple_speech(_panel("", {})), SILENCE)
+
+
+class DeliveryTests(unittest.TestCase):
+    """utils.delivery: written laughter and stage marks out of the spoken text (Amontillado's 'Ha! ha! ha!')."""
+
+    def test_amontillado_laughter_only(self):
+        self.assertEqual(delivery("Ha! ha! ha! — he! he! he!"), ("", ["laughs", "chuckles"]))
+
+    def test_mixed_line_keeps_the_words(self):
+        self.assertEqual(delivery("Ha! ha! ha! — he! he! he! — a very good joke indeed — an excellent jest."),
+                         ("a very good joke indeed — an excellent jest.", ["laughs", "chuckles"]))
+        self.assertEqual(delivery("hahaha, fine"), ("fine", ["laughs"]))
+
+    def test_russian(self):
+        self.assertEqual(delivery("Ха-ха-ха! Ну ты даёшь."), ("Ну ты даёшь.", ["laughs"]))
+        self.assertEqual(delivery("Да, хе-хе, конечно"), ("Да, конечно", ["chuckles"]))
+        self.assertEqual(delivery("Хи-хи."), ("", ["giggles"]))
+
+    def test_stage_marks(self):
+        self.assertEqual(delivery("(смеётся) Хватит."), ("Хватит.", ["смеётся"]))
+        self.assertEqual(delivery("*laughs* Fine. [sighs]"), ("Fine.", ["laughs", "sighs"]))
+
+    def test_words_holding_ha_stay(self):
+        for line in ("Give me your hand.", "Хата сгорела, хохол.", "He said hi.", "Ha! You came."):
+            self.assertEqual(delivery(line), (line, []))

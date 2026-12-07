@@ -154,17 +154,18 @@ class GrokOpenRouterAnimator(BaseAnimator):
     # Refs + prompt (Items 2-3)
     # ------------------------------------------------------------------
 
-    def _spatial_map(self, scene: dict) -> str:
-        """Item 8a: per-scene spatial map, computed once per run."""
+    def _spatial_map(self, scene: dict, panel: dict | None = None) -> str:
+        """Item 8a: per-(scene, place) spatial map, computed once per run."""
         if self.project is None or not scene:
             return ""
-        sid = int(scene.get('scene_id', 0))
-        if sid not in self._spatial_cache:
+        from lib.studio.ledger import area_of, panel_place
+        key = (int(scene.get('scene_id', 0)), area_of(panel_place(panel, scene)) if panel else '')
+        if key not in self._spatial_cache:
             from lib.animation.refs import _RefCatalog
             from lib.animation.prompt_builder import build_spatial_map
-            self._spatial_cache[sid] = build_spatial_map(
-                scene, _RefCatalog(self.project))
-        return self._spatial_cache[sid]
+            self._spatial_cache[key] = build_spatial_map(
+                scene, _RefCatalog(self.project), panel)
+        return self._spatial_cache[key]
 
     def _prepare(self, scene: dict, panel: dict, panels_dir: Path) -> Optional[dict]:
         """Resolve assets for one panel: refs (assembler), prompt (builder),
@@ -200,7 +201,7 @@ class GrokOpenRouterAnimator(BaseAnimator):
         voices = resolve_voice(panel, bites, getattr(self.project, 'character_info', {}) or {})
         # Item 8a: per-(scene, location) spatial map, computed once per run
         # and pasted verbatim as SPATIAL BLOCKING's first line.
-        smap = self._spatial_map(scene)
+        smap = self._spatial_map(scene, panel)
 
         reference_images = [b.png for b in bites if b.role != 'first_frame' and b.png]
         last_frame = None
@@ -336,7 +337,7 @@ class GrokOpenRouterAnimator(BaseAnimator):
                     [b for b in bites if b.role != 'first_frame']
 
         prompt = build_video_prompt(master_panel, bites, [], 2,
-                                    spatial_map=self._spatial_map(scene) or None, prompts=self.prompts)
+                                    spatial_map=self._spatial_map(scene, master_panel) or None, prompts=self.prompts)
         prep = {
             'start_path': start_path,
             'end_path': None,

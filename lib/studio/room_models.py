@@ -10,6 +10,13 @@ import re
 
 DEFAULT_CATEGORY = 'generic'
 
+WALL_TOL_M = 0.2  # doors and windows within this of a wall are on it
+# The wall an interior doorway stands in: built by code (partition_pieces), never named by an anchor.
+PARTITION = 'partition'
+_DOORWAY_MIN_H_M = 1.5
+# Openings named for having no leaf: an unstated mechanism is 'none', not a closed door (the palazzo's portal drew one).
+_LEAFLESS = ('doorway', 'archway', 'arch', 'opening', 'portal')  # an upright opening: a floor or ceiling hatch stands in no partition
+
 # Not drawn: props under ~30 cm (room QA ignores them too) and parts of
 # objects that are drawn anyway. A 0.6 m generic box would misplace them.
 SKIP_CATEGORY = 'skip'
@@ -73,7 +80,7 @@ CATEGORY_RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ('balcony', ('balcony', 'mezzanine', 'gallery')),
     ('gate', ('gate',)),
     ('fence', ('fence', 'palisade', 'picket')),
-    ('door', ('door', 'doorway', 'hatch', 'gateway', 'archway', 'arch', 'opening')),
+    ('door', ('door', 'doorway', 'hatch', 'gateway', 'archway', 'arch', 'opening', 'portal')),
     ('pipe', ('pipe', 'conduit', 'vent')),
     # Human-sized figures and stands share the plinth-and-shaft column model.
     ('column', ('column', 'pillar', 'post', 'beam', 'pedestal', 'statue', 'bust',
@@ -283,6 +290,7 @@ CATEGORY_HEX: dict[str, str] = {
     'artwork': '#8e6bbf',
     'patch': '#aab2b8',
     'panel': '#bcc3c8',
+    'partition': '#a8a29a',
     'staircase': '#8d7b68',
     'platform': '#b9a78d',
     'ladder': '#b08d57',
@@ -420,3 +428,29 @@ def srgb_hex_to_linear(hex_color: str) -> list[float]:
     channels = [int(value[i:i + 2], 16) / 255 for i in (0, 2, 4)]
     return [c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
             for c in channels]
+
+
+def partition_pieces(center: list[float], size: list[float], width_m: float, depth_m: float,
+                     room_h: float) -> list[tuple[list[float], list[float]]]:
+    """(centre, size) in metres of the partition a door off every wall stands in: wall to wall along its run either
+    side of it, and over it to the ceiling. An enfilade's portal mid-room was drawn as a solid block on the axis
+    (Amontillado palazzo suites). None for a door on a wall or a hatch."""
+    (x, y, z), (sx, sy, sz) = center, size
+    if min(x, width_m - x, y, depth_m - y) <= WALL_TOL_M or sz < _DOORWAY_MIN_H_M:
+        return []
+    along_x = sx >= sy
+    mid, run, span = (x, sx, width_m) if along_x else (y, sy, depth_m)
+    thick, top = max(min(sx, sy), 0.1), z + sz / 2
+    pieces = []
+    for lo, hi, z0 in ((0.0, mid - run / 2, 0.0), (mid + run / 2, span, 0.0), (mid - run / 2, mid + run / 2, top)):
+        if hi - lo < 0.05 or room_h - z0 < 0.05:
+            continue
+        c, length = (lo + hi) / 2, hi - lo
+        pieces.append(([c, y, (z0 + room_h) / 2] if along_x else [x, c, (z0 + room_h) / 2],
+                       [length, thick, room_h - z0] if along_x else [thick, length, room_h - z0]))
+    return pieces
+
+
+def door_opens(obj: dict) -> str:
+    """The stated door mechanism; 'none' for an archway, portal or bare opening that states none."""
+    return obj.get('opens') or ('none' if any(f' {w} ' in t for t in _texts(obj) for w in _LEAFLESS) else '')

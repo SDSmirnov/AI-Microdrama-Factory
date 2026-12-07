@@ -47,11 +47,12 @@ def _required():
 
 class CharacterSchemaTests(unittest.TestCase):
     def test_no_new_fields_and_required_untouched(self):
-        # the six required keys unchanged; voice is the one optional field added since 7a
+        # the six required keys unchanged; optional since 7a: voice, and the outdoor terrain (ground, medium)
         self.assertEqual(_required(),
                          ["name", "logline_subject_info", "visual_desc", "type",
                           "style_reference", "video_visual_desc"])
-        self.assertEqual(len(_props()), 12)
+        self.assertEqual(len(_props()), 14)
+        self.assertLessEqual({"ground", "medium"}, set(_props()))
         self.assertIn("voice", _props())
         self.assertNotIn("acting_profile", _props())
 

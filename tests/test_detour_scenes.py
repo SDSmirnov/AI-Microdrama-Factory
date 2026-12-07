@@ -43,9 +43,11 @@ class SceneArcTests(unittest.TestCase):
 
     def test_video_scene_context_opens_with_place_and_arc(self):
         scene = {'location': 'Dzhukich-Office', 'scene_logline': 'Kerk pushes; Dzhukich stalls.', 'turn_panel': 5}
-        prompt = build_video_prompt({'motion_intent': 'Kerk leans in.'}, [], [], 4, scene=scene)
-        self.assertIn('SCENE CONTEXT: Scene at Dzhukich-Office. Kerk pushes; Dzhukich stalls. The scene turns at P5. '
-                      'This shot: Kerk leans in.', prompt)
+        prompt = build_video_prompt({'motion_intent': 'Kerk leans in.', 'panel_index': 1}, [], [], 4, scene=scene)
+        self.assertIn('SCENE CONTEXT: Scene at Dzhukich-Office. Kerk pushes; Dzhukich stalls. '
+                      'This shot: Kerk leans in.', prompt)  # P1 is told nothing of the turn at P5 (CRAB S1P1)
+        turn = build_video_prompt({'motion_intent': 'Kerk leans in.', 'panel_index': 5}, [], [], 4, scene=scene)
+        self.assertIn("Kerk pushes; Dzhukich stalls. This shot is the scene's turn. This shot:", turn)
         self.assertIn('SCENE CONTEXT: This shot: Kerk leans in.', build_video_prompt({'motion_intent': 'Kerk leans in.'}, [], [], 4))
 
 
@@ -113,9 +115,18 @@ class DetourKindTests(unittest.TestCase):
             self.assertIs(_extract_episode_exit({'scenes': [PRESENT, vision]})['scene'], PRESENT)
 
     def test_rule_names_the_setting_trigger(self):
-        self.assertIn('Any change of setting starts a new scene', DETOUR_RULE)
+        self.assertIn('Any change of time or reality, and any place outside its environment, starts a new scene',
+                      ' '.join(DETOUR_RULE.split()))
         for kind in ('flashback', 'foresight', 'vision'):
             self.assertIn(kind, DETOUR_RULE)
+
+    def test_people_outside_are_never_set_in_the_rooms_ahead(self):
+        """Lincor S01E02: Yason and Kerk's flight through a meteor stream to the battleship was set in its nozzle,
+        the nearest room the refs had: outside, a scene takes the Outdoor ref, else the Exterior, else ''."""
+        rule = ' '.join(DETOUR_RULE.split())
+        self.assertIn('not even the one they are headed for', rule)
+        self.assertIn("Outdoor reference of where they are, else the vehicle's or building's Exterior reference, else ''",
+                      rule)
 
 
 class SceneSettingTests(unittest.TestCase):
