@@ -1,0 +1,276 @@
+{
+  "logline": "A ruthless film studio CEO fires all human actors to replace them with cheap AI digital clones, celebrating guaranteed billions until the cold machinery reveals its terrifying reality.",
+  "title": "Digital Twin: Chapter 1",
+  "characters": [
+    "General-Director",
+    "Manager",
+    "Chief-Accountant",
+    "Dima",
+    "Kolya",
+    "Drunk-Man"
+  ],
+  "episodes": [
+    {
+      "episode_id": 1,
+      "location": "Len-Film-Meeting-Room",
+      "daytime": "Day",
+      "raw_narrative": "В переговорной студии «Лень фильм» пахнет дорогим кожзаменителем и дешёвыми духами, хотя ещё год назад здесь витал аромат настоящей кожи, итальянского кофе и дорогого парфюма. Всё потому, что год назад здесь трудились живые люди, капризные, требовательные. Брррр! Теперь от них осталась лишь лёгкая ностальгия и воспоминания, как всё может быть… хреново!\nГенеральным директором в компании работает пятидесятилетний мужчина с мешками под глазами, который восседает во главе стола и чувствует себя Наполеоном после Аустерлица. Только вместо солдат у него серверы, а вместо пушек — графики роста прибыли. Тёплая волна самодовольства поднимается выше с каждым заработанным рублём, и ему всё отчётливее кажется, что он наконец-то ухватил удачу за хвост. Теперь главное — её покрепче держать в руках и не отпускать!\nСлева от него расположился Менеджер, чья спина научилась быстро принимать форму офисного кресла. Профессиональный навык! Обычно он не чувствует ничего, кроме вибрации уведомлений о поступлении денег, но сегодня даже на его лице проступает что-то похожее на радость.\nСправа от него — Главный бухгалтер, ему уже далеко за шестьдесят, у него вечно подозрительное лысое лицо. Все втихушку сравнивают его с кротом, вылезшим на свет. Хех! Метко, однако!\nЗа окном переговорной — типовой бизнес-центр, внутри — тишина, ни одного живого актёра на этаже или голоса, который мог бы сказать «нет». Серверная в соседней комнате гудит, работая на полную мощность, просчитывая сцены фильмов и тут же конвертируя просмотры в деньги.\nГендир берёт в руки планшет и произносит то, что вертелось у него на языке весь квартал:\n— Двести миллионов экономии только на одном проекте. Ты это видишь? Двести! Где вы раньше были с этим вашим... цифровым двойником?\nМенеджер поправляет очки, стекло поблёскивает, отражая суть новой эпохи. Он говорит голосом человека, который только что нащупал настоящую золотую жилу:\n— Ждали увеличения вычислительных мощностей и падения стоимости генераций. Раньше сделать одного виртуального актёра стоило как пятерых живых. Ха! Теперь это дешевле, чем нанять стажёра-статиста. Осталось только заручиться лояльностью массового зрителя. Какая мелочь!\nГлавбух ёрзает в кресле. В его голове рождаются сомнения:\n— А зритель? Он же не дурак. Ему нужны любимые лица актёров!\nГендир уже поймал свою волну и отмахивается от сомнения бухгалтера, как от назойливой мухи, которая случайно залетела в комнату:\n— Дело привычки. Это решаемо! Не парься!\nПауза. За стеной вычислительный кластер завершил очередной эпизод, отправляя его прямо в стриминг за новыми миллионами. Менеджер отрывается от планшета и смотрит сначала на Гендира, а потом на Главбуха, и тут он говорит то, о чём они все думали, но боялись произнести вслух:\n— Но как это вообще допустимо, чтобы какой-то человек аккумулировал на себе столько внимания. За какие такие заслуги какой-то актёришко может просто взять и стать любимчиком для миллионов? Это в высшей мере социально несправедливо!\nГендир охотно кивает, и в его голове проносится вереница лиц актёров, которых он успел возненавидеть за годы работы. Требовательные, капризные, моральные уроды! Они могли разрушить всю его аналитику одним постом в соцсетях и уходили в другой проект за минуту до подписания контракта. Хотели трейлер с джакузи и семь выходных в неделю. Ааааа!\n— Именно, — произносит он с чувством человека, который только что познал настоящее откровение. — Всё это допускалось только потому, что актёры использовались глобальными медийными компаниями для продвижения идей, моделей поведения и товаров.\nМенеджер закрывает планшет торжественным жестом и произносит следующие слова медленно, смакуя каждую букву, вкладывая в них весь свой интеллект:\n— А сейчас в этом нет необходимости! Вокруг каждого человека индивидуальное информационное пространство, генерируемое персонально для него. Вычислительные мощности выросли, стоимость генерации персонализированного медийного контента упала. Эврика!\nЭйфория накрывает комнату словно цунами. Гендир чувствует, как у него чешутся ладони — верный признак того, что скоро он заработает по-настоящему огромные деньги. Сомнения главбуха рассеиваются, пазл складывается. Менеджер испытывает момент озарения, какой бывает только у математиков, решивших уравнение, которое раньше казалось нерешаемым. Они смотрят друг на друга, в их взглядах читается: «Теперь мы боги кинематографа, артисты больше не нужны и отправляются на свалку истории».",
+      "rewritten_condensed_narrative": "Гендир ударяет планшетом по столу переговорной. Графики показывают прибыль. Гендир кричит Менеджеру: «Двести миллионов экономии только на одном проекте». Гендир тычет пальцем в цифры: «Ты это видишь? Двести!» Гендир напирает: «Где вы раньше были с цифровым двойником?» Менеджер поправляет сползающие очки, блеснув стеклом: «Ждали вычислительных мощностей и падения стоимости генераций». Менеджер усмехается: «Раньше один виртуальный стоил как пятеро». Менеджер разводит руками: «Теперь это дешевле стажёра-статиста». Главбух беспокойно ёрзает в кресле, морща лысину: «А зритель? Ему нужны любимые лица!» Гендир нетерпеливо отмахивается от Главбуха: «Дело привычки. Это решаемо! Не парься!» Менеджер выпрямляется, глядя на коллег: «За какие заслуги актёришко становится любимчиком?» Менеджер рубит ладонью воздух: «Это в высшей мере социально несправедливо!» Гендир с хищным торжеством кивает: «Именно. Актёры использовались для продвижения идей». Менеджер с щелчком захлопывает чехол планшета: «А сейчас в этом нет необходимости!» Менеджер наставительно поднимает палец: «Вокруг каждого — персональное информационное пространство». Менеджер с восторгом чеканит: «Стоимость генерации контента упала. Эврика!» Гендир потирает зудящие ладони, алчно улыбаясь. Все трое замирают в хищном триумфе.",
+      "scenes": [
+        {
+          "scene_local_id": 1,
+          "location": "Len-Film-Meeting-Room",
+          "panel_count": 9,
+          "scene_instructions": "INITIAL SPATIAL DISPOSITION:\nGeneral-Director sits in ceo-office-armchair at the far head of conference-table facing the entrance door. Manager sits in manager-office-armchair along the table-left-zone facing right. Chief-Accountant sits in accountant-office-armchair along table-right-zone facing left. The panoramic window-wall is behind General-Director.\n\nSONIC ARC: P1: low heavy server drone through wall. P2-P3: dry paper rustle and sharp voice. P4: skeptical grumble. P5-P6: mounting resonant executive voices. P7: drop to dead silence and heavy breathing. P8: sharp snap of tablet cover. P9: swelling electronic humming crescendo, cut to silence.\n\nP1 [cold_open | MS | Len-Film-Meeting-Room]:\n  POWER: General-Director dominates the room from the head of the conference table, slamming his dark digital tablet down onto the dark mahogany veneer.\n  EMOTION: Upper eyelids strained, hooded left ptosis eyelid sagging, teeth bared in an aggressive triumphant grimace, nostrils flared.\n  STAKE OBJECT: The glowing tablet screen displaying a jagged green quarterly savings curve and bold financial figures.\n  STATE: The meeting transitions instantly from mundane corporate review into radical corporate purge.\n  DIALOGUE SEED: Гендир: «Двести миллионов экономии на одном проекте!»\n  THREAD→P2: General-Director's stabbing forefinger remains pinned to the glowing digital display as he leans across the table toward Manager.\n\nP2 [verbal_hook | CU | Len-Film-Meeting-Room]:\n  POWER: General-Director holds absolute interrogative command, thrusting his chin forward across the polished table surface.\n  EMOTION: Deep vertical crease between low heavy brows, eyes wide and interrogative, predatory smugness around tight lips.\n  STAKE OBJECT: Glowing numerical display on the tablet reflecting off General-Director's dark iris.\n  STATE: The financial reality of the digital twin technology is weaponized against past production delays.\n  DIALOGUE SEED: Гендир: «Где вы раньше были с двойником?»\n\nP3 [context | CU | Len-Film-Meeting-Room]:\n  POWER: Manager claims intellectual authority, pushing thin wire-frame spectacles up the bridge of his flat nose with an index finger.\n  EMOTION: Eyes gleaming behind reflective lenses, subtle smirk creasing his rounded cheeks, arrogant entitlement.\n  STAKE OBJECT: Wireframe glasses reflecting twin specular LED flares and distorted digital graphs.\n  STATE: The financial shift from costly biological actors to cheap algorithms is formally presented as an economic inevitability.\n  DIALOGUE SEED: Менеджер: «Ждали падения стоимости генераций. Эврика!»\n\nP4 [emotional_capture | MS | Len-Film-Meeting-Room]:\n  POWER: Chief-Accountant interrupts the euphoria from the right flank, leaning forward with his liver-spotted jowls tight.\n  EMOTION: Deeply suspicious hooded green eyes squinting like a mole in daylight, mouth open revealing the gap between upper front teeth.\n  STAKE OBJECT: A single crumpled cost-chart printout clutched under Chief-Accountant's heavy palm on the table.\n  STATE: The voice of traditional market reality challenges the executives' tech utopian gamble.\n  DIALOGUE SEED: Главбух: «А зритель? Ему нужны любимые лица!»\n\nP5 [crystallization | CU | Len-Film-Meeting-Room]:\n  POWER: General-Director effortlessly reasserts authority, sweeping a dismissive hand across frame-left, cutting off Chief-Accountant.\n  EMOTION: Curled upper lip in dismissive contempt, heavy eye-bags flexing with callous amusement.\n  STAKE OBJECT: The empty air between the executives where actor contracts once stood.\n  STATE: Human emotional attachment from the audience is formally dismissed as a malleable consumer habit.\n  DIALOGUE SEED: Гендир: «Дело привычки. Это решаемо! Забудь!»\n\nP6 [rising_action | MS | Len-Film-Meeting-Room]:\n  POWER: Manager takes control of the narrative, leaning both elbows on the mahogany edge and slicing his right palm horizontally.\n  EMOTION: Fanatical gleam in widened brown eyes, mouth twisted in moralistic resentment against famous actors.\n  STAKE OBJECT: The closed leather-bound folio lying beside Manager's arm.\n  STATE: Corporate cost-cutting masquerades as social justice and egalitarian vengeance against celebrity culture.\n  DIALOGUE SEED: Менеджер: «Актёришко стал любимчиком? Социально несправедливо!»\n\nP7 [pivot | ECU | Len-Film-Meeting-Room]:\n  POWER: General-Director isolated in frame against the sterile overcast gray of the window-wall.\n  EMOTION: Left eyelid drooping low in ptosis, jaw muscles rippling, pupils dilated with pure unchecked megalomania.\n  STAKE OBJECT: General-Director's twitching, itching open palm resting on the edge of the dark table.\n  DIALOGUE SEED: VO: Ухватил я удачу за хвост.\n\nP8 [mid_revelation | MS | Len-Film-Meeting-Room]:\n  POWER: Manager snaps the heavy magnetic protective cover of the tablet shut with a sharp audible click.\n  EMOTION: Chin raised high, broad cheeks flushed with triumphant self-righteousness.\n  STAKE OBJECT: The shut tablet, now a black mirror reflecting the ceiling luminaires.\n  STATE: The final philosophical justification for eliminating human artists is cemented.\n  DIALOGUE SEED: Менеджер: «Вокруг каждого — персональный контент!»\n\nP9 [tension_peak | CU | Len-Film-Meeting-Room]:\n  POWER: General-Director stands slightly out of his chair, towering over the table, rubbing his palms vigorously together.\n  EMOTION: Predatory grin pulling loose skin tight across his hooked nose, dark eye-bags trembling with greed.\n  STAKE OBJECT: The vibrating server partition wall visible in deep background over General-Director's shoulder.\n  STATE: The studio executives cross the point of no return, declaring biological actors obsolete.\n  DIALOGUE SEED: VO: Мы теперь боги кинематографа.\n  EPISODE EXIT STATE:\n    Location: Len-Film-Meeting-Room\n    Character positions: General-Director half-risen in front of ceo-office-armchair at head of table; Manager seated in manager-office-armchair leaning forward; Chief-Accountant frozen in accountant-office-armchair.\n    Active lighting: Cold-white 5000K overhead LED light blending with flat overcast daylight from window-wall.\n    Active props: Dark tablet on mahogany table, cost-chart paper printout.\n    Next episode opens on: Dima's thumb flicking down the glowing screen of Dima-Phone inside a moving commuter train.",
+          "background_activity": {
+            "crowd_type": "",
+            "density": "none",
+            "movement": "",
+            "focal_plane": ""
+          },
+          "transition_in": "new_location",
+          "detour": "none",
+          "setting": "",
+          "entry_state": [
+            {
+              "character": "General-Director",
+              "place": "ceo-office-armchair",
+              "vehicle_position": "none",
+              "visual_ref": "General-Director"
+            },
+            {
+              "character": "Manager",
+              "place": "manager-office-armchair",
+              "vehicle_position": "none",
+              "visual_ref": "Manager"
+            },
+            {
+              "character": "Chief-Accountant",
+              "place": "accountant-office-armchair",
+              "vehicle_position": "none",
+              "visual_ref": "Chief-Accountant"
+            }
+          ],
+          "exit_state": [
+            {
+              "character": "General-Director",
+              "place": "ceo-office-armchair",
+              "vehicle_position": "none",
+              "visual_ref": "General-Director"
+            },
+            {
+              "character": "Manager",
+              "place": "manager-office-armchair",
+              "vehicle_position": "none",
+              "visual_ref": "Manager"
+            },
+            {
+              "character": "Chief-Accountant",
+              "place": "accountant-office-armchair",
+              "vehicle_position": "none",
+              "visual_ref": "Chief-Accountant"
+            }
+          ],
+          "initial_disposition": "General-Director is seated in ceo-office-armchair at the far head of the conference-table facing the entrance door. Manager is in manager-office-armchair on the left side facing right. Chief-Accountant is in accountant-office-armchair on the right side facing left."
+        }
+      ],
+      "visual_continuity_rules": "ACTIVE LIGHTING: Cold-white 5000K commercial modular LED troffers from acoustic grid ceiling, fill from flat grey overcast panoramic window-wall behind General-Director.\nCHARACTER POSITIONS: General-Director at far head of conference-table (ceo-office-armchair); Manager along table-left-zone; Chief-Accountant along table-right-zone.\nSPATIAL SETUP: Len-Film-Meeting-Room; dark mahogany veneer conference table center; solid soundproof server partition wall on left; panoramic glass window wall on far wall.\nACTIVE PROPS: Tablet computer on mahogany table; single paper printout of financial cost chart.\nSTATE CHANGES THIS EPISODE: none\nMOTIF: Twin reflections of cold digital screens in eyeglasses and dark windows replacing human eyes.\nINFORMATION STATE:\n  General-Director: Knows digital twins cut production costs by 200 million rubles | Believes audience loyalty is an easily manipulated habit | Does not know technological retribution is looming\n  Manager: Knows AI generation cost has dropped below an intern's wage | Believes personalized media bubbles will replace global film stars | Does not realize public backlash will emerge\n  Chief-Accountant: Knows actors still hold brand loyalty | Believes replacing stars might backfire financially | Does not know studio leadership will ignore all warnings\nRELATIONSHIP STATE:\n  General-Director→Manager: Allied exploiters | Shared greed and mutual validation | Strengthened by shared contempt for actors\n  General-Director→Chief-Accountant: Dominant superior to cautious bean-counter | Impatient dismissal | Subordinated accountant's skepticism\nCOMMITMENT STATE:\n  General-Director: Transition all upcoming studio slates exclusively to AI digital twins — active\nPROP STATE LEDGER:\n  Tablet computer: On conference table in front of General-Director | Screen locked/shut | Last closed by Manager\n  Cost-chart paper printout: Under Chief-Accountant's palm on table | Slightly rumpled | Pressed against table\nCHARACTER STATE LEDGER:\n  General-Director (EP1): Rust-brown wool blazer, dark charcoal button-up shirt | Fatigue eye-bags, ptosis left eyelid | Tablet computer | Len-Film-Meeting-Room | Has committed studio entirely to digital actor replacement\n  Manager (EP1): Light beige suit, beige dress shirt, wire-frame glasses | Slumped posture, flat cheek birthmark | Tablet cover | Len-Film-Meeting-Room | Ideological architect of personalized AI generation\n  Chief-Accountant (EP1): Olive green wool blazer, olive-khaki collared shirt | Glistening bald dome, tooth gap | Paper printout | Len-Film-Meeting-Room | Voiced futile objection about audience loyalty",
+      "active_questions": {
+        "macro": "Will the complete replacement of living actors with AI digital clones destroy the studio or cement its corporate empire?",
+        "episode": "Can the studio executives successfully replace human artistry with algorithmic generation without alienating the public?",
+        "scene": "Will Chief-Accountant's warning about audience loyalty stall General-Director's radical plan?",
+        "planted_this_episode": "How will ordinary moviegoers react to movies made entirely without real human actors?",
+        "answered_this_episode": "none"
+      },
+      "chapter_id": 1,
+      "episode_type": "pov",
+      "pov_character": "General-Director"
+    },
+    {
+      "episode_id": 2,
+      "location": "Suburban-Train-Carriage",
+      "daytime": "Twilight",
+      "raw_narrative": "Дима и Коля едут с ночной смены домой в пригородной электричке. Димон листает телефон, на экране которого китайские новости, где какой-то стартап за триста юаней обещает создать цифровую копию любого человека. Подпись внизу мелким шрифтом: «Бесплатно лишь первый месяц».\n— Слышь, говорят, теперь фильмы без актёров делают, — мямлит Коля, жуя пирожок. — Песец подкрался незаметно!\nДима, даже не поднимая глаз, отвечает:\n— Ну и хрен бы с ним. Всё равно сейчас вся жизнь в смартфоне!\nДвери с шипением закрываются, электричка трогается. На платформе остаётся стоять пьяный мужик с мутными глазами, который уже двадцать минут кричит в пустоту: «Актёры — душа кинематографа! Без души кина не будет!» Только никто его не слушает. Состав набирает ход, крик о душе тонет в грохоте колёс, и поезд ныряет в тоннель.",
+      "rewritten_condensed_narrative": "Дима и Коля сидят на виниловой лавке пригородной электрички. Дима листает смартфон: на экране неоновый 3D-бюст цифрового клона за триста юаней с мелкой сноской про бесплатный первый месяц. Коля жуёт пирожок, роняя крошки на джинсовую куртку: «Слышь, говорят, фильмы без актёров делают». Коля машет надкушенным пирожком: «Песец подкрался незаметно!» Дима, не отрывая взгляда от мерцающего дисплея, бросает: «Ну и хрен бы с ним». Дима цинично усмехается в экран: «Всё равно вся жизнь в смартфоне!» Пневматические двери с шипением захлопываются, состав с глухим рывком трогается. За окном на перроне шатается пьяный мужик в серой куртке, надрывая горло в пустоту: «Актёры — душа кинематографа!» Мужик размахивает руками перед уходящим поездом: «Без души кина не будет!» Дима равнодушно отворачивается от окна в экран. Поезд набирает скорость, заглушая крик грохотом колёс, и врезается в тёмный тоннель.",
+      "scenes": [
+        {
+          "scene_local_id": 1,
+          "location": "Suburban-Train-Carriage",
+          "panel_count": 6,
+          "scene_instructions": "EPISODE ENTRY STATE:\n  Continues from: The executives' arrogant declaration that living actors are obsolete and audiences won't care.\n  P1 opens on: Dima's thumb flicking down the bright OLED screen of Dima-Phone, scrolling past Chinese neural-clone ads inside the rumbling commuter train.\n\nINITIAL SPATIAL DISPOSITION:\n  Dima is seated on bay1-left-entrance-bench facing toward the far wall, phone in hands. Kolya is seated opposite him on bay1-left-far-bench facing toward the entrance, eating a pastry. Outside bay1-left-window is the dim station platform.\n\nSONIC ARC: P1-P2: rhythmic rail rumble, flickering fluorescent tube buzz, chewing sounds. P3: heavy mechanical hiss of pneumatic train doors closing. P4: muffled desperate shouting through double-glazed glass. P5: total drop of ambient noise, single heartbeat. P6: violent roar of iron train wheels entering concrete tunnel, sharp metallic cut.\n\nP1 [cold_open | CU | Suburban-Train-Carriage]:\n  POWER: Dima controls frame, completely absorbed in the digital device, disconnected from the physical world around him.\n  EMOTION: Heavy bloodshot fatigue around light-blue eyes, heavy dark brows furrowed, numb exhaustion from night shift.\n  STAKE OBJECT: Dima-Phone screen displaying glowing neon-blue 3D wireframe clone face and prominent 300¥ badge.\n  STATE: The consumer reality of AI replacement is shown as already mundane, cheap, and ubiquitous.\n  DIALOGUE SEED: VO: Триста юаней за душу.\n  THREAD→P2: Kolya leans into the narrow space between benches, greasy pastry wrapper crinkling in his hand.\n\nP2 [verbal_hook | MS | Suburban-Train-Carriage]:\n  POWER: Kolya breaks the silence, gesturing toward Dima with a half-eaten pastry while chewing.\n  EMOTION: Weary amber eyes squinting, freckled nose twitching with dull resignation and mild amusement.\n  STAKE OBJECT: Crumbled pastry in Kolya's fingers shedding flakes onto his denim jacket.\n  STATE: The news of the studio's algorithmic revolution reaches the working-class audience without resistance.\n  DIALOGUE SEED: Коля: «Слышь, теперь кино без актёров!»\n\nP3 [emotional_capture | CU | Suburban-Train-Carriage]:\n  POWER: Dima refuses eye contact, holding the smartphone rigid as his thumb scrolls downward.\n  EMOTION: Crooked bridge of broken nose silhouetted against glowing screen, lip curling in weary cynicism.\n  STAKE OBJECT: Microscopic fine-print disclaimer on the phone screen: 'Бесплатно лишь первый месяц'.\n  STATE: Complete apathy from the target audience; the death of human cinema is met with a shrug.\n  DIALOGUE SEED: Дима: «Вся жизнь и так в смартфоне!»\n\nP4 [rising_pressure | MS | Suburban-Train-Carriage]:\n  POWER: The train mechanism seizes control as pneumatic sliding doors violently hiss shut; outside the viewing window, Drunk-Man stumbles forward.\n  EMOTION: Drunk-Man's face distorted through dirty double-glazed window: bulbous nose, glassy glazed eyes, mouth stretched wide in frantic scream.\n  STAKE OBJECT: The thick glass windowpane separating the warm buzzing carriage interior from the freezing platform.\n  STATE: The desperate defense of human soul in art is relegated to a madman shouting at departing glass.\n  DIALOGUE SEED: Мужик: «Без души кина не будет!»\n\nP5 [pivot | ECU | Suburban-Train-Carriage]:\n  POWER: Dima's eye fills frame; in his dilated pupil, the reflection of Drunk-Man shouting outside dissolves into the blue wireframe phone glare.\n  EMOTION: Complete emotional vacancy, eye barely blinking, skin pale under fluorescent train tube.\n  DIALOGUE SEED: VO: Никому нет дела до души.\n\nP6 [tension_peak | WIDE | Suburban-Train-Carriage]:\n  POWER: Industrial velocity overwhelms human scale as the train violently surges forward; platform lights blur past the windows.\n  EMOTION: Kolya swallowing his pastry dryly, staring out the window toward the receding tunnel portal; Dima unmoved.\n  STAKE OBJECT: The black gaping arch of the tunnel portal swallowing the train exterior reflected in dark glass.\n  STATE: The era of living performers vanishes into the dark tunnel of automated synthetic media.\n  DIALOGUE SEED: VO: Поезд ныряет прямо в тьму.\n  EPISODE EXIT STATE:\n    Location: Suburban-Train-Carriage\n    Character positions: Dima on bay1-left-entrance-bench facing forward; Kolya on bay1-left-far-bench facing entrance; Drunk-Man vanishing on platform outside window.\n    Active lighting: Dim yellowish buzzing fluorescent ceiling strip inside; pitch-black shadow outside as train enters tunnel.\n    Active props: Dima-Phone held in Dima's hand, pastry wrapper in Kolya's hand.\n    Next episode opens on: A crystal champagne bottle popping vigorously in General-Director's hands in the meeting room.",
+          "background_activity": {
+            "crowd_type": "tired night-shift commuters slumped in distant benches",
+            "density": "sparse",
+            "movement": "subtle swaying with train motion, bowed heads, vacant stares",
+            "focal_plane": "mid-to-far ground, soft focus"
+          },
+          "transition_in": "new_location",
+          "detour": "none",
+          "setting": "",
+          "entry_state": [
+            {
+              "character": "Dima",
+              "place": "bay1-left-entrance-bench",
+              "vehicle_position": "none",
+              "visual_ref": "Dima"
+            },
+            {
+              "character": "Kolya",
+              "place": "bay1-left-far-bench",
+              "vehicle_position": "none",
+              "visual_ref": "Kolya"
+            }
+          ],
+          "exit_state": [
+            {
+              "character": "Dima",
+              "place": "bay1-left-entrance-bench",
+              "vehicle_position": "none",
+              "visual_ref": "Dima"
+            },
+            {
+              "character": "Kolya",
+              "place": "bay1-left-far-bench",
+              "vehicle_position": "none",
+              "visual_ref": "Kolya"
+            }
+          ],
+          "initial_disposition": "Dima sits on bay1-left-entrance-bench facing toward the far end door. Kolya sits directly opposite him on bay1-left-far-bench facing the entrance end door. The bay1-left-window is adjacent to them on the left wall."
+        }
+      ],
+      "visual_continuity_rules": "ACTIVE LIGHTING: Dim buzzing yellowish 3000K fluorescent tube strip running down central ceiling; exterior shifts from grey platform twilight to pitch-black tunnel.\nCHARACTER POSITIONS: Dima on bay1-left-entrance-bench; Kolya on bay1-left-far-bench opposite him; Drunk-Man on external platform seen through window.\nSPATIAL SETUP: Suburban-Train-Carriage; ochre-brown vinyl transverse benches; central aisle runner; viewing window on left wall.\nACTIVE PROPS: Dima-Phone (slim black smartphone with active neon-blue 3D clone graphic); paper-wrapped bakery pastry.\nSTATE CHANGES THIS EPISODE: Train moved from platform into dark tunnel; doors sealed shut.\nMOTIF: Glowing digital wireframe bust on phone screen echoing the reflection of the screaming drunk man through glass.\nINFORMATION STATE:\n  Dima: Knows cheap digital clones are already widespread in mass apps | Believes human cinema is irrelevant compared to smartphone feeds | Does not know or care about film industry struggles\n  Kolya: Knows rumors about movies without actors | Believes cultural change is unavoidable | Does not care beyond casual banter\n  Drunk-Man: Knows cinema is losing its soul | Believes films without living actors are worthless | Powerless to stop the shift\nRELATIONSHIP STATE:\n  Dima→Kolya: Weary night-shift coworkers | Tacit companionable cynicism | Shared exhaustion\n  Dima→Drunk-Man: Indifferent consumer to desperate street prophet | Complete emotional barrier via glass | Dismissal\nCOMMITMENT STATE:\n  Dima: Consume whatever appears on the phone screen — active\nPROP STATE LEDGER:\n  Dima-Phone: In Dima's hand | Active screen displaying 300¥ clone ad | Thumb scrolling\n  Pastry: In Kolya's hand | Half-eaten | Flaking crust\nCHARACTER STATE LEDGER:\n  Dima (EP2): Black utility canvas jacket, dark charcoal shirt | Bloodshot eyes, crook-nosed fatigue | Dima-Phone | Suburban-Train-Carriage | Numbly embraces synthetic media reality\n  Kolya (EP2): Faded denim-blue hoodie, grey t-shirt | Freckles, tired amber eyes | Pastry | Suburban-Train-Carriage | Passive consumer amused by the collapse of acting",
+      "active_questions": {
+        "macro": "Will the complete replacement of living actors with AI digital clones destroy the studio or cement its corporate empire?",
+        "episode": "Does the general audience actually care if living actors are replaced by synthetic digital clones?",
+        "scene": "Will the drunk prophet's scream penetrate the commuters' total smartphone apathy?",
+        "planted_this_episode": "If the audience accepts cheap 300-yuan clones, what prevents anyone from cloning the studio's proprietary stars?",
+        "answered_this_episode": "Viewers do not care about the loss of human actors; apathy is universal."
+      },
+      "chapter_id": 1,
+      "episode_type": "pov",
+      "pov_character": "Dima"
+    },
+    {
+      "episode_id": 3,
+      "location": "Len-Film-Meeting-Room",
+      "daytime": "Day",
+      "raw_narrative": "В офисе «Лень фильм» открывают шампанское, пробка ударяет в потолок и падает на стол прямо в распечатку графика затрат. Символично! Главбух поднимает бокал выше, и в глазах загорается огонёк алчности:\n— То есть мы теперь реально можем клепать вообще всё без этих нахлебников?\nГендир улыбается.\n— Мы гении! Никаких зазнаек актёров, требований высоченных гонораров и трейлеров с джакузи, к тому же «Цифровой двойник» никогда не уйдёт к конкурентам.\nБокалы звучат эхом победы, и в этот момент, когда шампанское приятно разливается по горлу, Гендир думает о том, что жизнь удалась!\nМенеджер наливает второй бокал и что-то говорит о коэффициенте окупаемости. Главбух довольно кивает, его лысина блестит и переливается.\nГендир смотрит в окно. За стеклом офисное здание отражается в таком же офисном здании напротив, где два бесконечных коридора уходят в перспективу, но без единого живого лица.\n— Лохи, — говорит он вслух, имея в виду актёров. — Они всегда были зазнайками, хорошо, что теперь в них нет необходимости. Другое дело мы, элита!\nОн чокается с Главбухом.\n— Актёришки поганые! Так им и надо!\nОни допивают шампанское, менеджер уходит считать план рекламной кампании, в которой главный герой будет рекламировать зубную пасту.\nГлавбух, пошатываясь, выходит в коридор и вдруг останавливается, видя, что в конце горит красная лампочка. Слышен ровный монотонный гул. Кайф! Вот они, высокие технологии, которые зарабатывают деньги!",
+      "rewritten_condensed_narrative": "В переговорной «Лень фильм» Гендир откупоривает бутылку шампанского. Пробка с глухим хлопком бьёт в подвесной потолок и падает точно на распечатку графика затрат. Пена хлещет в бокалы. Главбух с жадным блеском в глазах вскидывает бокал: «Реально можем клепать всё без нахлебников?» Гендир самодовольно осклабляется: «Мы гении! Никаких зазнаек актёров!» Гендир с силой ударяет бокалом: «Цифровой двойник никогда не уйдёт!» Хрусталь звенит. Менеджер с улыбкой наполняет второй бокал. Гендир поворачивается к панорамному окну, глядя на отражение безжизненного бизнес-центра напротив: «Лохи. Они всегда были зазнайками». Гендир чокается с Главбухом, ядовито цедя: «Актёришки поганые! Так им и надо!» Менеджер с папкой удаляется. Главбух, пошатываясь от выпитого, выходит в коридор. Гендир следует за ним к дверному проёму. В конце коридора над дверью серверной мерцает тревожный красный маяк. Из-за бронированной стали нарастает монотонный низкочастотный гул. Главбух хмельно улыбается на красный свет. Гендир замирает на пороге, глядя на багровое сияние.",
+      "scenes": [
+        {
+          "scene_local_id": 1,
+          "location": "Len-Film-Meeting-Room",
+          "panel_count": 6,
+          "scene_instructions": "EPISODE ENTRY STATE:\n  Continues from: Commuters' total apathy toward cinema entering the dark tunnel.\n  P1 opens on: General-Director thrusting a champagne bottle upward as the cork violently erupts toward the acoustic grid ceiling.\n\nINITIAL SPATIAL DISPOSITION:\n  General-Director stands at the far head of conference-table in window-view-zone, champagne bottle in hands. Chief-Accountant stands in table-right-zone holding Champagne-Glass. Manager stands in table-left-zone holding a second glass.\n\nSONIC ARC: P1: explosive pop of champagne cork, sharp ricochet off ceiling tile. P2: effervescent fizzing foam pouring into crystal flutes. P3: sharp, clear crystal clink of toasting glasses. P4: heavy swallow and smug chuckle. P5: total drop to dead silence. P6: sharp glass clink, cut to low bass server hum outside.\n\nP1 [cold_open | MS | Len-Film-Meeting-Room]:\n  POWER: General-Director commands center-frame, holding the foaming green neck of the champagne bottle aloft like a conqueror.\n  EMOTION: Nostrils flared, mouth wide open in celebratory roar, crows-feet creasing deeply around puffy eye-bags.\n  STAKE OBJECT: The wooden cork ricocheting off the ceiling tile and falling directly onto the financial cost-chart printout on the table.\n  STATE: The executives initiate the ritual celebration of human talent being permanently eradicated from their payroll.\n  DIALOGUE SEED: Гендир: «Мы гении! Никаких зазнаек актёров!»\n  THREAD→P2: Chief-Accountant extends his crystal flute across the mahogany table toward the pouring bottle.\n\nP2 [verbal_hook | CU | Len-Film-Meeting-Room]:\n  POWER: Chief-Accountant thrusts his Champagne-Glass high, demanding final confirmation of their absolute independence.\n  EMOTION: Glistening bald dome reflecting overhead light, hooded eyes ablaze with sheer unfiltered avarice, tooth gap exposed.\n  STAKE OBJECT: Champagne-Glass filling with bubbling pale-golden sparkling wine.\n  STATE: Financial fear transforms into predatory greed; the accountant fully embraces algorithmic cinema.\n  DIALOGUE SEED: Главбух: «Клепаем вообще всё без нахлебников?»\n\nP3 [confrontation_build | MS | Len-Film-Meeting-Room]:\n  POWER: General-Director slams the rim of his glass against Chief-Accountant's flute with decisive force.\n  EMOTION: Smug satisfaction hardening the jaw, drooping left ptosis eyelid accentuating a sinister uneven stare.\n  STAKE OBJECT: Droplets of champagne splashing over the beveled mahogany table rim.\n  STATE: The permanence of the AI contract is sealed: digital performers cannot strike, demand, or defect.\n  DIALOGUE SEED: Гендир: «Двойник никогда не уйдёт к конкурентам!»\n\nP4 [confrontation_peak | CU | Len-Film-Meeting-Room]:\n  POWER: General-Director turns his back slightly on the table, facing the floor-to-ceiling panoramic window-wall.\n  EMOTION: Cold spite curling the lips, eyes narrow and dark, hooked nose catching flat exterior overcast daylight.\n  STAKE OBJECT: The panoramic glass showing the mirror facade of the opposing office tower with endless empty concrete corridors.\n  STATE: The creative class is cast aside; the studio executives proclaim themselves the sole elite.\n  DIALOGUE SEED: Гендир: «Лохи. Другое дело мы — элита!»\n\nP5 [pivot | ECU | Len-Film-Meeting-Room]:\n  POWER: General-Director frozen in extreme close-up, Champagne-Glass rim touching his bottom lip.\n  EMOTION: Pupils fixed on the cold glass reflection; behind the smugness, an involuntary tremor pulses in his jaw muscle.\n  STAKE OBJECT: The thin crystal rim of the glass holding pale effervescent wine.\n  DIALOGUE SEED: VO: Жизнь наконец-то точно удалась.\n\nP6 [tension_peak | MS | Len-Film-Meeting-Room]:\n  POWER: General-Director turns back, raising his flute in a venomous final salute toward the empty room doorway.\n  EMOTION: Snarl of raw vengeance, teeth bared, cheeks flushed red with alcohol.\n  STAKE OBJECT: The crumpled financial graph soaked in spilled champagne on the dark veneer table.\n  STATE: The executives celebrate complete triumph, unaware they are about to face the physical reality of the machine they fed.\n  DIALOGUE SEED: Гендир: «Актёришки поганые! Так им и надо!»\n  EPISODE EXIT STATE:\n    Location: Len-Film-Meeting-Room\n    Character positions: General-Director standing by window-view-zone holding empty Champagne-Glass; Chief-Accountant turning toward door-threshold-zone; Manager stepping toward corridor-door.\n    Active lighting: Cold 5000K troffers above, grey overcast daylight from panoramic window.\n    Active props: Champagne-Glass in hand, open champagne bottle on table.\n    Next episode opens on: Chief-Accountant stepping unsteadily across the threshold into the dark corridor under the glowing red beacon.",
+          "background_activity": {
+            "crowd_type": "",
+            "density": "none",
+            "movement": "",
+            "focal_plane": ""
+          },
+          "transition_in": "new_location",
+          "detour": "none",
+          "setting": "",
+          "entry_state": [
+            {
+              "character": "General-Director",
+              "place": "window-view-zone",
+              "vehicle_position": "none",
+              "visual_ref": "General-Director"
+            },
+            {
+              "character": "Chief-Accountant",
+              "place": "table-right-zone",
+              "vehicle_position": "none",
+              "visual_ref": "Chief-Accountant"
+            },
+            {
+              "character": "Manager",
+              "place": "table-left-zone",
+              "vehicle_position": "none",
+              "visual_ref": "Manager"
+            }
+          ],
+          "exit_state": [
+            {
+              "character": "General-Director",
+              "place": "window-view-zone",
+              "vehicle_position": "none",
+              "visual_ref": "General-Director"
+            },
+            {
+              "character": "Chief-Accountant",
+              "place": "door-threshold-zone",
+              "vehicle_position": "none",
+              "visual_ref": "Chief-Accountant"
+            },
+            {
+              "character": "Manager",
+              "place": "door-threshold-zone",
+              "vehicle_position": "none",
+              "visual_ref": "Manager"
+            }
+          ],
+          "initial_disposition": "General-Director stands in window-view-zone at the head of the conference-table facing the entrance. Chief-Accountant stands in table-right-zone holding a glass. Manager stands in table-left-zone holding a bottle and glass."
+        },
+        {
+          "scene_local_id": 2,
+          "location": "Len-Film-Corridor",
+          "panel_count": 6,
+          "scene_instructions": "EPISODE ENTRY STATE:\n  Continues from: Chief-Accountant swaying out of the meeting room into the hallway after finishing the toast.\n  P1 opens on: Chief-Accountant stumbling unsteadily across meeting-room-threshold-zone into the narrow dark corridor.\n\nINITIAL SPATIAL DISPOSITION:\n  Chief-Accountant stands at meeting-room-threshold-zone facing down the hallway toward the far wall. General-Director stands just behind him at the open meeting-room-door. Far down the corridor at the end wall is the heavy steel server-room-door with red-signal-indicator glowing above it.\n\nSONIC ARC: P1: muffled laughter fading behind, soft uncoordinated footstep scuff on vinyl. P2: rising low-frequency mechanical thrum. P3: distinct rhythmic relay clicks from behind the steel security door. P4: vibrating drywall shudder. P5: total drop of all room reverb into suffocating mechanical drone. P6: sharp piercing electric pulse sting on freeze frame.\n\nP1 [cold_open | MS | Len-Film-Corridor]:\n  POWER: Chief-Accountant wobbles forward into the dim corridor, clutching the doorframe to steady his heavy build.\n  EMOTION: Slack, drunken grin spreading across loose jowls, eyelids heavy and relaxed with champagne warmth.\n  STAKE OBJECT: The polished charcoal vinyl floor stretching forward, reflecting elongated crimson light streaks.\n  STATE: The drunken euphoria leaves the celebratory room and meets the cold physical infrastructure of the studio.\n  DIALOGUE SEED: Главбух: «Вот они, денежки родимые...»\n  THREAD→P2: Chief-Accountant halts abruptly mid-stride as his eyes lock onto the far wall.\n\nP2 [escalation_return | CU | Len-Film-Corridor]:\n  POWER: Chief-Accountant stops dead in his tracks; his gaze is captured entirely by the ominous beacon ahead.\n  EMOTION: Pupils dilating, drunken smile freezing into a tense bewildered grimace, sweat glistening on his bald dome.\n  STAKE OBJECT: Red reflections washing across the smooth bald scalp and pale sparse brows.\n  STATE: The realization of the terrifying autonomous scale of the machine penetrates the drunken stupor.\n  DIALOGUE SEED: Главбух: «Гул какой... молотит без остановки!»\n\nP3 [confrontation_build | MS | Len-Film-Corridor]:\n  POWER: General-Director steps into the doorway behind Chief-Accountant, holding his empty glass, leaning against the jamb.\n  EMOTION: Smug arrogance waning into sharp curiosity, drooping left eyelid narrowing as he inspects the corridor.\n  STAKE OBJECT: The industrial red LED beacon in its steel wire cage pulsating intensely overhead at the far end.\n  STATE: General-Director witnesses the physical locus of their new profit engine operating entirely without human input.\n  DIALOGUE SEED: Гендир: «Высокие технологии. Сами зарабатывают нам!»\n\nP4 [confrontation_peak | WIDE | Len-Film-Corridor]:\n  POWER: The narrow corridor confines both men as the industrial architecture dwarfs them; heavy steel server door dominates.\n  EMOTION: Chief-Accountant hunched, staring forward like a frightened rodent; General-Director standing rigid in silhouette.\n  STAKE OBJECT: Server-room-door with illuminated digital keypad lock shining crimson under the beacon.\n  STATE: The digital twin rendering cluster is working at full uncontrollable throttle behind locked blast doors.\n  DIALOGUE SEED: Главбух: «А если этот кластер перегреется?»\n\nP5 [pivot | ECU | Len-Film-Corridor]:\n  POWER: General-Director's face drenched in saturated crimson side-light from the distant beacon.\n  EMOTION: Deep vertical furrow between brows contracting; dark eye-bags shadowed in red; sudden flash of existential dread.\n  STAKE OBJECT: The intense red glare burning in the center of General-Director's dark iris.\n  DIALOGUE SEED: VO: Теперь назад пути нет.\n\nP6 [cliffhanger | CU | Len-Film-Corridor]:\n  POWER: Ambiguous balance of power: General-Director stares at the pulsing red light, his hand gripping the cold doorframe.\n  EMOTION: Frozen on the threshold between intoxicating greed and paralyzing dread; lips parted mid-breath before his response.\n  STAKE OBJECT: The pulsing red beacon light reflecting simultaneously as a golden halo of infinite wealth or a crimson alarm of impending disaster.\n  STATE: The studio has unleashed an autonomous synthetic entity that generates endless content—and no longer needs its masters.\n  DIALOGUE SEED: VO: А нужны ли мы серверу?\n  EPISODE EXIT STATE:\n    Location: Len-Film-Corridor\n    Character positions: General-Director standing rigid at meeting-room-threshold-zone gripping the doorframe; Chief-Accountant frozen in corridor-mid-zone staring at the server door.\n    Active lighting: Deep crimson wash from overhead red-signal-indicator overpowering dim warm white ceiling troffers.\n    Active props: Empty Champagne-Glass held in General-Director's hand; digital keypad glowing on server-room-door.\n    Next episode opens on: General-Director taking a tense step toward the reinforced server door as an alert siren sounds from within.",
+          "background_activity": {
+            "crowd_type": "",
+            "density": "none",
+            "movement": "",
+            "focal_plane": ""
+          },
+          "transition_in": "continuous",
+          "detour": "none",
+          "setting": "",
+          "entry_state": [
+            {
+              "character": "Chief-Accountant",
+              "place": "meeting-room-threshold-zone",
+              "vehicle_position": "none",
+              "visual_ref": "Chief-Accountant"
+            },
+            {
+              "character": "General-Director",
+              "place": "meeting-room-door",
+              "vehicle_position": "none",
+              "visual_ref": "General-Director"
+            }
+          ],
+          "exit_state": [
+            {
+              "character": "Chief-Accountant",
+              "place": "corridor-mid-zone",
+              "vehicle_position": "none",
+              "visual_ref": "Chief-Accountant"
+            },
+            {
+              "character": "General-Director",
+              "place": "meeting-room-threshold-zone",
+              "vehicle_position": "none",
+              "visual_ref": "General-Director"
+            }
+          ],
+          "initial_disposition": "Chief-Accountant is at meeting-room-threshold-zone facing down the corridor toward server-room-door. General-Director is in the doorway of meeting-room-door behind him."
+        }
+      ],
+      "visual_continuity_rules": "ACTIVE LIGHTING: Scene 1: Cold commercial 5000K troffers with flat grey exterior daylight; Scene 2: Dim standby corridor lights heavily dominated by intense omnidirectional crimson glow from red-signal-indicator beacon.\nCHARACTER POSITIONS: Scene 1: General-Director at window-view-zone, Chief-Accountant and Manager at table flanks; Scene 2: Chief-Accountant at corridor-mid-zone, General-Director at meeting-room-threshold-zone.\nSPATIAL SETUP: Len-Film-Meeting-Room transitions into Len-Film-Corridor (1.8m x 10.0m narrow administrative hallway leading to reinforced server-room-door under red LED beacon).\nACTIVE PROPS: Champagne-Glass (thin crystal flute); champagne bottle with popped cork; digital keypad on server door.\nSTATE CHANGES THIS EPISODE: Champagne opened and consumed; cost-chart printout stained with spilled foam; executives moved from meeting room into hallway.\nMOTIF: The infinite empty corporate window reflection transformed into the sinister crimson beacon reflecting in General-Director's eyes.\nINFORMATION STATE:\n  General-Director: Knows the autonomous server is churning out episodes at maximum load | Believes he controls the profit spigot | Begins to feel dread at the machine's autonomous momentum\n  Chief-Accountant: Knows the server cluster never sleeps or pauses | Believes profits are limitless | Unsettled by the machine's relentless vibration\n  Manager: Knows advertising campaigns for digital stars are launched | Believes commercial victory is total | Absent from the corridor\nRELATIONSHIP STATE:\n  General-Director→Chief-Accountant: Complicit co-conspirators in human obsolescence | Bonded by booze and greed | United in sudden uneasy awe before the humming server\nCOMMITMENT STATE:\n  General-Director: Run all film projects autonomously on the server cluster — active\nPROP STATE LEDGER:\n  Champagne-Glass: In General-Director's hand | Emptied of wine | Clutched tightly\n  Server-room-door keypad: Centered on far wall | Glowing with red/green status diodes | Locked\nCHARACTER STATE LEDGER:\n  General-Director (EP3): Rust-brown wool blazer, charcoal shirt | Alcohol-flushed cheeks, ptosis eye, gripped jaw | Champagne-Glass | Len-Film-Corridor | Realizes the terrifying scale of the autonomous AI cluster\n  Chief-Accountant (EP3): Olive blazer, khaki shirt | Swaying posture, bald dome bathed in red light | Empty hands | Len-Film-Corridor | Staring transfixed at the pulsating server light",
+      "active_questions": {
+        "macro": "Will the complete replacement of living actors with AI digital clones destroy the studio or cement its corporate empire?",
+        "episode": "Will the studio executives retain control over their autonomous AI production pipeline now that living actors are fired?",
+        "scene": "What is occurring behind the reinforced steel server door that makes the red beacon pulsate so intensely?",
+        "planted_this_episode": "Why is the server cluster running at maximum power if the executives have not yet signed new digital distribution deals?",
+        "answered_this_episode": "The executives have fully finalized the abolition of human performers and celebrated their total transition to AI."
+      },
+      "chapter_id": 1,
+      "episode_type": "pov",
+      "pov_character": "General-Director"
+    }
+  ],
+  "nitpicker_report": "NITPICKER VERIFICATION PROTOCOL REPORT:\n1. WHAT THE FUCK? (Logic/Data): Verified physical mechanics of Chapter 1. The champagne cork popping trajectory was staged directly against the ceiling grid and landing on the financial printout, eliminating authorial time dilation. The train transit scene was mapped strictly inside Suburban-Train-Carriage with Drunk-Man viewed through the window glass, strictly obeying the rule that commuters do not leave their vehicle scene unless the narrative completely follows the outside character. The transition from the meeting room to the corridor follows the physical threshold of meeting-room-door directly into the 10-meter corridor under the red beacon.\n2. WHY THE FUCK? (Purpose): Each episode escalates the core theme of automated cinema. Ep1 establishes executive hubris and economic justification (200M saved). Ep2 reveals the audience side: complete cynical apathy from ordinary citizens (Dima and Kolya) and the futile, discarded cry for 'soul' (Drunk-Man). Ep3 brings the executives to celebratory drunkenness and confronts them with the humming, alien physical reality of the server room running on full autonomous power. No filler scenes.\n3. ON WHAT GROUNDS? (Contract/Boundaries): Single POV character set explicitly for every episode ('General-Director' for Ep1 and Ep3, 'Dima' for Ep2). No empty pov_character strings, strictly resolving previous schema/validator violations. Portrait 9:16 safe zones adhered to. Pivot panels set at P⌈N×0.78⌉ (P7 for N=9, P5 for N=6) with mandatory 4-5 word voiceovers. Bullets of dialogue ≤8 words per line.\n4. FUCK THAT (Realism/Errors): Addressed the previous continuity error where 'episode_type pov names no pov_character'. All episodes now have unambiguous pov_character assignments matching the cast refs. Cold open self-audit verified: every P1 opens with an ongoing physical action verb at 0s (slaps, flicks, thrusts, stumbles) with 50%+ completion. No passive gazing.",
+  "shit_redo_report": "IT'S CRAP, REDO IT PROTOCOL REPORT:\n1. Ruthless Audit of Draft 1:\n- In Draft 1, pov_character was mistakenly set to empty string on pov episodes due to a prompt contradiction between rule 8 and the validator schema, which caused immediate QA failure.\n- In Draft 1, Episode 2 risked splitting into an external platform scene, which would violate the rule that riders inside a vehicle remain in their interior scene while viewing outside figures through windows.\n- In Draft 1, dialogue lines in the meeting room were slightly bloated (9-10 words in Russian), violating the ≤8 words bullet dialogue mandate.\n\n2. Iterative Rewrite:\n- Assigned pov_character explicitly to 'General-Director' in Episodes 1 and 3, and 'Dima' in Episode 2 (the focal character of the commuter segment).\n- Staged Episode 2 entirely inside Suburban-Train-Carriage, with Drunk-Man shouting through bay1-left-window, matching the prompt's explicit guidance.\n- Trimmed all Russian dialogue seeds strictly to ≤8 words per line, making them punchy, staccato, and subtext-heavy.\n- Verified all inner monologues on pivot panels to be exactly 4 to 5 words ('Триста юаней за душу', 'Никому нет дела до души', 'Теперь назад пути нет', 'А нужны ли мы серверу?').\n\n3. Final Refinement:\n- Validated all 11 mandatory sections in visual_continuity_rules across all three episodes.\n- Verified cold opens: P1 of all scenes begins with dynamic physical verbs (slaps, flicks, thrusts, stumbles).\n- Cliffhanger in Episode 3 Scene 2 P6 delivers genuine response pressure: General-Director frozen at the server room doorway under the blood-red beacon, confronting whether the AI server actually needs humans at all."
+}
