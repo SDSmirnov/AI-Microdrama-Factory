@@ -724,7 +724,6 @@ function renderPanelCard(scene, panel) {
       <div class="panel-speech">
         <div class="panel-idx">Panel ${panel.panel_index}
           <span class="panel-hook ${hookCls}">${esc(panel.hook_type || 'none')}</span>
-          ${panel.is_reversed ? '<span class="reversed-badge">REV</span>' : ''}
           ${panel.transition_to_next && panel.transition_to_next !== 'hard_cut'
             ? `<span class="transition-badge">${esc(panel.transition_to_next.replace(/_/g, ' '))}</span>` : ''}
           ${panel.scale ? `<span class="panel-scale">${esc(panel.scale)}</span>` : ''}
@@ -749,13 +748,11 @@ function renderPanelCard(scene, panel) {
       ${panel.camera_position ? `<div class="panel-field panel-field-camera-pos"><b>Cam pos:</b> ${esc(panel.camera_position)}</div>` : ''}
       ${panel.drama_requirements ? `<div class="panel-field panel-field-drama"><b>Drama:</b> ${_dramaLine(panel.drama_requirements)}</div>` : ''}
       <div class="panel-field"><b>Start:</b> ${esc(panel.visual_start || '')}</div>
-      ${panel.is_reversed && panel.visual_start_explicit ? `<div class="panel-field panel-field-reversed"><b>Rev.start:</b> ${esc(panel.visual_start_explicit)}</div>` : ''}
       <div class="panel-field"><b>End:</b> ${esc(panel.visual_end || '')}</div>
       ${panel.visual_disposition ? `<div class="panel-field panel-field-disposition"><b>Disposition:</b> ${esc(panel.visual_disposition)}</div>` : ''}
       ${panel.motion_action  ? `<div class="panel-field"><b>Action:</b> ${esc(panel.motion_action)}</div>` : ''}
       ${panel.motion_intent  ? `<div class="panel-field panel-field-intent"><b>Intent:</b> ${esc(panel.motion_intent)}</div>` : ''}
       ${panel.motion_prompt  ? `<div class="panel-field"><b>Motion:</b> ${esc(panel.motion_prompt)}</div>` : ''}
-      ${panel.is_reversed && panel.motion_prompt_reversed ? `<div class="panel-field panel-field-reversed"><b>Motion (rev):</b> ${esc(panel.motion_prompt_reversed)}</div>` : ''}
       ${panel.sound_design   ? `<div class="panel-field">🔊 ${esc(panel.sound_design)}</div>` : ''}
     </div>
     ${_renderPanelState(panel.state)}

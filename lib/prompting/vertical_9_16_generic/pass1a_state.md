@@ -55,7 +55,9 @@ motion_action   — what THIS actor does during this panel (e.g. "walks to the t
 parallel_action — for every present actor who is NOT the panel's focus: what they keep doing in place while the shot
                   is about someone else, as a frame shows it ("keeps her left hand on the flight lever, eyes on the radar").
                   Code draws it only when the camera frames them, so write it for everyone present. Never a move or a
-                  posture change (walks, stands up, sits down): those go in motion_action. "" for the focus.
+                  posture change (walks, stands up, sits down): those go in motion_action. Never still either
+                  ("motionless", "like statues", "watches" alone): the video model invents a move for a still figure,
+                  so give one small action in place ("grip tightens on the spear"). "" for the focus.
 vehicle_position — REQUIRED for every actor when the scene is inside or immediately adjacent to a vehicle; "none" otherwise.
                   One seat id (left/right = the vehicle's own sides, facing the hood; the driver sits left in LHD cars):
                   "driver" | "front-passenger" | "rear-left" | "rear-center" | "rear-right" |

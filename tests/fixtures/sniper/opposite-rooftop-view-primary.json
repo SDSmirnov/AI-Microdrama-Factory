@@ -1,0 +1,209 @@
+{
+ "room_m": [
+  60,
+  56
+ ],
+ "station": [
+  0.5,
+  0.12
+ ],
+ "room_height_m": 18,
+ "objects": [
+  {
+   "id": "slate-roof-platform",
+   "label": "Welsh Slate Roof Platform",
+   "x": 0.5,
+   "y": 0.12,
+   "z": 0.77,
+   "height_m": 0.2,
+   "width_x": 0.14,
+   "depth_y": 0.025,
+   "facing_degrees_y": -1
+  },
+  {
+   "id": "front-brick-parapet",
+   "label": "Front Brick and Granite Parapet",
+   "x": 0.5,
+   "y": 0.132,
+   "z": 0.8,
+   "height_m": 0.9,
+   "width_x": 0.14,
+   "depth_y": 0.01,
+   "facing_degrees_y": 180
+  },
+  {
+   "id": "left-party-wall",
+   "label": "Image-Left Roof Party Wall",
+   "x": 0.43,
+   "y": 0.12,
+   "z": 0.8,
+   "height_m": 0.8,
+   "width_x": 0.01,
+   "depth_y": 0.14,
+   "facing_degrees_y": 90
+  },
+  {
+   "id": "right-party-wall",
+   "label": "Image-Right Roof Party Wall",
+   "x": 0.57,
+   "y": 0.12,
+   "z": 0.8,
+   "height_m": 0.8,
+   "width_x": 0.01,
+   "depth_y": 0.14,
+   "facing_degrees_y": 270
+  },
+  {
+   "id": "chimney-stack-and-pots",
+   "label": "Brick Chimney Stack and Terracotta Pots",
+   "x": 0.5,
+   "y": 0.105,
+   "z": 0.88,
+   "height_m": 2.2,
+   "width_x": 0.06,
+   "depth_y": 0.015,
+   "facing_degrees_y": 0
+  },
+  {
+   "id": "pitched-slate-roof-behind",
+   "label": "Pitched Slate Roof Behind Station",
+   "x": 0.5,
+   "y": 0.05,
+   "z": 0.82,
+   "height_m": 2.5,
+   "width_x": 0.14,
+   "depth_y": 0.1,
+   "facing_degrees_y": 0
+  },
+  {
+   "id": "barbers-pole-sidewalk",
+   "label": "Barber's Pole on Near Sidewalk",
+   "x": 0.5,
+   "y": 0.15,
+   "z": 0.1,
+   "height_m": 2.0,
+   "width_x": 0.01,
+   "depth_y": 0.01,
+   "facing_degrees_y": -1
+  },
+  {
+   "id": "oconnell-street-roadway",
+   "label": "O'Connell Street Roadway",
+   "x": 0.5,
+   "y": 0.52,
+   "z": 0.0,
+   "height_m": 0.1,
+   "width_x": 1.0,
+   "depth_y": 0.66,
+   "facing_degrees_y": -1
+  },
+  {
+   "id": "opposite-central-facade",
+   "label": "Opposite Central Brick Facade",
+   "x": 0.5,
+   "y": 0.95,
+   "z": 0.45,
+   "height_m": 16.5,
+   "width_x": 0.66,
+   "depth_y": 0.1,
+   "facing_degrees_y": 0
+  },
+  {
+   "id": "opposite-left-corner-facade",
+   "label": "Opposite Image-Left Corner Facade",
+   "x": 0.08,
+   "y": 0.92,
+   "z": 0.4,
+   "height_m": 15.0,
+   "width_x": 0.16,
+   "depth_y": 0.12,
+   "facing_degrees_y": 0
+  },
+  {
+   "id": "opposite-right-corner-facade",
+   "label": "Opposite Image-Right Corner Facade",
+   "x": 0.92,
+   "y": 0.92,
+   "z": 0.4,
+   "height_m": 15.0,
+   "width_x": 0.16,
+   "depth_y": 0.12,
+   "facing_degrees_y": 0
+  },
+  {
+   "id": "left-side-street",
+   "label": "Image-Left Side Street",
+   "x": 0.16,
+   "y": 0.9,
+   "z": 0.0,
+   "height_m": 0.1,
+   "width_x": 0.06,
+   "depth_y": 0.16,
+   "facing_degrees_y": -1
+  },
+  {
+   "id": "right-side-street",
+   "label": "Image-Right Side Street",
+   "x": 0.84,
+   "y": 0.9,
+   "z": 0.0,
+   "height_m": 0.1,
+   "width_x": 0.06,
+   "depth_y": 0.16,
+   "facing_degrees_y": -1
+  },
+  {
+   "id": "far-left-streetlamp",
+   "label": "Far Side Image-Left Streetlamp",
+   "x": 0.235,
+   "y": 0.88,
+   "z": 0.22,
+   "height_m": 4.5,
+   "width_x": 0.0,
+   "depth_y": 0.0,
+   "facing_degrees_y": -1
+  },
+  {
+   "id": "far-right-streetlamp",
+   "label": "Far Side Image-Right Streetlamp",
+   "x": 0.65,
+   "y": 0.88,
+   "z": 0.22,
+   "height_m": 4.5,
+   "width_x": 0.0,
+   "depth_y": 0.0,
+   "facing_degrees_y": -1
+  },
+  {
+   "id": "far-corner-right-streetlamp",
+   "label": "Far Corner Image-Right Streetlamp",
+   "x": 0.86,
+   "y": 0.88,
+   "z": 0.22,
+   "height_m": 4.5,
+   "width_x": 0.0,
+   "depth_y": 0.0,
+   "facing_degrees_y": -1
+  }
+ ],
+ "zones": [
+  {
+   "id": "rooftop-station-platform",
+   "label": "Rooftop Station Platform",
+   "x": 0.5,
+   "y": 0.12
+  },
+  {
+   "id": "street-canyon-midground",
+   "label": "O'Connell Street Canyon",
+   "x": 0.5,
+   "y": 0.52
+  },
+  {
+   "id": "opposite-rooftop-terrace",
+   "label": "Opposite Rooftop and Facades",
+   "x": 0.5,
+   "y": 0.95
+  }
+ ]
+}

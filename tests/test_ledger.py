@@ -259,6 +259,7 @@ class ScreenwriterWiringTests(unittest.TestCase):
         out = episodes.analyze_episodes_master('story', {}, {'format': {'panel_count_options': [9]}}, llm)
         self.assertEqual(out['episodes'][0]['scenes'][1]['entry_state'][0]['vehicle_position'], 'rear-center')
         self.assertIn('CONTINUITY ERRORS', llm.make_json.call_args_list[1][0][0])
+        self.assertIn(episodes.FIELD_LANGUAGE, llm.make_json.call_args_list[0][0][0])
 
 
 class PositionEnforcerTests(unittest.TestCase):
@@ -292,6 +293,19 @@ class PositionEnforcerTests(unittest.TestCase):
                                                              'relation': 'on', 'posture': 'seated'}]}]}
         spec = {'scene_local_id': 2, 'location': 'Flat', 'entry_state': [{'character': 'Man', 'place': 'sofa-zone'}]}
         self.assertEqual([str(i) for i in enforce._position_issues(p1a, p1b, spec, refs, '9:16')], [])
+
+    def unnamed(self, anchor):
+        p1a = {'panels': [{'panel_index': 1, 'motion_action': '', 'state': {'must_show': ['Man'], 'actors': [
+            actor('Man', 'at [step-zone]'), actor('Evelin', 'at [wardrobe-front], beyond Man')]}}]}
+        p1b = {'panels': [{'panel_index': 1, 'location_references': [FLAT], 'placements': [
+            {'character': 'Man', 'anchor': 'step-zone', 'relation': 'at', 'posture': 'standing'},
+            {'character': 'Evelin', 'anchor': anchor, 'relation': 'at', 'posture': 'standing'}]}]}
+        return [str(i) for i in enforce._position_issues(p1a, p1b, {'scene_local_id': 1, 'location': 'Flat'},
+                                                         FLAT_REFS, '9:16') if 'matches no' in str(i)]
+
+    def test_only_a_placement_naming_nothing_matches_no_anchor(self):
+        self.assertEqual(self.unnamed('wardrobe-front'), [])  # off the camera's intent and 'beyond': unplaced
+        self.assertIn("placement 'moon-crater' matches no ROOM ANCHOR id", ' | '.join(self.unnamed('moon-crater')))
 
     def test_placement_off_the_pass1a_anchor(self):
         issues = ' | '.join(self.issues('leather-sofa'))

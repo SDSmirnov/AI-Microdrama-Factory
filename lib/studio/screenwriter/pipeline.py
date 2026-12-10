@@ -14,8 +14,8 @@ from lib.studio.screenwriter.episodes import (
     analyze_episodes_master,
 )
 from lib.studio.screenwriter.renumber import renumber
-from lib.studio.screenwriter import cast, reversal
-from lib.studio.screenwriter.reversal import apply_reversal_pass
+from lib.studio.screenwriter.review import review
+from lib.studio.screenwriter import cast
 from lib.studio.screenwriter.scenes import analyze_scenes_for_episode
 
 logger = logging.getLogger(__name__)
@@ -44,23 +44,12 @@ def _write_episode_checkpoint(episode_counter: int, scenes: list, output_dir: Pa
 # ---------------------------------------------------------------------------
 # Single scene processing
 # ---------------------------------------------------------------------------
-def process_single_scene(
-    episode_counter: int,
-    scene_id: int,
-    scene: dict,
-    prompts: dict,
-    config: dict,
-    llm: BaseLLM,
-    all_scenes: list,
-    output_dir: Path = None,
-) -> dict:
-    output_dir = output_dir or DEFAULT_OUTPUT_DIR
+def process_single_scene(episode_counter: int, scene_id: int, scene: dict, all_scenes: list) -> dict:
+    """The scene numbered into its episode, every panel indexed and given the optional fields' defaults."""
     scene['scene_id'] = scene_id
     scene['episode_id'] = episode_counter
     for idx, panel in enumerate(scene.get('panels', []), 1):
         panel['panel_index'] = idx
-        panel.setdefault('is_reversed', False)
-        panel.setdefault('motion_prompt_reversed', '')
         panel.setdefault('motion_intent', '')
         panel.setdefault('voiceover', '')
         panel.setdefault('voiceover_settings', {})
@@ -73,16 +62,6 @@ def process_single_scene(
         panel.setdefault('location_references', [])
         panel.setdefault('visual_disposition', '')
 
-    if reversal.enabled(config):
-        scene = apply_reversal_pass(scene, prompts, config, llm)
-    else:
-        # Reversal pass disabled: clear is_reversed so downstream animation/render
-        # treats all panels as forward clips.
-        for panel in scene.get('panels', []):
-            panel['is_reversed'] = False
-            panel['motion_prompt_reversed'] = ''
-        logger.info(f"      ⏭  Scene {scene['scene_id']}: reversal pass disabled — all panels treated as forward")
-
     all_scenes.append(scene)
     return scene
 
@@ -92,6 +71,14 @@ def process_single_scene(
 # ---------------------------------------------------------------------------
 def _raw_path(output_dir: Path, ep_id: int) -> Path:
     return output_dir / f"animation_episode_scenes_{ep_id:03d}.json"
+
+
+def _partial_path(output_dir: Path, ep_id: int) -> Path:
+    return output_dir / f"animation_episode_scenes_{ep_id:03d}.partial.json"
+
+
+def _dump(path: Path, data) -> None:
+    path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding='utf-8')
 
 
 def _refined_path(output_dir: Path, ep_id: int) -> Path:
@@ -122,12 +109,13 @@ def _scene_phases(
 ) -> tuple[list, list]:
     """
     Phase 2: the four passes, episode by episode, each scene continuing from the last present-day one
-    (prev_episode_exit seeds the first). Phase 3: the reversal pass. Both checkpoint per episode.
+    (prev_episode_exit seeds the first). Phase 3: ids and panel defaults. Both checkpoint per episode; Phase 2 also
+    per scene, in a .partial.json that a resumed run reuses for scenes whose spec and entry state are unchanged.
     Returns (scenes with scene_id 1..N in story order, ids of episodes that lost a scene or failed whole,
-    ids of episodes written anew rather than loaded from their reversal checkpoint).
+    ids of episodes written anew rather than loaded from their refined checkpoint).
 
     An episode is marked done only when every one of its scenes came through, so a resumed run redoes
-    an incomplete episode instead of keeping its holes; new raw scenes make its reversal checkpoint stale.
+    an incomplete episode instead of keeping its holes; new raw scenes make its refined checkpoint stale.
     """
     prev_of = {ep['episode_id']: episodes_list[i - 1] for i, ep in enumerate(episodes_list) if i}
     analyzed, incomplete = [], []
@@ -142,6 +130,7 @@ def _scene_phases(
                 state.reset('screenplay', 'ep_refined', ep_id)
             prev = prev_of.get(ep_id, {})
             done: list = []
+            partial = _partial_path(output_dir, ep_id)
             try:
                 missing = analyze_scenes_for_episode(
                     ep_id, json.dumps(ep, ensure_ascii=False, indent=2), prompts, config, llm, done,
@@ -149,6 +138,8 @@ def _scene_phases(
                     prev_continuity_rules=prev.get('visual_continuity_rules', ''),
                     prev_active_questions=prev.get('active_questions', {}),
                     prev_episode_exit=prev_episode_exit,
+                    saved=(resume and _load_checkpoint(partial)) or {},
+                    save=lambda s: partial.write_text(json.dumps(s, ensure_ascii=False), encoding='utf-8'),
                 )
             except Exception as e:
                 logger.error(f"❌ Episode {ep_id} scene analysis failed: {e}")
@@ -160,8 +151,10 @@ def _scene_phases(
                 logger.error(f"❌ Episode {ep_id}: scene(s) {missing} failed — not checkpointed, "
                              f"a resumed run redoes the episode")
                 incomplete.append(ep_id)
-            elif state:
-                state.mark_episode_raw_done(ep_id)
+            else:
+                partial.unlink(missing_ok=True)
+                if state:
+                    state.mark_episode_raw_done(ep_id)
             logger.info(f"  💾 Episode {ep_id}: raw checkpoint written")
         analyzed.append((ep_id, data))
         prev_episode_exit = _extract_episode_exit(data) or prev_episode_exit
@@ -176,15 +169,15 @@ def _scene_phases(
             for scene, sid in zip(refined['scenes'], ids):
                 scene['scene_id'] = sid  # an earlier episode may have gained or lost scenes
             scenes += refined['scenes']
-            logger.info(f"⏭  Episode {ep_id}: reversal checkpoint loaded (skipping)")
+            logger.info(f"⏭  Episode {ep_id}: refined checkpoint loaded (skipping)")
             continue
         fresh.add(ep_id)
         processed, failed = [], []
         for sid, scene in zip(ids, raw):
             try:
-                processed.append(process_single_scene(ep_id, sid, scene, prompts, config, llm, scenes, output_dir))
+                processed.append(process_single_scene(ep_id, sid, scene, scenes))
             except Exception as e:
-                logger.error(f"❌ Scene {sid} (episode {ep_id}) reversal failed: {e}")
+                logger.error(f"❌ Scene {sid} (episode {ep_id}) refinement failed: {e}")
                 failed.append(sid)
         if failed:
             incomplete.append(ep_id)
@@ -223,7 +216,7 @@ def merge_scenes(old_metadata: dict, new_scenes: list, new_ep_ids: set, output_d
                  rewritten: set | None = None, refs: dict | None = None) -> list:
     """Upsert new_scenes (the whole of episodes new_ep_ids) into old_metadata['scenes'], renumbered in story
     order: files of kept scenes follow their new id. Old files of the `rewritten` episodes (default: all of
-    new_ep_ids) are set aside; an episode re-read from its checkpoint, or only re-reversed, keeps them."""
+    new_ep_ids) are set aside; an episode re-read from its checkpoint keeps them."""
     old_scenes = old_metadata.get('scenes', [])
     kept = sorted((s for s in old_scenes if s.get('episode_id') not in new_ep_ids), key=lambda s: s['scene_id'])
     return steady_voices(renumber(old_scenes, kept + list(new_scenes), output_dir,
@@ -279,17 +272,20 @@ def analyze_scenes_master(
     state: ProjectState | None = None,
     resume: bool = False,
     episodes_only: bool = False,
+    review_script: bool = True,
 ) -> dict:
     """
-    Full pipeline: episodes → scenes → reversal → save JSONs.
+    Full pipeline: episodes → scenes → refined → save JSONs.
     Returns {'scenes': [...], 'incomplete_episodes': [episode ids that lost a scene],
              'fresh_episodes': [episode ids written anew, not loaded from a checkpoint]}.
 
     With resume=True and a ProjectState, each completed phase is skipped and
     loaded from its checkpoint file:
-      - Phase 1 (episodes):  skipped if state.episodes_done()  → load animation_episodes.json
+      - Phase 1 (episodes):  skipped if state.episodes_done()  → load animation_episodes.json; the breakdown is
+                             written as animation_episodes.draft.json, reviewed (`review`, report in
+                             animation_episodes.critique.json) and the revised episodes become animation_episodes.json
       - Phase 2 (raw/ep):    skipped if state.episode_raw_done(N) → load animation_episode_scenes_NNN.json
-      - Phase 3 (reversal/ep): skipped if state.episode_refined_done(N) → load *_refined.json
+      - Phase 3 (refined/ep): skipped if state.episode_refined_done(N) → load *_refined.json
     """
     output_dir = output_dir or DEFAULT_OUTPUT_DIR
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -312,7 +308,11 @@ def analyze_scenes_master(
             raise RuntimeError(
                 "analyze_episodes_master returned None or empty — check LLM response and API key"
             )
-        episodes_path.write_text(json.dumps(episodes, ensure_ascii=False, indent=2), encoding='utf-8')
+        if review_script:
+            _dump(output_dir / "animation_episodes.draft.json", episodes)
+            episodes, critique = review(episodes, prompts, config, llm, character_info)
+            _dump(output_dir / "animation_episodes.critique.json", critique)
+        _dump(episodes_path, episodes)
         if state:
             state.mark_episodes_done(len(episodes.get('episodes', [])))
     logger.debug(episodes)

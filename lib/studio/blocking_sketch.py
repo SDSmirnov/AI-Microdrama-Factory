@@ -13,7 +13,7 @@ import tempfile
 import threading
 from pathlib import Path
 
-from PIL import Image, ImageDraw
+from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
 from lib.core.utils import safe_name
 from lib.studio import room_blocking, vehicle_geometry
@@ -35,6 +35,10 @@ def panel_blocking(panel: dict, scene: dict | None, lookup, aspect: str = '9:16'
     b = (vehicle_geometry.panel_blocking(panel, scene, lookup, aspect)
          or (None if is_aerial(panel) else room_blocking.panel_blocking(panel, scene, lookup, aspect)))
     view = f'{b.location}-{b.suffix}' if isinstance(b, RoomBlocking) else b.view if b else None
+    stored = (panel.get('location_references') or [None])[0]
+    if isinstance(b, RoomBlocking) and stored and stored != view:
+        logger.warning(f"    ⚠️  P{panel.get('panel_index')}: stored view {stored}, blocking computes {view}; "
+                       f"re-run positions --write to store it")
     if png := (images or {}).get(view):
         with Image.open(png) as img:
             b = dataclasses.replace(b, view_aspect=img.width / img.height)
@@ -55,23 +59,65 @@ def _mark_frame(path: Path, frame_px: int) -> None:
     out.save(path)
 
 
-def state_is_pre_reversal(panel: dict) -> bool:
-    """True when state.actors/pos still describe the pre-reversal start, so a sketch from them would
-    show the last frame instead of the first. The text block still applies; only the sketch is skipped."""
-    return panel.get('is_reversed', False) and panel.get('state_matches_visual_start', True) is False
+def layer_mode() -> bool:
+    """AI_MANNEQUIN_LAYER=1 (A/B test): a room or outdoor panel renders from IMAGE 1 the location view, IMAGE 2 the
+    blocking sketch, IMAGE 3 the mannequin layer (mannequin_layer), then the references."""
+    return os.getenv('AI_MANNEQUIN_LAYER', '').strip() == '1'
 
 
-def block_text(b, with_sketch: bool = False) -> str:
+@dataclasses.dataclass(frozen=True)
+class Layer:
+    """The mannequin layer of a room blocking: its mannequins alone, on the location view's projection."""
+    blocking: RoomBlocking
+
+
+LAYER_KEY = 4  # luminance difference (0-255) between the renders with and without mannequins that marks a mannequin
+LAYER_SATURATION = 90  # of 255: mannequin colours are saturated (vehicle_geometry.MANNEQUIN_COLORS ≥ 0.67), lines grey
+LAYER_REACH_PX = 5  # a mannequin's own outline lies this close to its colour
+
+
+def _layer(staged: Path, bare: Path) -> None:
+    """staged becomes the mannequins alone: opaque where the render with them differs from the one without and lies on
+    or beside a mannequin colour, black and transparent elsewhere, so the furniture in front of a person hides them as
+    in the view. Lines the engine redraws elsewhere are dropped (Blender's Freestyle re-chained the street curbs)."""
+    with Image.open(staged) as a, Image.open(bare) as b:
+        full, empty = a.convert('RGB'), b.convert('RGB')
+    diff = ImageChops.difference(full, empty).convert('L').point(lambda v: 255 if v > LAYER_KEY else 0)
+    coloured = ImageChops.multiply(full.convert('HSV').getchannel('S').point(lambda v: 255 if v > LAYER_SATURATION else 0),
+                                   diff)
+    mask = ImageChops.multiply(diff, coloured.filter(ImageFilter.MaxFilter(2 * LAYER_REACH_PX + 1)))
+    out = Image.composite(full, Image.new('RGB', full.size), mask)
+    out.putalpha(mask)
+    out.save(staged)
+
+
+def mannequin_layer(b, ref_dir: Path, blender_cmd: str = 'blender') -> Path | None:
+    """The room blocking's cached mannequin layer, or None: a car, no engine, or nobody it shows on the view."""
+    if not isinstance(b, RoomBlocking):
+        return None
+    path = panel_sketch(Layer(b), ref_dir, blender_cmd)
+    if path is None:
+        return None
+    with Image.open(path) as img:
+        return path if img.getchannel('A').getbbox() else None
+
+
+def block_text(b, with_sketch: bool = False, image: int = 1) -> str:
+    """image: the sketch's place among the render's images."""
     if isinstance(b, RoomBlocking):
-        return room_blocking.blocking_block(b, with_sketch, b.colors())
+        return room_blocking.blocking_block(b, with_sketch, b.colors(), image)
     return vehicle_geometry.blocking_block(b, with_sketch)
 
 
 def label(b) -> str:
+    if isinstance(b, Layer):
+        return f'{label(b.blocking)} layer'
     return f'{b.location} {b.suffix}' if isinstance(b, RoomBlocking) else f'{b.vehicle} {b.shot}'
 
 
 def _spec(b) -> dict:
+    if isinstance(b, Layer):
+        return room_blocking.layer_spec(b.blocking)
     return room_blocking.sketch_spec(b) if isinstance(b, RoomBlocking) else vehicle_geometry.sketch_spec(b)
 
 
@@ -82,8 +128,10 @@ def sketch_dir(ref_dir: Path) -> Path:
 def sketch_path(ref_dir: Path, b) -> Path:
     engine = get_engine().name  # engines draw differently: never serve one engine's sketch to the other
     digest = hashlib.sha1(json.dumps([SKETCH_VERSION, engine, _spec(b)], sort_keys=True).encode()).hexdigest()[:12]
-    kind = b.suffix if isinstance(b, RoomBlocking) else b.shot.replace(':', '-').replace('>', '-to-')
-    name = b.location if isinstance(b, RoomBlocking) else b.vehicle
+    room = b.blocking if isinstance(b, Layer) else b
+    kind = (room.suffix + ('-layer' if room is not b else '') if isinstance(room, RoomBlocking)
+            else b.shot.replace(':', '-').replace('>', '-to-'))
+    name = room.location if isinstance(room, RoomBlocking) else b.vehicle
     return sketch_dir(ref_dir) / f'{safe_name(name)}--{kind}--{digest}.png'
 
 
@@ -100,8 +148,13 @@ def render_blockings(blockings: list, ref_dir: Path, blender_cmd: str = 'blender
         with tempfile.TemporaryDirectory(prefix='blocking-sketches-') as tmp:
             tmp_dir = Path(tmp)
             specs = {path: _spec(b) for path, b in todo.items()}
-            engine.render([(room_scenes(spec)[0] if isinstance(todo[path], RoomBlocking) else car_scene(spec),
-                            tmp_dir / path.name) for path, spec in specs.items()])
+            layers = [path for path, b in todo.items() if isinstance(b, Layer)]
+            engine.render([(room_scenes(spec)[0] if isinstance(todo[path], (RoomBlocking, Layer)) else car_scene(spec),
+                            tmp_dir / path.name) for path, spec in specs.items()]
+                          + [(room_scenes({**specs[path], 'views': [{**specs[path]['views'][0], 'mannequins': []}]})[0],
+                              tmp_dir / f'bare-{path.name}') for path in layers])
+            for path in layers:
+                _layer(tmp_dir / path.name, tmp_dir / f'bare-{path.name}')
             sketch_dir(ref_dir).mkdir(parents=True, exist_ok=True)
             for path, spec in specs.items():
                 staged = tmp_dir / path.name
@@ -145,8 +198,6 @@ def scene_blockings(scenes: list[dict], lookup, aspect: str, scene_filter: int |
         if scene_filter is not None and scene.get('scene_id') != scene_filter:
             continue
         for panel in scene.get('panels', []):
-            if state_is_pre_reversal(panel):
-                continue
             b = panel_blocking(panel, scene, lookup, aspect, images)
             if b:
                 out.append((scene['scene_id'], panel['panel_index'], b))

@@ -12,6 +12,14 @@ from lib.studio.artist.view_catalog import (
     _OUTDOOR_VIEWS,
     _truth_ref_suffixes,
     _ensure_view_metadata,
+    ROOFTOP_EDGE_VIEWS,
+    _HEADING_VIEW,
+    ROOFTOP_ALIKE,
+    _TURN,
+    _STREET_VIEW_SUFFIXES,
+    _ROOFTOP_VIEWS,
+    _edge_view,
+    outdoor_views,
 )
 from lib.studio.artist.view_geometry import (
     _parse_room_dims,
@@ -34,6 +42,10 @@ from lib.studio.artist.view_geometry import (
     view_camera,
     OUTDOOR_ASPECT,
     _OUTDOOR_HFOV,
+    _NOMINAL_ROOF,
+    _roof,
+    _edge_camera,
+    rooftop_rig,
 )
 from lib.studio.artist.anchor_prompt import (
     _anchor_id,
@@ -75,6 +87,7 @@ from lib.studio.artist.room_anchors import (
     _generate_outdoor_anchors,
     _current_image,
     run_room_anchors,
+    _AERIAL_NOTE,
 )
 from lib.studio.artist.room_detail import (
     HAND_PROP_RULE,
@@ -132,6 +145,9 @@ from lib.studio.artist.panels import (
     _panel_blocking_context,
     _with_sketch,
     SKETCH_LABEL,
+    BACKGROUND_HEAD,
+    LAYER_LABEL,
+    _copy,
     _build_panel_prompt,
     _build_ref_contents,
     _dutch,

@@ -292,3 +292,18 @@ class FormatWordingTests(_ShippedStyles):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class JustBeforeTests(unittest.TestCase):
+    """The moment-before rule is one constant: Pass 2 writes it, Pass 3 starts from it, every panel judge accepts it."""
+
+    def test_every_style_carries_the_rule_where_the_start_frame_is_written_and_judged(self):
+        from lib.core.project import load_project
+        from lib.core.prompts import JUST_BEFORE, JUST_BEFORE_QA
+        for style in ('vertical_9_16_generic', 'vertical_9_16_long_arc', 'vertical_9_16_microdrama',
+                      'action_movie_9_16', 'action_movie_16_9_wide'):
+            _, prompts, _ = load_project(style=style)
+            with self.subTest(style=style):
+                self.assertIn(JUST_BEFORE, prompts['pass2_visual'])
+                self.assertIn(JUST_BEFORE, prompts['pass3_motion_audio'])
+                self.assertIn(JUST_BEFORE_QA, prompts['qa'])

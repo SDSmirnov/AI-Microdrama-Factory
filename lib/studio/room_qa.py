@@ -32,7 +32,7 @@ from typing import Any, Iterable
 from PIL import Image
 
 from lib.core.prompts import NO_LABEL_TEXT
-from lib.core.utils import ROOM_QA_SUMMARY, atomic_write, safe_name
+from lib.core.utils import ROOM_QA_SUMMARY, atomic_write, rooftop, safe_name
 from lib.llm.base import BaseLLM
 from lib.studio import critic
 
@@ -71,8 +71,8 @@ def base_name_of(name: str, suffix: str | None = None) -> str:
 
 def _room_views() -> list[tuple[str, str]]:
     # Imported lazily: artist imports room_qa only inside functions.
-    from lib.studio.artist import _OUTDOOR_VIEWS, _ROOM_VIEWS
-    return list(_ROOM_VIEWS) + list(_OUTDOOR_VIEWS)
+    from lib.studio.artist.view_catalog import _OUTDOOR_VIEWS, _ROOFTOP_VIEWS, _ROOM_VIEWS
+    return list(_ROOM_VIEWS) + list(_OUTDOOR_VIEWS) + _ROOFTOP_VIEWS[1:]
 
 
 def truth_suffixes(view_suffix: str) -> list[str]:
@@ -279,7 +279,8 @@ def evaluate_view(
     if view_suffix == OUTDOOR_TRUTH:
         desc = with_sun(project, view_name, desc, view_data.get('anchor_points'), view_suffix)
         with Image.open(image_path) as img:
-            return critic.analyze_outdoor_description(llm, img.copy(), desc, threshold, **style)
+            return critic.analyze_outdoor_description(llm, img.copy(), desc, threshold, rooftop=rooftop(view_name),
+                                                      **style)
 
     truth_paths = truth_ref_paths(project.ref_dir, view_name, view_suffix)
     if not truth_paths:
@@ -891,7 +892,9 @@ def _render_truth_view(project, llm, view_name: str, config: dict) -> bool:
 def _vfe_changed(project, base: str, vfe_json: Path, suffix: str = VFE_SUFFIX) -> None:
     """A new truth image: its anchors describe the old one, and every view built from it is stale."""
     data = json.loads(vfe_json.read_text(encoding='utf-8'))
-    if not data.get('floor_plan'):  # a plan is the image's source, not read from it
+    # a plan is the image's source, not read from it; so are an anchored rooftop's anchors, its aerial drawn from their
+    # sketch (Sniper-Rooftop: each new aerial re-read them, the screenplay's ids went and every actor was unplaced)
+    if not (data.get('floor_plan') or suffix == OUTDOOR_TRUTH and rooftop(base)):
         data.pop('anchor_points', None)
     atomic_write(vfe_json, json.dumps(data, indent=2, ensure_ascii=False))
     project.character_info[data['name']] = data
@@ -1217,7 +1220,8 @@ def run_outdoor_views(
     anchor_llm=None,
     wanted: set[str] | None = None,
 ) -> dict:
-    """Outdoor chain: View-Primary (description QA) → anchors + station sketches → the three station views.
+    """Outdoor chain: View-Primary (description QA) → anchors + station sketches → the three station views; a
+    rooftop's View-Primary is an aerial rendered from its sketch when it has anchors, and its eight edge views follow.
 
     A Primary that fails QA blocks its other views unless ``allow_unverified``. Returns
     ``{'locations': {base: {'views': {...}, 'error'?}}, 'failed': [base, ...]}``.
@@ -1228,7 +1232,13 @@ def run_outdoor_views(
     out: dict[str, Any] = {'locations': {}, 'failed': []}
     verified: list[str] = []
     qa = dict(threshold=pass_threshold, max_attempts=max_attempts, edit_attempts=edit_attempts, model=model)
-    targets, entries = _truth_waves(project, _room_targets(project, locations, kind='Outdoor', truth=OUTDOOR_TRUTH),
+    candidates = _room_targets(project, locations, kind='Outdoor', truth=OUTDOOR_TRUTH)
+    if use_sketches and (planned := {b for b, info in candidates if rooftop(b) and info.get('anchor_points')}):
+        try:  # an anchored rooftop's aerial View-Primary renders from its sketch, as a planned room's VFE does
+            render_sketches(project, config, blender_cmd=blender_cmd, room_filter=planned)
+        except Exception as exc:
+            logger.warning(f"  ⚠️  Rooftop sketch rendering failed ({exc}); View-Primary renders from its description")
+    targets, entries = _truth_waves(project, candidates,
                                     OUTDOOR_TRUTH, lambda t: _truth_step(
                                         project, llm, config, *t, OUTDOOR_TRUTH, force=force, qa=qa,
                                         label='Outdoor truth'))

@@ -4,6 +4,7 @@ build, voices drifting in age, a Ukrainian 'і' in a name, an episode copying an
 dealt in Taiwan, the answer's fields dumped into a look, Lin's trait in Chen's look, the crab's lost leg without a card,
 a silent clip told to pause after spoken lines, a P1 clip told of the turn at P4, an episode copied beside the bible."""
 import hashlib
+import math
 import os
 import tempfile
 import sys
@@ -21,7 +22,7 @@ from lib.studio.screenwriter.cast import entries
 from lib.studio.blocking import insert_prop, screen_device
 from lib.studio.ledger import _repeated_narrative
 from lib.studio.positions import prop_holder, resolve, worn_by
-from lib.studio.room_blocking import _axis_flipped, blocking_block, panel_blocking
+from lib.studio.room_blocking import _POV_BACK_M, _axis_flipped, _over_look, blocking_block, panel_blocking
 from lib.studio.screenwriter.episodes import _episode_narrative_block
 from lib.studio.screenwriter.pipeline import steady_voices
 from test_placement_semantics import ROOM_VIEWS, actor, panel
@@ -265,6 +266,34 @@ class EpisodeTests(unittest.TestCase):
         self.assertEqual([i.scene_id for i in _repeated_narrative(eps)], [5])
         self.assertEqual(_repeated_narrative(eps[:1]), [])
 
+
+
+class PovOverParapetTests(unittest.TestCase):
+    """Sniper S1P1: a prone man's point of view 0.75 m behind a 1 m parapet framed nothing but brick; S1P4: the lens
+    backed off over the parapet he lay against, out over the street."""
+    HEAD, TARGET = (20.0, 8.25, 0.35), (20.0, 16.25, 0.3)
+    PARAPET = ('front-brick-parapet', 20.0, 8.6, 3.5, 0.3, 1.0)  # (id, x, y, half x, half y, top)
+
+    def test_rises_over_the_parapet_and_backs_off_to_keep_the_head(self):
+        bx, by, z = _over_look(self.HEAD, (0.0, 1.0), 0.4, self.TARGET, 36.0, [self.PARAPET])
+        self.assertAlmostEqual(z, 1.2)
+        self.assertLess(by, -2.0)  # back onto the deck behind him
+
+    def test_a_solid_behind_the_subject_is_no_obstacle_to_the_look(self):
+        bx, by, z = _over_look(self.HEAD, (0.0, -1.0), 0.4, (20.0, 4.0, 0.3), 36.0, [self.PARAPET])
+        self.assertEqual(z, 0.4)
+        self.assertAlmostEqual(math.hypot(bx, by), _POV_BACK_M)
+
+    def test_a_high_lens_slides_along_the_parapet_instead_of_over_it(self):
+        u = (-0.82, -0.57)  # toward the far party edge, diagonally away from the parapet he lies against
+        bx, by, z = _over_look(self.HEAD, u, 1.1, (16.8, 6.05, 0.3), 36.0, [self.PARAPET])
+        self.assertGreater(bx, 2.0)       # back along his body
+        self.assertEqual(by, 0.0)         # not through the parapet
+        self.assertEqual(z, 1.1)
+
+    def test_a_clear_look_keeps_the_shoulder_camera(self):
+        bx, by, z = _over_look(self.HEAD, (0.0, 1.0), 0.4, self.TARGET, 36.0, [])
+        self.assertEqual((z, round(math.hypot(bx, by), 3)), (0.4, _POV_BACK_M))
 
 if __name__ == '__main__':
     unittest.main()

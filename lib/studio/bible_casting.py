@@ -27,7 +27,7 @@ from lib.studio.archivist import (
     find_entity, in_window, mentions, needs_ref, ref_key, shared_design,
 )
 from lib.studio.artist.catalog import load_character_refs
-from lib.studio.artist.view_catalog import _OUTDOOR_VIEWS, _ROOM_VIEWS, _VEHICLE_VIEWS
+from lib.studio.artist.view_catalog import _OUTDOOR_VIEWS, _ROOM_VIEWS, _VEHICLE_VIEWS, outdoor_views
 from lib.studio.ledger import area_of
 from lib.studio.room_geometry import behind_camera_rule
 from lib.studio import vehicle_templates
@@ -201,19 +201,41 @@ def _axes(face: str) -> dict[str, str]:
     return dict(part.partition(': ')[::2] for part in face.split('; ') if ': ' in part)
 
 
+# dealt apart, Sniper's brothers had unlike faces and the twist none to land on
+HERITABLE = ('face shape', 'nose', 'eyes', 'brows', 'hair')
+_KIN = r"(?:twin|brother|sister|sibling|father|mother|parent|son|daughter)s?(?!-in-law)"
+
+
+def kin(bible: dict) -> dict[str, set[str]]:
+    """Character key → the characters its role, look or facts name as blood kin ("X's brother", "brother of X")."""
+    chars = [e for e in bible['entities'].values() if e['type'] == 'Character']
+    said = {o['key']: re.compile(rf"\b(?:{n})['’]s\s+(?:[\w-]+\s+)?{_KIN}\b|\b{_KIN}\s+(?:of|to)\s+(?:{n})\b"
+                                 rf"|\b{_KIN}\s+(?:{n})\b", re.I)
+            for o in chars if (n := '|'.join(map(re.escape, _names(o))))}
+    out: dict[str, set[str]] = {}
+    for e in chars:
+        text = ' '.join([e.get('role') or '', e.get('visual_desc') or '', *(str(r.get('fact') or '') for r in e['refs'])])
+        for key in (k for k, pattern in said.items() if k != e['key'] and pattern.search(text)):
+            out.setdefault(e['key'], set()).add(key)
+            out.setdefault(key, set()).add(e['key'])
+    return out
+
+
 def face_traits(bible: dict, seed: int | None = None, kept: dict[str, str] | None = None,
                 region: str = '', fit: bool = True) -> dict[str, str]:
     """Character key → its dealt look, one value per FACE_AXES axis. Characters are dealt in order of first appearance,
     each avoiding the values of those already dealt who share a chapter while any are left, so a later chapter's
     newcomer never changes an earlier face. A face in `kept` (the one a ref was cast with) is kept as it is, whatever
     the dealing rules became since: a re-dealt face rewrote every cast character (CRAB: `_misfits` re-dealt four).
-    `region`: where the book is set (region_text), for _misfits; fit=False deals without _misfits, as refs cast before
-    it were. AI_FACE_SEED re-deals everyone."""
+    Kin are the exception: the later relative in story text takes the earlier one's HERITABLE traits, kept look or
+    not. `region`: where the book is set (region_text), for _misfits; fit=False deals without
+    _misfits, as refs cast before it were. AI_FACE_SEED re-deals everyone."""
     seed = face_seed() if seed is None else seed
     order = {c['id']: i for i, c in enumerate(bible['chapters'])}
 
-    def first(e: dict) -> tuple:
-        return min((order.get(r['chapter'], len(order)), r['offset'] or 0) for r in e['refs']) if e['refs'] else (len(order), 0)
+    def first(e: dict, told: bool = False) -> tuple:
+        refs = [r for r in e['refs'] if not told or r['offset'] is not None] or e['refs']
+        return min((order.get(r['chapter'], len(order)), r['offset'] or 0) for r in refs) if refs else (len(order), 0)
 
     chars = sorted((e for e in bible['entities'].values() if e['type'] == 'Character'), key=lambda e: (first(e), e['key']))
     dealt = {e['key']: axes for e in chars if set(axes := _axes((kept or {}).get(e['key'], ''))) == set(FACE_AXES)}
@@ -226,9 +248,15 @@ def face_traits(bible: dict, seed: int | None = None, kept: dict[str, str] | Non
         misfit = _misfits(e, region) if fit else set()
         for axis, options in FACE_AXES.items():
             taken = {d[axis] for d in peers}
-            order = rng.sample(options, len(options))
-            fits = [o for o in order if o not in misfit] or order
+            shuffled = rng.sample(options, len(options))
+            fits = [o for o in shuffled if o not in misfit] or shuffled
             dealt[e['key']][axis] = next((o for o in fits if o not in taken), rng.choice(options) if not misfit else fits[0])
+    # in story-text order: a setup note (no offset) put Sniper's enemy first
+    relatives, told = kin(bible), sorted(chars, key=lambda e: (first(e, told=True), e['key']))
+    for i, e in enumerate(told):
+        if elder := next((p['key'] for p in told[:i] if p['key'] in relatives.get(e['key'], ())), None):
+            misfit = _misfits(e, region) if fit else set()
+            dealt[e['key']] |= {a: v for a in HERITABLE if (v := dealt[elder][a]) not in misfit}
     return {k: '; '.join(f"{a}: {v}" for a, v in d.items()) for k, d in dealt.items()}
 
 
@@ -345,7 +373,8 @@ def plan(bible: dict, entity: dict, window: frozenset[int] | None) -> list[Slot]
                 for kind, views in (('Vehicle', VIEWS['Vehicle'][:1]), ('Room', VIEWS['Room'])) for view, camera in views]
     if etype in VIEWS:
         t = template_for(bible, entity)
-        return [Slot(key, '', view, f'{base}-{view}', camera, setting=world, template=t) for view, camera in VIEWS[etype]
+        views = outdoor_views(base) if etype == 'Outdoor' else VIEWS[etype]  # a rooftop: aerial and edges
+        return [Slot(key, '', view, f'{base}-{view}', camera, setting=world, template=t) for view, camera in views
                 if etype != 'Vehicle' or view == 'Exterior' or not _has_rooms(bible, entity)]
     slots = [Slot(key, '', '', base, setting=world)]
     if etype in ('Character', 'Object'):
@@ -571,7 +600,9 @@ def _save(project: Project, data: dict, rewritten: bool = True) -> None:
     """A rewritten ref drops what was derived from its old text and re-renders an existing PNG."""
     name = data['name']
     old = project.character_info.get(name) or {}
-    merged = ({k: v for k, v in old.items() if k not in DERIVED} if rewritten else old) | data
+    # the same place recast for a new camera (a rooftop's aerial) keeps its anchors: the screenplay is placed on them
+    kept = {'anchor_points'} if old.get('bible_hash') and old.get('bible_hash') == data.get('bible_hash') else set()
+    merged = ({k: v for k, v in old.items() if k not in DERIVED or k in kept} if rewritten else old) | data
     if rewritten and old and (project.ref_dir / f"{safe_name(name)}.png").exists():
         merged['needs_regenerate'] = True
     atomic_write(project.ref_dir / f"{safe_name(name)}.json", json.dumps(merged, indent=2, ensure_ascii=False))

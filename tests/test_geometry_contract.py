@@ -305,9 +305,22 @@ class ParallelActionTests(unittest.TestCase):
         self.assertEqual([i.character for i in state_issues(p1a, 1)], ['Max'])
         p1a['panels'][0]['state']['actors'][0]['motion_action'] = 'stands up and turns to Ann'
         self.assertEqual(state_issues(p1a, 1), [])
-        p1a['panels'][0]['state']['actors'][0]['parallel_action'] = 'keeps typing'
         p1a['panels'][0]['state']['actors'][0]['motion_action'] = 'tightens his grip'
-        self.assertEqual(state_issues(p1a, 1), [])
+        for held in ('keeps typing', 'stands braced, grip tightening on the spear', 'sit cross-legged beneath the pine, '
+                     'fingers plucking the strings', 'watches Ann, fingers drumming on the console',
+                     'still gripping the spear, knuckles whitening'):
+            p1a['panels'][0]['state']['actors'][0]['parallel_action'] = held
+            self.assertEqual(state_issues(p1a, 1), [], held)
+        for move in ('sits down on the bench', 'walks to the door', 'crosses the room', 'rises from the chair'):
+            p1a['panels'][0]['state']['actors'][0]['parallel_action'] = move
+            self.assertEqual([i.character for i in state_issues(p1a, 1)], ['Max'], move)
+
+    def test_lint_flags_a_still_parallel_action(self):
+        for still in ('sits motionless atop the lotus', 'stand like stone statues, gripping spears', 'watches Ann',
+                      'gazes steadily down at Ann from the ridge', 'stands still by the door', 'sat perfectly still'):
+            p1a = {'panels': [panel(actor('Max', 'near-spot', parallel_action=still, motion_action=''))]}
+            self.assertEqual([('Max', 'is still') for i in state_issues(p1a, 1) if 'is still' in i.message],
+                             [('Max', 'is still')], still)
 
 
 class FrameInventoryTests(unittest.TestCase):

@@ -1,4 +1,5 @@
 """View catalog: suffixes, per-view instructions, and metadata helpers."""
+from lib.core.utils import ROOFTOP_EDGES, rooftop
 
 _MULTIPANEL_MARKERS = ('top:', 'bottom:', 'top panel', 'bottom panel', '2-panel', 'two-panel',
                        'panel stacked', 'panels stacked', 'left panel', 'right panel')
@@ -16,9 +17,30 @@ _Y_AXIS_VIEWS = frozenset({
 _X_AXIS_VIEWS = frozenset({'View-From-Left-Wall', 'View-From-Right-Wall', 'View-Ortho-Primary', 'View-Ortho-Opposite'})
 
 
-# Outdoor: four headings turned in place at one station, street-view style:
-# Primary +y, Ortho-Primary +x (90° right), Opposite -y, Ortho-Opposite -x.
-_OUTDOOR_VIEW_SUFFIXES = frozenset({'View-Primary', 'View-Opposite', 'View-Ortho-Primary', 'View-Ortho-Opposite'})
+# Rooftops (`rooftop`): View-Primary is a high oblique of the whole roof from above; at each of its four edges one
+# camera stands just inside, looking out over it, and one hovers outside, looking back onto the roof, all elevated
+# (view_geometry.view_camera, rooftop_rig): action films shoot roofs from their edges. Front is the edge the station
+# looks at (+y), left and right are View-Primary's.
+# suffix → (edge, 'Out' looking out over it from inside | 'In' looking onto the roof from outside, heading)
+ROOFTOP_EDGE_VIEWS = {f'View-{edge}-Edge-{way}': (edge, way, (fx, fy) if way == 'Out' else (-fx, -fy))
+                      for edge, (fx, fy) in ROOFTOP_EDGES.items() for way in ('Out', 'In')}
+# Each heading's street view: tables of frame sides and directions read an edge view as the one looking its way.
+_HEADING_VIEW = {(0, 1): 'View-Primary', (0, -1): 'View-Opposite', (1, 0): 'View-Ortho-Primary',
+                 (-1, 0): 'View-Ortho-Opposite'}
+ROOFTOP_ALIKE = {s: _HEADING_VIEW[f] for s, (_, _, f) in ROOFTOP_EDGE_VIEWS.items()}
+_TURN = {
+    (0, 1): 'same left/right as View-Primary',
+    (0, -1): 'turned 180 degrees from View-Primary: left and right are SWAPPED',
+    (1, 0): "turned 90 degrees right of View-Primary: the roof's front edge runs off to the image-left, its rear "
+            "edge to the image-right",
+    (-1, 0): "turned 90 degrees left of View-Primary: the roof's front edge runs off to the image-right, its rear "
+             "edge to the image-left",
+}
+
+# Outdoor: Primary +y from the station, Opposite -y from three quarters along, Ortho-Primary +x from the left side,
+# Ortho-Opposite -x from the right side, both at mid-depth (view_geometry.view_camera); a rooftop's edge views.
+_STREET_VIEW_SUFFIXES = frozenset(_HEADING_VIEW.values())
+_OUTDOOR_VIEW_SUFFIXES = _STREET_VIEW_SUFFIXES | ROOFTOP_EDGE_VIEWS.keys()
 
 
 # Per-view spatial consistency note injected into the render prompt alongside the style reference.
@@ -56,14 +78,18 @@ _VIEW_RENDER_CONSISTENCY: dict[str, str] = {
     ),
     'View-Ortho-Primary': (
         "MATERIAL MATCH: ALL materials must match the style reference exactly. "
-        "SPATIAL RULE: same camera spot as the reference, turned 90° right. What lined the reference's image-right "
-        "side is now straight ahead, seen head-on; the reference's distance runs off to the image-left."
+        "SPATIAL RULE: turned 90° right of the reference, from its image-left side at mid-depth. What lined the "
+        "reference's image-right side is now straight ahead, seen head-on across the place; the reference's distance "
+        "runs off to the image-left."
     ),
     'View-Ortho-Opposite': (
         "MATERIAL MATCH: ALL materials must match the style reference exactly. "
-        "SPATIAL RULE: same camera spot as the reference, turned 90° left. What lined the reference's image-left "
-        "side is now straight ahead, seen head-on; the reference's distance runs off to the image-right."
+        "SPATIAL RULE: turned 90° left of the reference, from its image-right side at mid-depth. What lined the "
+        "reference's image-left side is now straight ahead, seen head-on across the place; the reference's distance "
+        "runs off to the image-right."
     ),
+    **{s: f"MATERIAL MATCH: ALL materials must match the style reference exactly. SPATIAL RULE: {_TURN[f]}."
+       for s, (_, _, f) in ROOFTOP_EDGE_VIEWS.items()},
     'View-Center-To-Far': (
         "MATERIAL MATCH: ALL materials must match the style reference exactly. "
         "SPATIAL RULE: SAME left/right orientation as reference — no mirroring. "
@@ -93,6 +119,8 @@ _VIEW_CAMERA_PHRASES = {
     'View-Opposite':           'opposite direction view',
     'View-Ortho-Primary':      'cross view, 90° right of the primary direction',
     'View-Ortho-Opposite':     'cross view, 90° left of the primary direction',
+    **{s: f"from just inside the roof's {e.lower()} edge, looking out over it" if way == 'Out'
+       else f"from outside the roof's {e.lower()} edge, looking onto the roof" for s, (e, way, _) in ROOFTOP_EDGE_VIEWS.items()},
 }
 
 
@@ -230,7 +258,9 @@ _OUTDOOR_VIEWS = [
     ),
     (
         'View-Opposite',
-        'Wide establishing shot facing the OPPOSITE direction (180-degree turn from View-Primary). '
+        'Wide establishing shot from three quarters of the way along the place, looking BACK across its middle '
+        'toward the View-Primary camera (180-degree turn from View-Primary). A raised station (rooftop, balcony, '
+        'bridge deck): from the station itself, turned 180 degrees. '
         'CRITICAL SPATIAL RULE — 180-degree turn: left and right sides are SWAPPED relative to View-Primary. '
         'What was on the LEFT in View-Primary is now on the RIGHT, and vice versa. '
         'Use the layout from visual_desc to determine the correct left/right placement of each landmark. '
@@ -240,23 +270,58 @@ _OUTDOOR_VIEWS = [
     ),
     (
         'View-Ortho-Primary',
-        'Establishing shot from the SAME camera spot as View-Primary, turned 90 degrees RIGHT. What lined the '
-        'RIGHT side of View-Primary (e.g. the near facade) is now straight ahead, seen head-on; the View-Primary '
-        'distance runs off to the image-LEFT. Follow the RIGHT section of visual_desc. '
+        'Establishing shot from the LEFT side of the place at mid-depth, looking across at the RIGHT side (90 degrees '
+        'right of View-Primary). What lined the RIGHT side of View-Primary (e.g. the near facade) is now straight '
+        'ahead, seen head-on; the View-Primary distance runs off to the image-LEFT. Follow the RIGHT section of '
+        'visual_desc. A raised station (rooftop, balcony, bridge deck): from the station itself, turned 90 degrees. '
         'All materials, lighting, and atmosphere must match View-Primary style reference. '
         '40 mm lens, eye height, the facing side square to the frame, verticals upright and parallel. '
         'Empty location, no people, landscape/architectural photography.',
     ),
     (
         'View-Ortho-Opposite',
-        'Establishing shot from the SAME camera spot as View-Primary, turned 90 degrees LEFT. What lined the '
-        'LEFT side of View-Primary (e.g. the far side of the street) is now straight ahead, seen head-on; the '
-        'View-Primary distance runs off to the image-RIGHT. Follow the LEFT section of visual_desc. '
+        'Establishing shot from the RIGHT side of the place at mid-depth, looking across at the LEFT side (90 '
+        'degrees left of View-Primary). What lined the LEFT side of View-Primary (e.g. the far side of the street) is '
+        'now straight ahead, seen head-on; the View-Primary distance runs off to the image-RIGHT. Follow the LEFT '
+        'section of visual_desc. A raised station (rooftop, balcony, bridge deck): from the station itself, turned '
+        '90 degrees. '
         'All materials, lighting, and atmosphere must match View-Primary style reference. '
         '40 mm lens, eye height, the facing side square to the frame, verticals upright and parallel. '
         'Empty location, no people, landscape/architectural photography.',
     ),
 ]
+
+
+def _edge_view(edge: str, way: str, heading: tuple[int, int]) -> str:
+    where = (f"Elevated shot from just inside the roof's {edge.lower()} edge, 3 m above the roof deck, looking out "
+             "over its parapet or rim and down past it at what lies beyond and below (the street, the facades "
+             "across, neighbouring roofs); the edge crosses the lower frame, the rest of the roof is behind the "
+             "camera. " if way == 'Out' else
+             f"Elevated crane shot from outside the roof's {edge.lower()} edge, hovering 4 m out over the drop and "
+             "5 m above the roof deck, looking back down across that edge onto the whole roof deck; the building's "
+             "wall under that edge drops out of the bottom of the frame. ")
+    return (f"{where}{_TURN[heading][0].upper()}{_TURN[heading][1:]}. All materials, lighting and atmosphere must "
+            "match View-Primary style reference. 28 mm lens. Empty location, no people, architectural photography.")
+
+
+_ROOFTOP_VIEWS = [
+    (
+        'View-Primary',
+        'High oblique aerial establishing shot of the whole rooftop: from a crane or drone behind and above the '
+        "roof's rear edge, as high above the deck as it stands back, looking down about 45 degrees across the roof "
+        'toward its front edge and what lies beyond. The whole roof deck in frame with every edge, parapet, '
+        "chimney, skylight and hatch at its true size; the building's walls dropping away below the edges; the "
+        "street, the facades across and the neighbouring roofs around it. Image-left and image-right are the roof's "
+        'left and right sides as the station sees them. 28 mm lens. Empty location, no people, landscape/'
+        'architectural photography.',
+    ),
+    *((s, _edge_view(*v)) for s, v in ROOFTOP_EDGE_VIEWS.items()),
+]
+
+
+def outdoor_views(name: str) -> list[tuple[str, str]]:
+    """An outdoor place's views: a rooftop's from above and its edges, any other place's four from the station."""
+    return _ROOFTOP_VIEWS if rooftop(name) else _OUTDOOR_VIEWS
 
 
 def _truth_ref_suffixes(view_suffix: str) -> list[str]:

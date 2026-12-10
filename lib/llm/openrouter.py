@@ -21,11 +21,14 @@ import requests
 from lib.core.prompts import TARGET_LANGUAGE
 from lib.llm.base import BaseLLM, RateLimiter, parse_json, reask_on_bad_json, retry_on_errors
 from lib.llm.routing import build_routing
+from lib.llm import trace
 from lib.llm.seeds import SeedCounter
 
 logger = logging.getLogger(__name__)
 
 OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
+# OpenRouter reserves the price of max_tokens; replies peak at ~44k (the episode split), Gemini caps output at 65,536
+REPLY_TOKENS = 64_000
 
 
 def _raise_with_body(resp) -> None:
@@ -34,6 +37,21 @@ def _raise_with_body(resp) -> None:
         resp.raise_for_status()
     except requests.HTTPError as e:
         raise requests.HTTPError(f"{e} — {resp.text[:300]}", response=resp) from e
+
+
+def _post_json(url: str, payload: dict, headers: dict, timeout: int) -> dict:
+    """POST `payload`, raise on an HTTP error, return the JSON reply; request and outcome go to the LLM trace."""
+    rid = trace.request(url, payload)
+    resp = None
+    try:
+        resp = requests.post(url, json=payload, headers=headers, timeout=timeout)
+        _raise_with_body(resp)
+        data = resp.json()
+    except Exception as e:
+        trace.response(rid, getattr(resp, "status_code", None), error=str(e))
+        raise
+    trace.response(rid, resp.status_code, data)
+    return data
 OPENROUTER_VIDEOS_URL = "https://openrouter.ai/api/v1/videos"
 
 # The animator is selectable: Grok 1.5 (default), Grok 1.5 Lite
@@ -240,10 +258,7 @@ class OpenRouterLLM(BaseLLM):
         provider = self.routing.get("provider")
         if provider:
             payload = {**payload, "provider": provider}
-        resp = requests.post(OPENROUTER_URL, json=payload, headers=self._headers(),
-                             timeout=timeout)
-        _raise_with_body(resp)
-        return resp.json()
+        return _post_json(OPENROUTER_URL, payload, self._headers(), timeout)
 
     @staticmethod
     def _extract_text(data: dict) -> str:
@@ -368,7 +383,7 @@ class OpenRouterLLM(BaseLLM):
                 logger.warning(f"    ⚠️  {budget} tokens refused, keeping the cut-off reply: {str(e)[:200]}")
         return data
 
-    def make_json(self, prompt: str, schema: dict = None, max_tokens: int = 100000,
+    def make_json(self, prompt: str, schema: dict = None, max_tokens: int = REPLY_TOKENS,
                   reasoning_tokens: int = 0) -> dict:
         messages = []
         if self.system_prompt:
@@ -428,10 +443,7 @@ class OpenRouterLLM(BaseLLM):
     @retry_on_errors(max_retries=3, backoff_factor=2)
     def _post_image_api(self, payload: dict) -> dict:
         self.image_limiter.acquire()
-        resp = requests.post(self.IMAGE_API_URL, json=payload,
-                             headers=self._headers(), timeout=300)
-        _raise_with_body(resp)
-        return resp.json()
+        return _post_json(self.IMAGE_API_URL, payload, self._headers(), 300)
 
     def _refs_to_image_api(self, refs: list) -> tuple:
         """(input_references, text_blocks) from OpenAI-style content parts."""
@@ -869,9 +881,7 @@ class OpenRouterLLM(BaseLLM):
             provider = self.routing.get("provider")
             if provider:
                 body = {**payload, "provider": provider}
-            resp = requests.post(OPENROUTER_VIDEOS_URL, json=body, headers=self._headers(), timeout=60)
-            _raise_with_body(resp)
-            return resp.json()
+            return _post_json(OPENROUTER_VIDEOS_URL, body, self._headers(), 60)
 
         # The job is paid once submitted: a transient error while polling or downloading must not lose it.
         @retry_on_errors(max_retries=3, backoff_factor=2)

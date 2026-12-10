@@ -96,6 +96,31 @@ class FlashbackSceneTests(unittest.TestCase):
                                                   prev_episode_exit={'visual_end': 'previous episode'})
         self.assertEqual(seen, [(1, 'previous episode'), (2, None), (3, 'end 2')])
 
+    def test_a_resumed_episode_reuses_the_scenes_a_stopped_run_saved(self):
+        episode = json.dumps({'scenes': [{'scene_local_id': 1, 'transition_in': 'continuous'},
+                                         {'scene_local_id': 2, 'transition_in': 'new_location', 'flashback': True},
+                                         {'scene_local_id': 3, 'transition_in': 'continuous'}]})
+        scene = lambda spec: json.loads(json.dumps([PRESENT, MEMORY, BACK][spec['scene_local_id'] - 1]))
+        saved = []
+
+        def out_of_credit(scene_spec, **_):
+            if scene_spec['scene_local_id'] == 3:
+                raise SystemExit('402')
+            return scene(scene_spec)
+
+        with mock.patch.object(scenes_mod, 'generate_scene_4pass', side_effect=out_of_credit), \
+                self.assertRaises(SystemExit):
+            scenes_mod.analyze_scenes_for_episode(1, episode, {}, {'format': {}}, None, [],
+                                                  save=lambda s: saved.append(json.loads(json.dumps(s))))
+        asked, done = [], []
+        with mock.patch.object(scenes_mod, 'generate_scene_4pass',
+                               side_effect=lambda scene_spec, **_: asked.append(scene_spec['scene_local_id'])
+                               or scene(scene_spec)):
+            scenes_mod.analyze_scenes_for_episode(1, episode, {}, {'format': {}}, None, done, saved=saved[-1])
+        self.assertEqual((len(saved[-1]), asked), (2, [3]))
+        self.assertEqual([s['panels'] for s in done[0][1]['scenes']],
+                         [s['panels'] for s in (PRESENT, MEMORY, BACK)])
+
     def test_no_grid_for_short_flashbacks(self):
         self.assertFalse(has_grid(2, '16:9'))
         self.assertFalse(has_grid(3, '9:16'))
@@ -119,6 +144,12 @@ class DetourKindTests(unittest.TestCase):
                       ' '.join(DETOUR_RULE.split()))
         for kind in ('flashback', 'foresight', 'vision'):
             self.assertIn(kind, DETOUR_RULE)
+
+    def test_a_memory_shown_in_images_is_a_detour_a_named_one_voiceover(self):
+        rule = ' '.join(DETOUR_RULE.split())
+        self.assertIn("is a detour even inside a character's thoughts, one detour per event", rule)
+        self.assertIn('only an event named with no image stays in the present scene, as voiceover', rule)
+        self.assertIn('a place with no reference is still a detour, never voiceover over a present face', rule)
 
     def test_people_outside_are_never_set_in_the_rooms_ahead(self):
         """Lincor S01E02: Yason and Kerk's flight through a meteor stream to the battleship was set in its nozzle,

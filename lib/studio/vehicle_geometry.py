@@ -277,8 +277,8 @@ def occupants(panel: dict, side: str, body: Body) -> list[Occupant]:
 
 # A car the story does not say stands still is driven: Billionaire's bible had Ruslan's driver Mikhail only as a name,
 # the screenplay seated nobody at the wheel, and every clip drove a driverless Maybach.
-_PARKED = re.compile(r'\b(?:parked|stationary|standstill|stands still|engine (?:off|cut|switched off|dead)|'
-                     r'self-driving|driverless|autopilot|robo-?taxi)\b', re.I)
+_PARKED = re.compile(r'(?<![\w-])(?:parked|stationary|standstill|stands still|engine (?:off|cut|switched off|dead)|'
+                     r'self-driving|driverless|autopilot|robo-?taxi)(?![\w-])', re.I)
 _DRIVER_ROLE = re.compile(r'\b(?:driver|chauffeur|cabbie|cab driver|taxi driver)\b', re.I)
 IMPLIED_DRIVER = 'Driver'  # an extra at the wheel when no character's role is driving
 

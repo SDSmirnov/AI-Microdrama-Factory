@@ -39,8 +39,8 @@ _SLOPED = ('staircase', 'stairway', 'stair', 'step', 'ramp')
 # stairs stand mid-flight at half height, flat platforms and paving at their full height.
 WALKABLE_CATEGORIES = frozenset({'staircase', 'platform', 'curb', 'sidewalk'})
 # Long, directional objects: width/depth are the model's own axes, and facing_degrees_y turns the model.
-FACING_ALIGNED = frozenset({'staircase', 'ladder', 'bench', 'fence', 'gate', 'balustrade', 'wheelchair',
-                            'quadruped'})
+FACING_ALIGNED = frozenset({'staircase', 'ladder', 'bench', 'fence', 'gate', 'balustrade', 'parapet', 'pitched_roof',
+                            'wheelchair', 'quadruped'})
 
 # Swivel office seats: a pedestal chair whatever its head noun ('executive armchair' drew a two-seat sofa, Doppelganger).
 SWIVEL_WORDS = ('office', 'executive', 'swivel', 'desk', 'computer', 'gaming', 'task', 'operator')
@@ -76,7 +76,9 @@ CATEGORY_RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ('tray', ('trunking', 'cable tray', 'cable ladder', 'duct')),
     ('panel', ('feature wall', 'accent wall', 'flower wall', 'backdrop')),
     # Railings and outdoor gates are built from their own runs, not as hinged room doors.
-    ('balustrade', ('balustrade', 'banister', 'handrail', 'railing', 'parapet')),
+    ('balustrade', ('balustrade', 'banister', 'handrail', 'railing')),
+    # A parapet is a solid low wall; drawn as balusters, the render stood stone columns on the roof (Sniper S1P1).
+    ('parapet', ('parapet', 'breastwork')),
     ('balcony', ('balcony', 'mezzanine', 'gallery')),
     ('gate', ('gate',)),
     ('fence', ('fence', 'palisade', 'picket')),
@@ -115,6 +117,9 @@ CATEGORY_RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
                'threshold', 'graffiti', 'rug', 'carpet', 'doormat', 'mat')),
     ('curb', ('curb', 'kerb', 'gutter')),
     ('sidewalk', ('sidewalk', 'pavement', 'footpath', 'walkway', 'promenade')),
+    # A sloped roof is a gable, not a slab: Opposite-Rooftop's pitched roof stood as a 2.5 m block behind the station.
+    ('pitched_roof', tuple(f'{w} {m}roof' for w in ('pitched', 'gable', 'gabled', 'sloping', 'sloped', 'hipped')
+                           for m in ('', 'slate ', 'tile ', 'tiled '))),
     ('panel', ('wall', 'partition', 'panel', 'breach', 'roof', 'span', 'ceiling',
                'edge', 'curtain', 'drape', 'shower', 'enclosure')),
     # Animals and narrative crowd zones get silhouettes, not boxes.
@@ -218,6 +223,8 @@ DEFAULT_HEIGHT_M: dict[str, float] = {
     'platform': 0.60,
     'ladder': 2.40,
     'balustrade': 1.05,
+    'parapet': 1.0,
+    'pitched_roof': 2.5,
     'balcony': 1.10,
     'tree': 5.00,
     'hedge': 1.20,
@@ -244,7 +251,7 @@ DEFAULT_FOOTPRINT_M: dict[str, tuple[float, float]] = {
     'cabinet': (0.8, 0.5), 'bed': (1.6, 2.0), 'sofa': (2.0, 0.9),
     'plant': (0.5, 0.5), 'artwork': (1.2, 0.06), 'patch': (2.0, 1.4),
     'panel': (1.0, 0.1), 'staircase': (1.4, 3.0), 'platform': (1.6, 1.2), 'ladder': (0.5, 0.18),
-    'balustrade': (2.0, 0.16), 'balcony': (2.4, 1.2), 'tree': (1.6, 1.6),
+    'balustrade': (2.0, 0.16), 'parapet': (3.0, 0.3), 'pitched_roof': (8.0, 6.0), 'balcony': (2.4, 1.2), 'tree': (1.6, 1.6),
     'hedge': (2.0, 0.5), 'lamppost': (0.3, 0.3), 'bench': (1.6, 0.6),
     'fence': (3.0, 0.16), 'gate': (1.2, 0.16), 'wheelchair': (0.7, 1.1),
     'curb': (4.0, 0.4), 'sidewalk': (4.0, 1.6), 'quadruped': (0.35, 0.9),
@@ -261,7 +268,7 @@ WALL_MOUNTED = frozenset({'door', 'window', 'artwork', 'panel', 'monitor', 'shel
 # extraction often reports a visual height rather than a physical centre.
 FLOOR_STANDING = frozenset({
     'vehicle', 'crate', 'chair', 'table', 'counter', 'shelf', 'cabinet', 'bed', 'sofa',
-    'plant', 'column', 'spool', 'door', 'staircase', 'platform', 'ladder', 'balustrade',
+    'plant', 'column', 'spool', 'door', 'staircase', 'platform', 'ladder', 'balustrade', 'parapet',
     'tree', 'hedge', 'lamppost', 'bench', 'fence', 'gate', 'wheelchair', 'curb',
     'sidewalk', 'quadruped', 'crowd_cluster',
 })
@@ -295,6 +302,8 @@ CATEGORY_HEX: dict[str, str] = {
     'platform': '#b9a78d',
     'ladder': '#b08d57',
     'balustrade': '#c9b79c',
+    'parapet': '#a5715a',
+    'pitched_roof': '#6e7680',
     'balcony': '#a68a64',
     'tree': '#2f7d32',
     'hedge': '#4f8a3d',

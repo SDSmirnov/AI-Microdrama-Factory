@@ -158,6 +158,7 @@ PROMPT_FILES = ['style', 'casting', 'imagery', 'setting',
                 'motion_dynamics',
                 'animation_prohibitions',
                 'pass1_architecture', 'pass1a_state', 'pass1b_disposition', 'pass2_visual', 'pass3_motion_audio',
+                'script_critic',
                 'screenwriter_guide', 'archivist_guide']  # the two guides: custom_prompts/ only, written by `spirit`
 
 
@@ -204,13 +205,50 @@ def dialogue_words(config: dict | None) -> int:
     return int(((config or {}).get('dialogue') or {}).get('max_words_per_line') or DIALOGUE_WORDS)
 
 
+def captions_on(config: dict | None) -> bool:
+    return bool(((config or {}).get('captions') or {}).get('enabled', True))
+
+
+# Sniper S4 ended on the corpse, the hero's face never shown, nothing said it was his brother (panel_lint.reveal_*)
+REVEAL_REACTION = (
+    "REVEAL AND REACTION (checked): a `revelation` panel whose primary_target is a thing, or a person someone "
+    "recognises, is followed by — or is itself — a CU, ECU or MCU whose primary_target is the person who recognises "
+    "it: the viewer reads the discovery on that face, not on the thing found.")
+REVEAL_LINE = (" With no captions, the revelation panel or that reaction panel carries one line of voiceover or "
+               "dialogue (`dialogue_seed`) that names what is recognised: the face alone does not say whom.")
+
+
+def reveal_reaction(config: dict | None) -> str:
+    return REVEAL_REACTION + ('' if captions_on(config) else REVEAL_LINE)
+
+
+# The first frame is the instant before the motion: Pass 2 writes it, Pass 3 starts its motion from it, the panel
+# judge accepts it ({{JUST_BEFORE}}, {{JUST_BEFORE_QA}}). A still of the blow itself blurs or reads wrong, and a strike
+# already landed leaves the video model nothing to perform; the mannequin sketch's neutral pose cannot carry it either.
+JUST_BEFORE = (
+    "JUST BEFORE ACTION: `visual_start` is the moment BEFORE the panel's motion, never the action itself: the wind-up "
+    "whose potential energy the video model converts into motion. Bad: \"The robot punches the table\" (a still of the "
+    "blow comes out blurred or illogical). Good: \"The robot has raised its fist above the table in a fit of rage, a "
+    "split second before the strike.\" The fist cocked, the weight loaded, the finger on the trigger, the hand on the "
+    "door handle — not the punch landed, the shot fired, the door flung open. `visual_end` is the settled state just "
+    "after the motion, not its blur. Exception: a `cold_open` first panel may open mid-action.")
+JUST_BEFORE_QA = (
+    "JUST BEFORE ACTION: the panel is the start frame of a video clip and shows the instant BEFORE its motion (a fist "
+    "raised, a finger on the trigger). That anticipation pose is correct: never flag the action as missing or "
+    "unfinished, nor lower a score because the strike, shot or fall has not happened yet; flag a frame that already "
+    "shows the completed action the motion is still to perform.")
+
+
 def _substitute(text: str, config: dict | None = None) -> str:
     """Fill the runtime placeholders a prompt file may carry."""
     return (text
             .replace("{target_language}", TARGET_LANGUAGE)
             .replace("{{VIDEO_MAX_SECONDS}}", str(video_max_seconds()))
             .replace("{{DIALOGUE_WORDS}}", str(dialogue_words(config)))
-            .replace("{{DIALOGUE_ADAPTATION}}", DIALOGUE_ADAPTATION))
+            .replace("{{DIALOGUE_ADAPTATION}}", DIALOGUE_ADAPTATION)
+            .replace("{{JUST_BEFORE}}", JUST_BEFORE)
+            .replace("{{JUST_BEFORE_QA}}", JUST_BEFORE_QA)
+            .replace("{{REVEAL_REACTION}}", reveal_reaction(config)))
 
 
 def _deep_merge(base: dict, override: dict) -> dict:

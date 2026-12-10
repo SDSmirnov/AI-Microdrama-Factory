@@ -101,6 +101,7 @@ class SeedInPayloadTests(unittest.TestCase):
         captured = []
 
         class _Resp:
+            status_code = 200
             def raise_for_status(self):
                 return None
 
@@ -128,6 +129,7 @@ class SeedInPayloadTests(unittest.TestCase):
         captured = []
 
         class _Resp:
+            status_code = 200
             def raise_for_status(self):
                 return None
 
@@ -156,6 +158,7 @@ class SeedInPayloadTests(unittest.TestCase):
         captured = []
 
         class _Resp:
+            status_code = 200
             def raise_for_status(self):
                 return None
 

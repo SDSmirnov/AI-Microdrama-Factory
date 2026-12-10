@@ -42,8 +42,6 @@ def _panel(idx=1, **kw):
         "visual_end": "[SCALE] CU 85mm eye-level cam@[west-sandbag-wall]",
         "lights_and_camera": "locked MS",
         "motion_prompt": "0s [Lin-Wei-ming]: shoulders hunched.",
-        "is_reversed": False,
-        "motion_prompt_reversed": "",
         "dialogue": "",
         "voiceover": "",
         "voiceover_settings": {},
@@ -60,7 +58,7 @@ class MergeTests(unittest.TestCase):
     def test_pass2_shots_survive_the_merge(self):
         p1 = {"scenes": [{"scene_id": 1, "panels": [_panel()]}]}
         p2 = {"panels": [_panel(shots=SHOTS)]}
-        p3 = {"panels": [_panel()], "nitpicker_report": "", "shit_redo_report": ""}
+        p3 = {"panels": [_panel()]}
         merged = _merge_scene_passes({}, p1["scenes"][0], None, p2, p3)
         panel = merged["panels"][0]
         self.assertEqual(len(panel["shots"]), 2)
@@ -75,7 +73,7 @@ class MergeTests(unittest.TestCase):
             "properties"])
         p1 = {"scenes": [{"scene_id": 1, "panels": [_panel()]}]}
         p2 = {"panels": [_panel(shots=SHOTS)]}
-        p3 = {"panels": [_panel()], "nitpicker_report": "", "shit_redo_report": ""}
+        p3 = {"panels": [_panel()]}
         merged = _merge_scene_passes({}, p1["scenes"][0], None, p2, p3)
         self.assertIn("steps into the corridor",
                       merged["panels"][0]["shots"][0]["description"])
@@ -83,7 +81,7 @@ class MergeTests(unittest.TestCase):
     def test_a_panel_without_shots_merges_cleanly(self):
         p1 = {"scenes": [{"scene_id": 1, "panels": [_panel()]}]}
         p2 = {"panels": [_panel()]}
-        p3 = {"panels": [_panel()], "nitpicker_report": "", "shit_redo_report": ""}
+        p3 = {"panels": [_panel()]}
         merged = _merge_scene_passes({}, p1["scenes"][0], None, p2, p3)
         self.assertNotIn("shots", merged["panels"][0])
 
@@ -92,7 +90,7 @@ class PromptTests(unittest.TestCase):
     def test_merged_multishot_panel_reaches_the_video_prompt(self):
         p1 = {"scenes": [{"scene_id": 1, "panels": [_panel()]}]}
         p2 = {"panels": [_panel(shots=SHOTS)]}
-        p3 = {"panels": [_panel()], "nitpicker_report": "", "shit_redo_report": ""}
+        p3 = {"panels": [_panel()]}
         panel = _merge_scene_passes({}, p1["scenes"][0], None, p2, p3)["panels"][0]
         prompt = build_video_prompt(panel, [], [], panel["duration"])
         self.assertIn("SHOT 1 (MS) [0s-4s]", prompt)
@@ -103,7 +101,7 @@ class PromptTests(unittest.TestCase):
     def test_single_shot_panel_is_unchanged(self):
         p1 = {"scenes": [{"scene_id": 1, "panels": [_panel()]}]}
         p2 = {"panels": [_panel()]}
-        p3 = {"panels": [_panel()], "nitpicker_report": "", "shit_redo_report": ""}
+        p3 = {"panels": [_panel()]}
         panel = _merge_scene_passes({}, p1["scenes"][0], None, p2, p3)["panels"][0]
         prompt = build_video_prompt(panel, [], [], panel["duration"])
         self.assertIn("one continuous take", prompt)

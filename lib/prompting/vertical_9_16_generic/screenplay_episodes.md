@@ -220,7 +220,7 @@ Include entries for all panels (P1 through PN where N = panel_count for this sce
     - `movement`: ambient motion arc, e.g. "slow drift, occasional order placed, low murmur"; empty string when density="none"
     - `focal_plane`: depth/focus hint, e.g. "mid-to-far ground, soft focus"; empty string when density="none"
 
-## NITPICKER PROTOCOL (run before finalizing every episode)
+## SELF-CHECK (run before finalizing every episode)
 
 1. COVERAGE — does this episode cover its source text completely, without omissions? Quote any skipped beat. Solution: add a panel for it.
 2. FAITHFULNESS — is any dramatic beat ADDED beyond the source? Quote it. Solution: remove it or trace it to source.
@@ -229,12 +229,5 @@ Include entries for all panels (P1 through PN where N = panel_count for this sce
 4. INDEPENDENCE — does scene_instructions have enough context to render each panel without prior episodes? Solution: add character description, location, situation to any panel that assumes context.
 5. EPISODE SEAM — does the last panel's EPISODE EXIT STATE list all five required fields (location, character positions, active lighting, active props, next episode opens on)? For episodes 2+: does the first panel's EPISODE ENTRY STATE confirm every item from the previous EXIT STATE? Quote any missing field. Solution: fill it in; cross-check the EXIT→ENTRY pair for exact correspondence.
 6. CHARACTER STATE LEDGER — does `visual_continuity_rules` include a CHARACTER STATE LEDGER with an entry for every named character who has appeared in any prior episode? Are characters who are absent from this episode carried forward verbatim from the previous ledger? For POV switch or return episodes: does the EPISODE ENTRY STATE explicitly reference the returning character's ledger entry? Solution: add any missing entries; copy absent character entries verbatim; never leave a named character's state implicit.
-
-## IT'S CRAP, REDO IT PROTOCOL
-
-1. Audit your draft: why is it crap? List every flaw explicitly.
-2. Rewrite. Audit again.
-3. Refine. Final check.
-4. Deliver only the final version.
 
 Respond in specified JSON format.

@@ -1,4 +1,4 @@
-"""Outdoor station rig: four views turning in place at one camera station."""
+"""Outdoor rig: View-Primary at the anchors' station, the other three a quarter in, looking across the middle."""
 import json
 import sys
 import tempfile
@@ -31,30 +31,36 @@ def panel(ref, *actors, scale='WS'):
 
 
 class StationTests(unittest.TestCase):
-    def test_four_headings_share_the_station(self):
+    def test_primary_at_the_station_the_others_across_the_middle(self):
         headings = {s: view_camera(s, ANCHORS) for s in ('View-Primary', 'View-Ortho-Primary',
                                                           'View-Opposite', 'View-Ortho-Opposite')}
-        self.assertEqual({h[:2] for h in headings.values()}, {(0.6, 0.5)})
+        self.assertEqual([h[:2] for h in headings.values()], [(0.6, 0.5), (0.0, 0.5), (0.5, 0.75), (1.0, 0.5)])
         self.assertEqual([h[2:] for h in headings.values()], [(0.0, 1.0), (1.0, 0.0), (0.0, -1.0), (-1.0, 0.0)])
 
-    def test_station_defaults_to_centre_and_ignores_garbage(self):
-        self.assertEqual(view_camera('View-Ortho-Primary')[:2], (0.5, 0.5))
-        self.assertEqual(view_camera('View-Primary', {'station': [1.4, 'x']})[:2], (0.5, 0.5))
+    def test_a_raised_station_turns_in_place(self):
+        roof = {**ANCHORS, 'station_level_m': 9}
+        self.assertEqual({view_camera(s, roof)[:2] for s in ('View-Primary', 'View-Ortho-Primary', 'View-Opposite',
+                                                             'View-Ortho-Opposite')}, {(0.6, 0.5)})
+
+    def test_defaults_without_anchors_and_garbage_station(self):
+        self.assertEqual(view_camera('View-Ortho-Primary')[:2], (0.0, 0.5))
+        self.assertEqual(view_camera('View-Primary', {'station': [1.4, 'x']})[:2], (0.5, 0.25))
         self.assertNotEqual(view_camera('View-From-Entrance', ANCHORS)[:2], (0.6, 0.5))  # rooms have no station
 
-    def test_ortho_primary_faces_the_cafe_from_the_station(self):
+    def test_ortho_primary_faces_the_cafe_across_the_street(self):
         p = panel('Cafe-View-Ortho-Primary', ('Ann', 'standing at the [cafe-entrance]'), ('Bob', 'seated at the [key-table]'))
         b = panel_blocking(p, None, REFS.get)
-        self.assertEqual(b.camera.position[:2], (12.0, 20.0))
+        self.assertEqual(b.camera.position[:2], (0.0, 20.0))
         lines = {line.split(' ')[1]: line for line in blocking_block(b).splitlines() if line.startswith('- ')}
         self.assertIn('frame-left', lines['Ann'])   # further along the street (+y) → left when facing +x
         self.assertIn('frame-right', lines['Bob'])
 
-    def test_sketches_stand_at_the_station_with_full_height_facades(self):
+    def test_sketches_stand_at_their_cameras_with_full_height_facades(self):
         spec = build_sketch_spec(ANCHORS, VIEWS, {})
-        for view in spec['views']:
-            self.assertEqual(view['position_m'][:2], [12.0, 20.0])
-            self.assertNotIn('clip_start_m', view)
+        self.assertEqual([v['position_m'][:2] for v in spec['views']], [[10.0, 30.0], [0.0, 20.0], [20.0, 20.0]])
+        self.assertNotIn('clip_start_m', spec['views'][0])
+        # the edge cameras stand in their facade: cut away ahead of the lens, as a room's wall view cuts its wall
+        self.assertTrue(all(v.get('clip_start_m', 0) > 0 for v in spec['views'][1:]))
         facade = next(o for o in spec['objects'] if o['id'] == 'cafe-facade')
         self.assertEqual(facade['size_m'][2], OUTDOOR_HEIGHT_M)
         door = next(o for o in spec['objects'] if o['id'] == 'cafe-entrance')
@@ -62,6 +68,13 @@ class StationTests(unittest.TestCase):
                         facade['center_m'][0] - facade['size_m'][0] / 2)  # the door stands proud of the facade
         newsstand = next(o for o in spec['objects'] if o['id'] == 'newsstand')
         self.assertLess(newsstand['size_m'][2], 3.0)
+
+    def test_an_edge_camera_cuts_away_its_facade_and_its_fittings(self):
+        view = build_sketch_spec(ANCHORS, ['Cafe-View-Ortho-Opposite'], {})['views'][0]
+        self.assertEqual(view['position_m'][:2], [20.0, 20.0])  # in the café facade
+        self.assertIn('cafe-facade', view['culled_ids'])
+        self.assertIn('cafe-entrance', view['culled_ids'])     # its door stands proud of it
+        self.assertNotIn('key-table', view['culled_ids'])      # 2 m out on the pavement: in frame
 
     def test_along_views_are_wider_than_across_views_on_a_landscape_plate(self):
         lens = {v['suffix']: v['hfov_degrees'] for v in build_sketch_spec(ANCHORS, VIEWS, {})['views']}
@@ -89,7 +102,7 @@ class RemakeTests(unittest.TestCase):
             remake_room_refs(None, project)
             ortho = json.loads((ref_dir / 'cafe-view-ortho-primary.json').read_text())
             self.assertEqual(ortho['style_reference'], 'Cafe-View-Primary')
-            self.assertIn('turned 90 degrees RIGHT', ortho['visual_desc'])
+            self.assertIn('looking across at the RIGHT side', ortho['visual_desc'])
             self.assertTrue((ref_dir / 'cafe-view-ortho-opposite.json').exists())
             self.assertEqual(json.loads((ref_dir / 'cafe-view-opposite.json').read_text())['visual_desc'], 'Street.')
 

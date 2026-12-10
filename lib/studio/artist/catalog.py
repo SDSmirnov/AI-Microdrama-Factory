@@ -8,7 +8,7 @@ from lib.core.prompts import DOOR_HANDEDNESS
 from lib.core.schemas import CHARACTER_SCHEMA, ENRICHMENT_SCHEMA
 from lib.core.utils import atomic_write, ref_jsons, safe_name
 from lib.llm.base import BaseLLM
-from lib.studio.artist.view_catalog import _OUTDOOR_VIEWS, _ROOM_VIEWS, _VEHICLE_VIEWS
+from lib.studio.artist.view_catalog import _OUTDOOR_VIEWS, _ROOFTOP_VIEWS, _ROOM_VIEWS, _VEHICLE_VIEWS
 
 logger = logging.getLogger(__name__)
 
@@ -205,7 +205,7 @@ Text:
 
     # Reject any monolithic Room/Vehicle entries without a view suffix — the LLM
     # was explicitly told to split these; a bare entry means it ignored the rule.
-    _view_suffixes = {s for s, _ in _ROOM_VIEWS + _VEHICLE_VIEWS + _OUTDOOR_VIEWS}
+    _view_suffixes = {s for s, _ in _ROOM_VIEWS + _VEHICLE_VIEWS + _OUTDOOR_VIEWS + _ROOFTOP_VIEWS}
     bad = [c for c in (new_chars or [])
            if c.get('type') in ('Room', 'Vehicle', 'Outdoor')
            and not any(c.get('name', '').endswith(f'-{s}') for s in _view_suffixes)]

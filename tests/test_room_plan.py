@@ -16,7 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from lib.core.project import Project
 from lib.studio import artist, room_qa
 from lib.studio.artist.view_geometry import _view_rig
-from lib.studio.room_geometry import WALL_INSET_M, entrance_floor_m, flight_facing
+from lib.studio.room_geometry import WALL_INSET_M, entrance_floor_m, flight_facing, underfoot_m, up_a_level
 from lib.studio.room_plan import _level_issues, _out_of_reach, run_room_plans, validate_plan
 from lib.studio.room_sketch import _view_meta, build_sketch_spec
 
@@ -245,6 +245,79 @@ class RaisedEntranceTests(unittest.TestCase):
         self.assertIn('spiral-stone-steps faces the entrance', issue)
         [issue] = _level_issues(shaft(steps_h=2.5, step_spot=(0.85, 0.1)), 3.0, 5.0)
         self.assertIn('no stairs or landing reach it', issue)
+
+
+def stairwell(deck=True, ladder_z=0.75):
+    """Sniper's house underneath: a 3.5 x 6 m hall rising 5.5 m to an attic landing 3 m up, the ladder on it."""
+    objects = [
+        {'id': 'laneway-exit-door', 'label': 'Laneway Exit Door', 'x': 0.5, 'y': 0.0, 'z': 0.19, 'width_x': 0.27,
+         'depth_y': 0.03, 'height_m': 2.1, 'hinge_side': 'x0', 'opens': 'inward', 'leaf_state': 'closed'},
+        {'id': 'staircase-flights', 'label': 'Staircase Flights', 'x': 0.15, 'y': 0.78, 'z': 0.27, 'width_x': 0.29,
+         'depth_y': 0.36, 'facing_degrees_y': 0, 'height_m': 3.0},
+        {'id': 'attic-ladder', 'label': 'Attic Ladder', 'x': 0.8, 'y': 0.75, 'z': ladder_z, 'width_x': 0.14,
+         'depth_y': 0.03, 'facing_degrees_y': 180, 'height_m': 2.2},
+        {'id': 'hall-chair', 'label': 'Hall Chair', 'x': 0.85, 'y': 0.2, 'z': 0.08, 'width_x': 0.14, 'depth_y': 0.08,
+         'facing_degrees_y': 270, 'height_m': 0.9},
+    ]
+    if deck:
+        objects.append({'id': 'attic-landing-platform', 'label': 'Attic Landing', 'x': 0.7, 'y': 0.75, 'z': 0.5,
+                        'width_x': 0.5, 'depth_y': 0.3, 'height_m': 3.0})
+    return {'room_m': [3.5, 6.0], 'room_height_m': 5.5, 'objects': objects, 'zones': [
+        {'id': 'attic-landing', 'label': 'Attic Landing', 'x': 0.68, 'y': 0.75},
+        {'id': 'ground-passage-exit', 'label': 'Ground Passage Exit', 'x': 0.5, 'y': 0.08},
+    ]}
+
+
+class UpperLevelTests(unittest.TestCase):
+    """Sniper's house underneath: the attic landing was a bare zone and the ladder on it stood on the hall floor."""
+    VFE = 'House-View-From-Entrance'
+
+    def spec(self, plan):
+        return {o['id']: o for o in build_sketch_spec(plan, [self.VFE], {})['objects']}
+
+    def test_a_spot_or_object_a_level_up_needs_a_landing_under_it(self):
+        spot, ladder = _level_issues(stairwell(deck=False), 3.5, 6.0)
+        self.assertIn('spots a level up with nothing under them: attic-landing', spot)
+        self.assertIn("attic-ladder's z puts its foot 3.0 m up", ladder)
+        self.assertEqual(_level_issues(stairwell(), 3.5, 6.0), [])
+        self.assertEqual(_level_issues(stairwell(deck=False, ladder_z=0.2), 3.5, 6.0)[1:], [])  # on the floor
+
+    def test_the_ladder_stands_on_the_landing_and_the_chair_on_the_floor(self):
+        objects = self.spec(stairwell())
+        ladder = objects['attic-ladder']
+        self.assertAlmostEqual(ladder['center_m'][2] - ladder['size_m'][2] / 2, 3.0)
+        chair = objects['hall-chair']
+        self.assertAlmostEqual(chair['center_m'][2] - chair['size_m'][2] / 2, 0.0)
+        floor = self.spec(stairwell(deck=False))['attic-ladder']
+        self.assertAlmostEqual(floor['center_m'][2] - floor['size_m'][2] / 2, 0.0)
+
+    def test_an_upper_flight_starts_on_the_landing_its_foot_steps_off(self):
+        plan = stairwell()
+        plan['objects'] += [
+            {'id': 'half-landing-platform', 'label': 'Half-Landing', 'x': 0.5, 'y': 0.917, 'z': 0.136,
+             'width_x': 1.0, 'depth_y': 0.167, 'height_m': 1.5},
+            {'id': 'upper-staircase-flight', 'label': 'Upper Staircase Flight', 'x': 0.857, 'y': 0.708, 'z': 0.409,
+             'width_x': 0.286, 'depth_y': 0.25, 'height_m': 1.5, 'facing_degrees_y': 180}]
+        upper = self.spec(plan)['upper-staircase-flight']
+        self.assertAlmostEqual(upper['center_m'][2] - upper['size_m'][2] / 2, 1.5)  # off the half-landing
+        top = underfoot_m(3.0, 0.708 * 6 - 0.7, plan, (3.5, 6.0))
+        self.assertGreater(top, 2.5)  # near its head: close to the attic landing's 3 m
+        lower = self.spec(plan)['staircase-flights']
+        self.assertAlmostEqual(lower['center_m'][2] - lower['size_m'][2] / 2, 0.0)
+
+    def test_under_the_deck_people_stand_on_the_ground_unless_their_spot_is_up_there(self):
+        plan = stairwell()
+        x, y = 0.68 * 3.5, 0.75 * 6.0
+        self.assertEqual(underfoot_m(x, y, plan, (3.5, 6.0)), 3.0)
+        self.assertEqual(underfoot_m(x, y, plan, (3.5, 6.0), upper=False), 0.0)
+        self.assertTrue(up_a_level(plan['zones'][0]))  # attic-landing
+        self.assertFalse(up_a_level({'id': 'ground-passage-foot'}))
+        self.assertFalse(up_a_level({'id': 'foot-landing'}))  # a landing at the foot of the shaft is the floor
+
+    def test_people_walk_under_a_landing_over_headroom_and_spots_on_it_are_no_furniture(self):
+        plan = stairwell()
+        issues = validate_plan(plan, build_sketch_spec(plan, [self.VFE], {}), [])
+        self.assertFalse([i for i in issues if 'furniture' in i or 'walkable path' in i or 'attic' in i], issues)
 
 
 class PlanLLM:

@@ -15,8 +15,11 @@ from datetime import datetime, timezone
 from PIL import Image, ImageDraw, ImageFont
 
 from lib.core.utils import atomic_write, safe_name
-from lib.studio.room_geometry import LEVEL_M, door_sill_m, flight_facing, reaches
-from lib.studio.room_models import CATEGORY_HEX, PARTITION, WALL_TOL_M, ZERO_FOOTPRINT, classify_object, is_sloped, is_spot
+from lib.studio.render3d.shapes import HEADROOM_M
+from lib.studio.room_geometry import (LEVEL_M, STEP_REACH_M, door_sill_m, flight_facing, reaches, resolve_room_height_m,
+                                     underfoot_m, up_a_level)
+from lib.studio.room_models import (CATEGORY_HEX, DEFAULT_HEIGHT_M, FLOOR_STANDING, PARTITION, WALL_TOL_M, ZERO_FOOTPRINT, classify_object,
+                                   is_sloped, is_spot, walkable_floor_m)
 
 logger = logging.getLogger(__name__)
 
@@ -51,17 +54,23 @@ PLAN_RULES = (
     "height, and let a flight or landing reach the sill. A flight's facing_degrees_y points to its foot, so a flight "
     "running down from the entrance faces away from it (180 when it runs toward the far wall). Spots on the steps "
     "stand inside the flight's footprint.\n"
+    "- A spot or object a level up (an attic, loft, mezzanine, upper or half landing) stands on a landing object under "
+    "it, its height_m the floor height there; a landing higher than a person walks under is drawn on posts. Stairs "
+    "reach it.\n"
 )
 
 _ON_STEPS = re.compile(r'\b(?:steps?|stairs?|treads?|flight)\b')
+_UNLIFTED = frozenset({'door', 'column', 'shelf'})  # stand on the floor, or hang: no foot to hold up
 
 
 def _level_issues(anchors: dict, w: float, d: float) -> list[str]:
     """An entrance above the floor that no flight or landing reaches, a flight that climbs away from it, a spot on
-    the steps off every flight."""
+    the steps off every flight or landing, a spot or object a level up that nothing holds up (Sniper's attic ladder
+    stood on the hall floor)."""
     issues = []
     objects = anchors.get('objects', [])
     flights = [o for o in objects if is_sloped(o)]
+    walks = [o for o in objects if walkable_floor_m(o) is not None]
     if (sill := door_sill_m(anchors)) > LEVEL_M:
         reach = [o for o in objects if reaches(o, sill)]
         if not reach:
@@ -72,14 +81,34 @@ def _level_issues(anchors: dict, w: float, d: float) -> list[str]:
                 issues.append(f"{o['id']} faces the entrance (facing_degrees_y={facing:g}): its foot is at the entrance "
                               f"wall and it climbs away, but the entrance is {sill:.1f} m up; it runs down from it")
 
-    def on_flight(z: dict) -> bool:
+    def on_structure(z: dict) -> bool:
         x, y = _num(z.get('x')) * w, _num(z.get('y')) * d
         return any(abs(x - _num(o.get('x')) * w) <= _num(o.get('width_x')) * w / 2 + BODY_M
-                   and abs(y - _num(o.get('y')) * d) <= _num(o.get('depth_y')) * d / 2 + BODY_M for o in flights)
-    off = [z['id'] for z in anchors.get('zones', []) if flights and z.get('id')
-           and _ON_STEPS.search(f"{z['id']} {z.get('label') or ''}".lower().replace('-', ' ')) and not on_flight(z)]
+                   and abs(y - _num(o.get('y')) * d) <= _num(o.get('depth_y')) * d / 2 + BODY_M for o in walks)
+
+    def words(o: dict) -> str:
+        return f"{o.get('id')} {o.get('label') or ''}".lower().replace('-', ' ')
+
+    zones = [z for z in anchors.get('zones', []) if z.get('id')]
+    off = [z['id'] for z in zones if flights and _ON_STEPS.search(words(z)) and not on_structure(z)]
     if off:
-        issues.append(f"spots on the steps stand off the flight's footprint, move them onto it: {', '.join(off)}")
+        issues.append(f"spots on the steps stand off every flight and landing, move them onto one: {', '.join(off)}")
+    floating = [z['id'] for z in zones if z['id'] not in off and up_a_level(z)
+                and underfoot_m(_num(z.get('x')) * w, _num(z.get('y')) * d, anchors, (w, d)) <= LEVEL_M]
+    if floating:
+        issues.append(f"spots a level up with nothing under them: {', '.join(floating)}; add a landing object under "
+                      f"each (id ending in -platform, its footprint covering the spot, height_m its floor height) "
+                      f"and let the stairs reach it")
+    room_h, _ = resolve_room_height_m(anchors)
+    for o in objects:
+        if (category := classify_object(o)) not in FLOOR_STANDING - _UNLIFTED or walkable_floor_m(o) is not None:
+            continue
+        foot = _num(o.get('z')) * room_h - (_num(o.get('height_m')) or DEFAULT_HEIGHT_M[category]) / 2
+        x, y = _num(o.get('x')) * w, _num(o.get('y')) * d
+        if foot > STEP_REACH_M and underfoot_m(x, y, anchors, (w, d), up_to=foot + STEP_REACH_M) < foot - STEP_REACH_M:
+            issues.append(f"{o['id']}'s z puts its foot {foot:.1f} m up, but nothing under it holds it there: it "
+                          f"would stand on the floor. Put a landing under it (its footprint covering the object, height_m "
+                          f"the floor height), or lower its z to the floor")
     return issues
 
 
@@ -142,8 +171,10 @@ def _nests(a: dict, b: dict) -> bool:
 
 
 def _obstacles(spec: dict) -> list[dict]:
+    """What stands in people's way on the floor: not openings, flat patches, overhead things or a deck on posts."""
     return [o for o in spec['objects'] if o['category'] not in NOT_OBSTACLES
-            and o['size_m'][2] >= 0.3 and o['center_m'][2] - o['size_m'][2] / 2 < 1.0]
+            and o['size_m'][2] >= 0.3 and o['center_m'][2] - o['size_m'][2] / 2 < 1.0
+            and not (o['category'] == 'platform' and o['size_m'][2] > HEADROOM_M)]
 
 
 def _inside(obstacles: list[dict], x: float, y: float) -> str:
@@ -341,7 +372,9 @@ def validate_plan(anchors: dict, spec: dict, vocabulary: list[dict] | None = Non
     if not cells:
         issues.append(f"the floor inside {entrance['id']} is blocked")
         return issues
-    zones = [(z.get('id'), _num(z.get('x')) * w, _num(z.get('y')) * d) for z in anchors.get('zones', [])]
+    zones = [(z.get('id'), x, y) for z in anchors.get('zones', [])  # a spot on stairs or a landing is reached up them
+             if not underfoot_m(x := _num(z.get('x')) * w, y := _num(z.get('y')) * d, anchors, (w, d),
+                                upper=up_a_level(z))]
     if on_furniture := [t + inside for t, x, y in zones if (inside := _inside(obstacles, x, y))]:
         issues.append(f"zones stand on furniture, move each to the free floor beside it: {', '.join(on_furniture)}")
     zones = [z for z in zones if not _inside(obstacles, *z[1:])]

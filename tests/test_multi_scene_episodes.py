@@ -94,9 +94,8 @@ class ScenePhaseTests(TmpDir):
     EPISODES = [{'episode_id': 1}, {'episode_id': 2}]
 
     def run_phases(self, analyze, state, resume=False, episodes=None, prev=None):
-        with mock.patch.object(pipeline, 'analyze_scenes_for_episode', side_effect=analyze), \
-                mock.patch.object(pipeline, 'apply_reversal_pass', side_effect=lambda s, *a: s):
-            return pipeline._scene_phases(episodes or self.EPISODES, self.EPISODES, {}, {'animation': {}}, None,
+        with mock.patch.object(pipeline, 'analyze_scenes_for_episode', side_effect=analyze):
+            return pipeline._scene_phases(episodes or self.EPISODES, self.EPISODES, {}, {}, None,
                                           self.out, {}, state, resume, prev)
 
     @staticmethod

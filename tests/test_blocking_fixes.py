@@ -1,5 +1,6 @@
 """Outdoor blocking on a slope: wide shots stand off, close shots see faces, gaze turns people toward landmarks,
 outsized beings and out-of-frame people are never drawn as mannequins."""
+import math
 import sys
 import unittest
 from pathlib import Path
@@ -46,13 +47,13 @@ class GazeTests(unittest.TestCase):
 class StandOffTests(unittest.TestCase):
     def test_a_wide_shot_does_not_start_at_the_shoulder_of_someone_at_its_spot(self):
         b = panel_blocking(panel(KENNE, actor('Guard', 'mid-slope-zone')), None, REFS.get, '16:9')
-        kenne_y = b.poses['Kenne'].metres(b.room_m)[1]
-        self.assertGreater(kenne_y - b.camera.position[1], 2.5)  # whole body in a ~40° frame height
+        # whole body in a ~40° frame height (the view may turn to show the Guard beside Kenne, not behind him)
+        self.assertGreater(math.dist(b.poses['Kenne'].metres(b.room_m), b.camera.position[:2]), 2.5)
 
     def test_a_camera_named_at_their_spot_backs_off_too(self):
         b = panel_blocking(panel(KENNE, actor('Guard', 'mid-slope-zone'), camera_position='near station-zone'),
                            None, REFS.get, '16:9')
-        self.assertGreater(b.poses['Kenne'].metres(b.room_m)[1] - b.camera.position[1], 2.5)
+        self.assertGreater(math.dist(b.poses['Kenne'].metres(b.room_m), b.camera.position[:2]), 2.5)
 
 
 class FacingViewTests(unittest.TestCase):

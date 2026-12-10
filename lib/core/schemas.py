@@ -9,7 +9,7 @@ VEHICLE_POSITIONS = ["driver", "front-passenger", "rear-left", "rear-center", "r
                      "third-left", "third-center", "third-right", "cargo", "trunk", "outside", "none"]
 _SCENE_STATE = {
     "type": "array",
-    "description": "Every character on screen at this moment of the scene: where they are, seat if in a vehicle, wardrobe ref.",
+    "description": "Every character on screen at this moment of the scene: where they are, seat if in a vehicle, wardrobe ref. Only people this scene's source passage puts there; one the story has not introduced yet is not in it.",
     "items": {
         "type": "object",
         "properties": {
@@ -36,8 +36,6 @@ SCREENPLAY_SCHEMA = {
         "logline": {"type": "string"},
         "title": {"type": "string"},
         "characters": {"type": "array", "items": {"type": "string"}},
-        "nitpicker_report": {"type": "string"},
-        "shit_redo_report": {"type": "string"},
         "episodes": {
             "type": "array",
             "items": {
@@ -154,7 +152,7 @@ SCREENPLAY_SCHEMA = {
             }
         }
     },
-    "required": ["logline", "title", "characters", "episodes", "nitpicker_report"],
+    "required": ["logline", "title", "characters", "episodes"],
     "additionalProperties": False
 }
 
@@ -187,7 +185,7 @@ PANEL_STATE_SCHEMA = {
           },
           "parallel_action": {
             "type": "string",
-            "description": "What this actor does in place while the shot is about someone else ('keeps her left hand on the flight lever, eyes on the radar'); drawn only when the camera frames them. Never a move or posture change: those belong to motion_action. Empty for the panel's focus."
+            "description": "What this actor does in place while the shot is about someone else ('keeps her left hand on the flight lever, eyes on the radar'); drawn only when the camera frames them. Never a move or posture change: those belong to motion_action. Never still ('motionless', 'watches' alone): one small action in place. Empty for the panel's focus."
           },
           "in_frame": {
             "type": "boolean",
@@ -346,8 +344,6 @@ SCENE_SCHEMA = {
                                 "motion_intent": {"type": "string", "description": "WHY the character is physically moving in this clip — their goal or intention in one sentence. motion_prompt is HOW; motion_intent is WHY. Declare the intent before writing motion_prompt: without a goal the model fills time with held poses and dead gestures. E.g. 'Pavel deflects blame to escape accountability', 'Sofya catalogs his weakness as a future weapon', 'Alisa crosses the room to reclaim the document before he reads it'."},
                                 "motion_action": {"type": "string", "description": "High-level motion description, motion_action is WHAT happens here, what actors do. E.g. 'Jane walks towards the coffee table, shuts the laptop and says her like', 'Jack stands up and shakes hands with Jim, who just entered'."},
                                 "motion_prompt": {"type": "string", "description": "Timestamped physical motion arc (~6s). SPATIAL LANGUAGE: lateral movement uses 'toward frame-left'/'toward frame-right' for composition descriptions; body parts use possessive anatomical ('his left hand'). Never bare 'left'/'right' for spatial positions. CHARACTER MOVEMENT uses world-space destinations — 'toward [person/door/window/furniture]', 'retreating to the entrance', 'crossing to the coffee table' — NEVER 'toward camera' or 'away from camera'. Camera tracks the character; camera behavior (dolly, zoom, pan, track) belongs in lights_and_camera."},
-                                "is_reversed": {"type": "boolean", "description": "True if this panel's action is revealed in reverse playback order (e.g. fog clears to reveal a face, door opens as character enters, reflection coalesces in a window). IMPORTANT: write visual_start and visual_end in NORMAL CHRONOLOGICAL ORDER — start = before the action, end = after. The pipeline swaps them automatically before rendering. Write motion_prompt in normal chronological order too; the reversal pass generates motion_prompt_reversed. Leave motion_prompt_reversed as empty string."},
-                                "motion_prompt_reversed": {"type": "string", "description": "Populated ONLY when is_reversed is true. Describes the reversed playback motion: how the scene should visually transition from visual_start (obscured) to visual_end (revealed) as perceived by the viewer. Empty string when is_reversed is false."},
                                 "lights_and_camera": {"type": "string", "description": "Camera setup and lighting for this panel: shot scale (ECU/CU/MS/WIDE), camera angle, lens, lighting conditions, deviations from scene camera_master/lighting_master. When a character moves significantly in motion_prompt, state camera tracking here — e.g. 'camera tracks her as she crosses to the sofa, maintaining MS framing' or 'crash-zoom to ECU at moment of contact'. motion_prompt states where characters go; lights_and_camera states how the camera follows."},
                                 "dialogue": {"type": "string", "description": f"Dialogue line, in {_LANG}, add names and male/female indicators. E.g. 'Alice (old female): What a lovely cityscape here'. David (male kid): I know."},
                                 "voiceover": {"type": "string", "description": f"Off-screen narration / inner monologue text only, in {_LANG}. No voice/gender prefix — those go in voiceover_settings. Reveals subtext the viewer CANNOT see (fear, memory, desire). Never describes what is visually obvious. Must not overlap dialogue — use timestamps if needed, e.g. 'at 2.0s, after Alice finishes: Damn it!'"},
@@ -376,7 +372,7 @@ SCENE_SCHEMA = {
                                 "camera_position": {"type": "string", "description": "Spatial anchor binding for camera position, based on state and drama_requirements"},
                                 "vehicle_shot": {"type": "string", "description": VEHICLE_SHOT_DESCRIPTION},
                             },
-                            "required": ["panel_index", "motion_intent", "visual_start", "visual_end", "motion_prompt", "is_reversed", "motion_prompt_reversed", "lights_and_camera", "dialogue", "voiceover", "voiceover_settings", "emotional_beat", "hook_type", "text_safe_composition", "panel_type", "transition_to_next", "sound_design", "caption", "duration", "references", "location_references", "motion_action"]
+                            "required": ["panel_index", "motion_intent", "visual_start", "visual_end", "motion_prompt", "lights_and_camera", "dialogue", "voiceover", "voiceover_settings", "emotional_beat", "hook_type", "text_safe_composition", "panel_type", "transition_to_next", "sound_design", "caption", "duration", "references", "location_references", "motion_action"]
                         }
                     },
                     **SCENE_ARC_PROPERTIES,
@@ -547,8 +543,6 @@ PASS2_SCHEMA = {
 PASS3_SCHEMA = {
     "type": "object",
     "properties": {
-        "nitpicker_report": {"type": "string"},
-        "shit_redo_report": {"type": "string"},
         "panels": {
             "type": "array",
             "items": {
@@ -556,8 +550,6 @@ PASS3_SCHEMA = {
                 "properties": {
                     "panel_index": {"type": "integer"},
                     "motion_prompt": {"type": "string", "description": "Timestamped physical motion arc, 100+ words. World-space destinations only — never 'toward camera'."},
-                    "is_reversed": {"type": "boolean"},
-                    "motion_prompt_reversed": {"type": "string", "description": "Populated only when is_reversed=true. Empty string otherwise."},
                     "dialogue": {"type": "string", "description": f"Spoken line in {_LANG}, within the style's words per line. Include speaker name/gender prefix."},
                     "voiceover": {"type": "string", "description": f"Inner monologue in {_LANG}. 4–5 words for pivot panels. No voice prefix."},
                     "voiceover_settings": _VOICEOVER_SETTINGS_SCHEMA,
@@ -569,11 +561,11 @@ PASS3_SCHEMA = {
                     "caption": {"type": "string", "description": "≤40 chars. Hook, not summary — subtext or open question."},
                     "duration": {"type": "integer"},
                 },
-                "required": ["panel_index", "motion_prompt", "is_reversed", "motion_prompt_reversed", "dialogue", "voiceover", "voiceover_settings", "emotional_beat", "hook_type", "transition_to_next", "sound_design", "caption", "duration"],
+                "required": ["panel_index", "motion_prompt", "dialogue", "voiceover", "voiceover_settings", "emotional_beat", "hook_type", "transition_to_next", "sound_design", "caption", "duration"],
             }
         }
     },
-    "required": ["panels", "nitpicker_report"]
+    "required": ["panels"]
 }
 
 TERRAIN_SCHEMA = {
@@ -979,26 +971,6 @@ ENRICHMENT_SCHEMA = {
     }
 }
 
-REVERSAL_SCHEMA = {
-    "type": "array",
-    "items": {
-        "type": "object",
-        "properties": {
-            "panel_index": {"type": "integer"},
-            "motion_prompt_reversed": {"type": "string"},
-            "visual_start_explicit": {
-                "type": "string",
-                "description": (
-                    "Fully explicit rewrite of the original visual_end (which becomes visual_start after swap). "
-                    "Must include shot type (ECU/CU/MS/MLS/LS), camera angle, character positions in frame, "
-                    "key props, lighting. No 'same framing', 'as before', or implicit references allowed."
-                )
-            }
-        },
-        "required": ["panel_index", "motion_prompt_reversed", "visual_start_explicit"]
-    }
-}
-
 # A panel judge's edit strokes, as an art supervisor names them (qa_gate.QA_FIX_RULE; editor._op_line words each).
 EDIT_OPS = ("flip", "turn", "move", "resize", "dress", "open", "close", "replace", "remove", "add", "recolor", "fix")
 
@@ -1212,17 +1184,6 @@ GRID_QA_SCHEMA = {
     "required": ["passed", "reason"],
 }
 
-UPDATED_REF_SCHEMA = {
-    "type": "object",
-    "properties": {
-        "visual_desc": {"type": "string", "description": "Highly detailed, comprehensive visual description incorporating all new scene details."},
-        "video_visual_desc": {"type": "string", "description": "Concise updated description for scene context injection. Keeps every carried or worn item visual_desc has, with its placement: panels retrieve objects from there."},
-        "behavioral_signature": {"type": "string", "description": "Updated behavioral DNA: power move, deflection strategy, involuntary tells WITH their triggers, ending with the mask/crack clause ('However, when X — the visible change'). Merge existing with new evidence. Observable body behavior only; keep behavioral_signature + physical_vocabulary within 60 words combined. Characters only — empty string for locations/rooms/vehicles/objects."},
-        "physical_vocabulary": {"type": "string", "description": "Updated movement and space-occupation signature: posture, movement patterns, signature gestures, a NAMED GAIT, and the SOFTENING TARGET the gait relaxes into. Merge existing with new evidence. Observable body behavior only; keep behavioral_signature + physical_vocabulary within 60 words combined. Characters only — empty string for locations/rooms/vehicles/objects."},
-    },
-    "required": ["visual_desc", "video_visual_desc", "behavioral_signature", "physical_vocabulary"]
-}
-
 ANCHOR_SCHEMA = {
     "type": "object",
     "properties": {
@@ -1254,6 +1215,10 @@ ANCHOR_SCHEMA = {
             "items": {"type": "number"},
             "description": "Outdoor only: [x, y] of the camera station all four outdoor views turn around (normalized).",
         },
+        "station_level_m": {
+            "type": "number",
+            "description": "Outdoor only, a raised station (rooftop, balcony, bridge deck, cliff edge): metres from the ground around the place up to the station's floor (about 3 m a storey). Omit at ground level.",
+        },
         "room_height_m": {
             "type": "number",
             "description": "Floor-to-ceiling height in meters. Optional; sketch rendering falls back to a height phrase in the visual description, then 3.0 m.",
@@ -1276,6 +1241,7 @@ ANCHOR_SCHEMA = {
                     "hinge_side": {"type": "string", "enum": ["x0", "x1", "y0", "y1", ""], "description": "Doors, hatches, gates only: the end of the door along its wall where the hinges are — for sliding and pocket doors the end the leaf moves to (x0 = toward image-left wall, x1 = toward image-right wall, y0 = toward entrance wall, y1 = toward far wall). Empty for everything else."},
                     "opens": {"type": "string", "enum": ["inward", "outward", "double-inward", "double-outward", "bifold", "sliding", "pocket", "roll-up", "up-and-over", "revolving", "none", ""], "description": "Doors only, the mechanism: a hinged leaf swinging into the room (inward) or away from it (outward), double leaves, bi-fold, sliding along the wall, sliding into a wall pocket, roll-up or up-and-over (garage), revolving, or none (open doorway, arch, curtain). Empty for everything else."},
                     "leaf_state": {"type": "string", "enum": ["closed", "ajar", "open", "folded", ""], "description": "Doors only: how the leaf stands in the room's establishing look — closed, ajar, open (hinged: at 90°), or folded back flat against the wall. Empty for no leaf and for everything else."},
+                    "level": {"type": "string", "enum": ["station", "ground", ""], "description": "Raised station only: 'station' for what stands on the station's floor, 'ground' for what stands on the ground below (its z from the ground)."},
                 },
                 "required": ["id", "label", "x", "y", "z", "width_x", "depth_y", "facing_degrees_y"],
             },
@@ -1289,6 +1255,7 @@ ANCHOR_SCHEMA = {
                     "label": {"type": "string"},
                     "x": {"type": "number", "description": "normalized [0,1] zone center: 0 = image-left wall, 1 = image-right wall"},
                     "y": {"type": "number", "description": "normalized [0,1] zone center: 0 = entrance wall, 1 = far wall"},
+                    "level": {"type": "string", "enum": ["station", "ground", ""], "description": "Raised station only: on the station's floor or on the ground below."},
                     "visual_disposition_hint": {
                         "type": "string",
                         "description": (
@@ -1461,23 +1428,23 @@ ROOM_VIEW_QA_SCHEMA = {
     ],
 }
 
-SCENE_REWRITE_SCHEMA = {
+
+SCRIPT_CRITIQUE_SCHEMA = {
     "type": "object",
     "properties": {
-        "panels": {
+        "issues": {
             "type": "array",
+            "maxItems": 5,
+            "description": "What fails on screen, the most damaging first; empty when the episode works.",
             "items": {
                 "type": "object",
                 "properties": {
-                    "panel_index": {"type": "integer"},
-                    "visual_start": {"type": "string"},
-                    "visual_end": {"type": "string"},
-                    "lights_and_camera": {"type": "string", "description": "Camera/lighting corrected to match scene camera_master and lighting_master. Copy original value verbatim if no correction needed."}
+                    "problem": {"type": "string", "description": "Scene and panel numbers, and what fails for the viewer."},
+                    "fix": {"type": "string", "description": "The concrete change a writer can make without asking."},
                 },
-                "required": ["panel_index", "visual_start", "visual_end", "lights_and_camera"]
-            }
-        }
+                "required": ["problem", "fix"],
+            },
+        },
     },
-    "required": ["panels"]
+    "required": ["issues"],
 }
-

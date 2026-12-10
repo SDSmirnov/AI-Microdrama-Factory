@@ -2,44 +2,30 @@
   "novels": [
     "s01e001.txt"
   ],
-  "scene_files": [
-    {
-      "episode": 1,
-      "has_refined": true,
-      "has_raw": true
-    },
-    {
-      "episode": 2,
-      "has_refined": true,
-      "has_raw": true
-    },
-    {
-      "episode": 3,
-      "has_refined": true,
-      "has_raw": true
-    }
-  ],
-  "has_metadata": true,
+  "scene_files": [],
+  "has_metadata": false,
   "storyboards": [],
   "prompts": {
-    "style": "vertical_9_16_microdrama",
+    "style": "action_movie_16_9_wide/",
     "custom": [
+      "archivist_guide.md",
+      "screenwriter_guide.md",
       "setting.md",
       "style.md"
     ],
     "base": [
-      "book-shrinker.md",
       "casting.patch.md",
-      "episode_type_pov.md",
-      "episode_type_transition.md",
-      "pass1_architecture.md",
-      "qa.md",
-      "refinement_arc_rule.md",
+      "imagery.patch.md",
+      "pass1_architecture.patch.md",
+      "pass2_visual.patch.md",
+      "pass3_motion_audio.patch.md",
+      "qa.patch.md",
+      "qa_frame_scale.md",
       "screenplay.md",
-      "screenplay_episodes.md",
+      "screenplay_episodes.patch.md",
       "style.md"
     ],
-    "base_dir": "lib/prompting/vertical_9_16_microdrama"
+    "base_dir": "lib/prompting/action_movie_16_9_wide/"
   },
   "story_bible": {
     "md": true,

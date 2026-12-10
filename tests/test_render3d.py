@@ -137,6 +137,7 @@ PROCEDURAL_BUILDERS = {
     'staircase': (1.4, 3.0, 2.7),
     'ladder': (0.5, 0.18, 2.4),
     'balustrade': (2.0, 0.16, 1.05),
+    'parapet': (3.0, 0.3, 1.0),
     'balcony': (2.4, 1.2, 1.1),
     'tree': (1.6, 1.6, 5.0),
     'hedge': (2.0, 0.5, 1.2),
@@ -363,6 +364,14 @@ class GlassTests(unittest.TestCase):
         for name in ('window-wall', 'Panoramic Window Wall', 'glass-wall'):
             self.assertEqual(classify_object({'id': name}), 'window', name)
         self.assertEqual(classify_object({'id': 'server-partition-wall'}), 'panel')
+
+    def test_a_parapet_is_a_solid_wall_unless_railed(self):
+        from lib.studio.room_models import classify_object
+        for name in ('front-brick-parapet', 'Bridge Parapet', 'left-party-parapet'):
+            self.assertEqual(classify_object({'id': name}), 'parapet', name)
+        self.assertEqual(classify_object({'id': 'parapet-railing'}), 'balustrade')
+        parts = _furniture('parapet', (3.0, 0.3, 1.0))
+        self.assertFalse(any('baluster' in k for k in parts))
 
     def test_blender_glass_pass_is_laid_over_at_the_pane_opacity(self):
         from lib.studio.render3d.engines.blender import _lay_glass

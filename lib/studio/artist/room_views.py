@@ -7,8 +7,8 @@ from lib.core.utils import atomic_write, safe_name
 from lib.llm.base import BaseLLM
 from lib.studio.artist.catalog import load_character_refs
 from lib.studio.artist.view_catalog import (
-    _ensure_view_metadata, _MULTIPANEL_MARKERS, _OUTDOOR_VIEWS, _ROOM_VIEWS, _truth_ref_suffixes,
-    _VEHICLE_VIEWS, _view_logline,
+    _ensure_view_metadata, _MULTIPANEL_MARKERS, _OUTDOOR_VIEWS, _ROOFTOP_VIEWS, _ROOM_VIEWS, _truth_ref_suffixes,
+    _VEHICLE_VIEWS, _view_logline, outdoor_views,
 )
 from lib.studio.artist.view_geometry import _parse_room_dims
 
@@ -34,7 +34,7 @@ def remake_room_refs(llm: BaseLLM, project: Project):
     """
     load_character_refs(project)
 
-    all_view_suffixes = {v[0] for v in _ROOM_VIEWS + _VEHICLE_VIEWS + _OUTDOOR_VIEWS}
+    all_view_suffixes = {v[0] for v in _ROOM_VIEWS + _VEHICLE_VIEWS + _OUTDOOR_VIEWS + _ROOFTOP_VIEWS}
 
     # Case 1: monolithic refs — split into all views
     to_split = [
@@ -59,9 +59,9 @@ def remake_room_refs(llm: BaseLLM, project: Project):
             if missing:
                 to_upgrade.append((base, info, missing))  # type: ignore[arg-type]
 
-    # Case 3: outdoor locations (older two-view casts) missing some of the four station views.
+    # Case 3: outdoor locations (older two-view casts) missing some of their views (a rooftop: its edge views).
     to_complete = [
-        (name, info, [(s, i) for s, i in _OUTDOOR_VIEWS[1:]
+        (name, info, [(s, i) for s, i in outdoor_views(name)[1:]
                       if not (project.ref_dir / f"{safe_name(name[:-len('View-Primary')] + s)}.json").exists()])
         for name, info in list(project.character_info.items())
         if info.get('type') == 'Outdoor' and name.endswith('-View-Primary')
@@ -77,7 +77,7 @@ def remake_room_refs(llm: BaseLLM, project: Project):
     for name, info in to_split:
         rtype = info['type']
         views = (_ROOM_VIEWS if rtype == 'Room' else _VEHICLE_VIEWS if rtype == 'Vehicle'
-                 else _OUTDOOR_VIEWS)
+                 else outdoor_views(name))
 
         orig_desc = info['visual_desc']
         is_multipanel = any(m in orig_desc.lower() for m in _MULTIPANEL_MARKERS)

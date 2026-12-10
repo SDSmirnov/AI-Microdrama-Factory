@@ -492,7 +492,7 @@ class CameraTests(unittest.TestCase):
         self.assertEqual(after.camera, before.camera)
         block = blocking_block(after)
         # beside Kerk, as far from the lens: his size, not an out-of-focus foreground (the render drew her huge)
-        self.assertIn('- Meta (seated, at [operator-chairs]): cut by the frame-right edge, 1.3 m from the lens, as far '
+        self.assertIn('- Meta (seated, at [operator-chairs]): cut by the frame-right edge, 1.6 m from the lens, as far '
                       "as Kerk: drawn at Kerk's size", block)
         self.assertNotIn('out of focus', block)
         self.assertIn('Shot size: medium shot: head to the waist.', block)  # Kerk and a shoulder: no two-shot
@@ -868,12 +868,6 @@ class ScreenDirectionTests(unittest.TestCase):
             'Ann enters from off-screen right and moves toward the center of the frame.'])
         self.assertNotIn('screen_directions', second)  # the last panel has no next spot
         self.assertIn('On screen: Max walks out of frame', _location_map(first))
-
-    def test_a_reversed_panel_gets_none(self):
-        panels = self.scene()
-        panels[0]['is_reversed'] = True
-        annotate([{'scene_id': 1, 'panels': panels}], REFS.get)
-        self.assertNotIn('screen_directions', panels[0])
 
 
 class WideSketchTests(unittest.TestCase):

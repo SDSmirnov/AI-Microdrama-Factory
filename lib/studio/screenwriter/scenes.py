@@ -1,6 +1,9 @@
 """One scene through the four passes with continuity enforcement; one episode scene by scene."""
+import copy
+import hashlib
 import json
 import logging
+from collections.abc import Callable
 
 from lib.core.utils import PANEL_COUNT_OPTIONS, detour
 from lib.llm.base import BaseLLM
@@ -39,6 +42,7 @@ from lib.studio.screenwriter.passes import (
 )
 
 logger = logging.getLogger(__name__)
+UNFRAMED = "_unframed_focus"
 
 
 def generate_scene_4pass(
@@ -77,7 +81,9 @@ def generate_scene_4pass(
                                    episode_type_block, prev_episode_exit=prev_episode_exit, character_info=scene_cast,
                                    correction=correction)
 
-    p1 = _enforce_lint(run_1(), run_1, lambda r: panel_lint.architecture_issues(r, scene_id), 'Pass 1')
+    p1 = _enforce_lint(run_1(), run_1, lambda r: panel_lint.count_issues(r, scene_spec.get('panel_count', 9), scene_id)
+                       + panel_lint.architecture_issues(r, scene_id) + panel_lint.reveal_issues(
+        r, scene_id, lambda name: cast.person(name, character_info)), 'Pass 1', patch=False)
     if not p1:
         return None
     canonical_focus(p1, character_info)
@@ -143,13 +149,16 @@ def generate_scene_4pass(
         return None
     source = ' '.join((episode_context or {}).get(k) or '' for k in ('raw_narrative', 'rewritten_condensed_narrative'))
     p3 = _enforce_lint(p3, run_3, lambda r: panel_lint.motion_issues(
-        r, scene_id, source, p1a_framed, p1, lambda nick: cast.person(nick, character_info)), 'Pass 3')
+        r, scene_id, source, p1a_framed, p1, lambda nick: cast.person(nick, character_info))
+        + panel_lint.reveal_speech_issues(r, p1, scene_id), 'Pass 3')
     logger.info(f"      ✅ Pass 3 done ({len(p3.get('panels', []))} motion/audio entries)")
 
     merged = _merge_scene_passes(scene_spec, p1, p1a, p2, p3, p1b_result=p1b)
     canonical_panel_refs(merged, character_info)
     for sid, pid, who, message in room_blocking.annotate([merged], character_info.get, aspect, character_info)['conflicts']:
         logger.warning(f"      ⚠️  Conflict kept after the retry: S{sid} P{pid} {who} {message}")
+        if message.startswith(room_blocking.UNFRAMED_FOCUS):
+            merged[UNFRAMED] = True
     logger.info(f"      ✅ Merged: {len(merged.get('panels', []))} panels")
     return merged
 
@@ -168,8 +177,13 @@ def analyze_scenes_for_episode(
     prev_continuity_rules: str = None,
     prev_active_questions: dict = None,
     prev_episode_exit: dict = None,
+    saved: dict | None = None,
+    save: Callable[[dict], None] | None = None,
 ) -> list:
-    """Append (episode_counter, {'scenes': [...]}) to all_episodes; return the scene_local_ids that failed."""
+    """Append (episode_counter, {'scenes': [...]}) to all_episodes; return the scene_local_ids that failed.
+    `saved` maps a scene's key (its spec and the state it enters from) to the scene a stopped run already wrote; each
+    new scene is added to it and handed to `save`."""
+    saved = {} if saved is None else saved
     logger.info(f"\n🎥 MASTER CINEMATOGRAPHER: Preparing Keyframes for episode {episode_counter}...")
 
     # Extract episode metadata
@@ -246,6 +260,11 @@ def analyze_scenes_for_episode(
         exit_ctx = _extract_episode_exit({'scenes': all_raw_scenes}) or prev_episode_exit  # last present-day scene
         if scene_spec.get('transition_in') == 'new_location' or detour(scene_spec):
             exit_ctx = None  # a declared cut elsewhere or another time: no positions to carry
+        key = hashlib.sha256(json.dumps([scene_spec, exit_ctx], ensure_ascii=False, sort_keys=True).encode()).hexdigest()
+        if key in saved:
+            logger.info(f"    ⏭  Scene {scene_id}: loaded from the stopped run")
+            all_raw_scenes.append(copy.deepcopy(saved[key]))
+            continue
         scene = generate_scene_4pass(
             scene_spec=scene_spec,
             episode_context=episode_context,
@@ -260,6 +279,13 @@ def analyze_scenes_for_episode(
         if scene:
             scene['episode_id'] = episode_counter
             all_raw_scenes.append(scene)
+            if scene.pop(UNFRAMED, False):
+                logger.error(f"❌ Episode {episode_counter}, scene {scene_id}: a focus person no camera frames — "
+                             "fix the placement or camera_position and re-run")
+                missing.append(scene_id)
+            elif save:
+                saved[key] = copy.deepcopy(scene)
+                save(saved)
         else:
             logger.error(f"❌ 4-pass failed for episode {episode_counter}, scene {scene_id} — skipping")
             missing.append(scene_id)

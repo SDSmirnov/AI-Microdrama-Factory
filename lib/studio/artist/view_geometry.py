@@ -2,9 +2,11 @@
 import math
 import re
 
-from lib.studio.artist.view_catalog import _OUTDOOR_VIEW_SUFFIXES, _X_AXIS_VIEWS, _Y_AXIS_VIEWS
+from lib.studio.artist.view_catalog import (
+    ROOFTOP_ALIKE, ROOFTOP_EDGE_VIEWS, _OUTDOOR_VIEW_SUFFIXES, _X_AXIS_VIEWS, _Y_AXIS_VIEWS, rooftop,
+)
 from lib.studio.room_geometry import (
-    CAMERA_HEIGHT_M, FALLBACK_ROOM_HEIGHT_M, WALL_INSET_M,
+    CAMERA_HEIGHT_M, FALLBACK_ROOM_HEIGHT_M, WALL_INSET_M, roof_box_m,
 )
 
 
@@ -106,20 +108,73 @@ _VIEW_CAMERA: dict[str, tuple[float, float, float, float]] = {
     'View-Center-To-Entrance': (0.5, 0.5,   0.0, -1.0),
     'View-By-Far-Wall':        (0.5, 0.85,  0.0, +1.0),
     'View-By-Entrance':        (0.5, 0.15,  0.0, -1.0),
-    'View-Primary':            (0.5, 0.5,   0.0, +1.0),   # outdoor: one station, four headings
-    'View-Opposite':           (0.5, 0.5,   0.0, -1.0),
-    'View-Ortho-Primary':      (0.5, 0.5,  +1.0,  0.0),
-    'View-Ortho-Opposite':     (0.5, 0.5,  -1.0,  0.0),
+    'View-Primary':            (0.5, 0.25,  0.0, +1.0),   # outdoor: at the anchors' station
+    'View-Opposite':           (0.5, 0.75,  0.0, -1.0),   # a quarter in, looking back across the middle
+    'View-Ortho-Primary':      (0.0, 0.5,  +1.0,  0.0),   # on the left edge at mid-depth, looking across at the right:
+    'View-Ortho-Opposite':     (1.0, 0.5,  -1.0,  0.0),   # in the facade, cut away as a room's wall view cuts its wall
 }
+
+# Rooftop cameras, metres: inside an edge ROOF_IN_M in (at most half the roof) and ROOF_IN_Z_M over the deck, pitched
+# ROOF_OUT_PITCH_DEG down past the edge, so its parapet crosses the lower frame and the street shows below; outside
+# it ROOF_OUT_M out over the drop and ROOF_OUT_Z_M up, aimed at the deck's middle; View-Primary stands back from the
+# rear edge as high as it stands back, ROOF_ABOVE_SIZE × the roof's longer side and at least ROOF_ABOVE_MIN_M, so the
+# whole roof and its surroundings fit a 28 mm frame.
+ROOF_IN_M, ROOF_IN_Z_M, ROOF_OUT_PITCH_DEG = 2.5, 3.0, 25.0
+ROOF_OUT_M, ROOF_OUT_Z_M = 4.0, 5.0
+ROOF_ABOVE_SIZE, ROOF_ABOVE_MIN_M = 1.5, 10.0
+_NOMINAL_ROOF = (20.0, 20.0), (5.0, 5.0, 15.0, 15.0)  # place, roof: without anchors
+
+
+def _roof(anchors: dict | None) -> tuple[tuple[float, float], tuple[float, float, float, float]]:
+    room_m, box = (anchors or {}).get('room_m'), roof_box_m(anchors)
+    return ((float(room_m[0]), float(room_m[1])), box) if room_m and box else _NOMINAL_ROOF
+
+
+def _edge_camera(view_suffix: str, anchors: dict | None) -> tuple[float, float, float, float]:
+    (w, d), (x0, y0, x1, y1) = _roof(anchors)
+    _, way, (fx, fy) = ROOFTOP_EDGE_VIEWS[view_suffix]
+    ox, oy = (fx, fy) if way == 'Out' else (-fx, -fy)  # the edge's outward normal
+    half = abs(ox) * (x1 - x0) / 2 + abs(oy) * (y1 - y0) / 2
+    reach = half - min(ROOF_IN_M, half) if way == 'Out' else half + ROOF_OUT_M
+    return ((x0 + x1) / 2 + ox * reach) / w, ((y0 + y1) / 2 + oy * reach) / d, float(fx), float(fy)
+
+
+_VIEW_CAMERA.update({s: _edge_camera(s, None) for s in ROOFTOP_EDGE_VIEWS})
+
+
+def rooftop_rig(view_suffix: str, name: str, anchors: dict | None) -> tuple[tuple, tuple] | None:
+    """(lens, look-at point) in metres, z from the roof deck, of a rooftop view's camera; None for any other view."""
+    (w, d), (x0, y0, x1, y1) = _roof(anchors)
+    mid = ((x0 + x1) / 2, (y0 + y1) / 2, 0.0)
+    if view_suffix in ROOFTOP_EDGE_VIEWS:
+        cx, cy, fx, fy = _edge_camera(view_suffix, anchors)
+        lens = (cx * w, cy * d)
+        if ROOFTOP_EDGE_VIEWS[view_suffix][1] == 'In':
+            return (*lens, ROOF_OUT_Z_M), mid
+        return (*lens, ROOF_IN_Z_M), (lens[0] + fx, lens[1] + fy, ROOF_IN_Z_M - math.tan(math.radians(ROOF_OUT_PITCH_DEG)))
+    if view_suffix == 'View-Primary' and rooftop(name):
+        up = max(ROOF_ABOVE_MIN_M, ROOF_ABOVE_SIZE * max(x1 - x0, y1 - y0))
+        return (mid[0], y0 - up, up), mid
+    return None
 
 
 def view_camera(view_suffix: str, anchor_points: dict | None = None) -> tuple[float, float, float, float]:
-    """(x, y, forward_x, forward_y) of a view's camera, normalized; outdoor views stand at the anchors' station."""
+    """(x, y, forward_x, forward_y) of a view's camera, normalized. Outdoors View-Primary stands at the anchors'
+    station, where its truth image was shot; the other three stand a quarter into the place, looking across its
+    middle, so each sees the place's middle and not only what lines the station (Amontillado: 5 of 12 street panels
+    stood out of their side view). A raised station's views all turn on its deck: off it they would hang in the air."""
+    if view_suffix in ROOFTOP_EDGE_VIEWS:
+        return _edge_camera(view_suffix, anchor_points)
     cx, cy, fdx, fdy = _VIEW_CAMERA[view_suffix]
-    station = (anchor_points or {}).get('station')
-    if (view_suffix in _OUTDOOR_VIEW_SUFFIXES and isinstance(station, (list, tuple)) and len(station) == 2
+    if view_suffix not in _OUTDOOR_VIEW_SUFFIXES:
+        return cx, cy, fdx, fdy
+    anchors = anchor_points or {}
+    station = anchors.get('station')
+    if not (isinstance(station, (list, tuple)) and len(station) == 2
             and all(isinstance(v, (int, float)) and 0 <= v <= 1 for v in station)):
-        cx, cy = map(float, station)
+        station = None
+    if view_suffix == 'View-Primary' or (station and anchors.get('station_level_m')):
+        return (*map(float, station or (cx, cy)), fdx, fdy)
     return cx, cy, fdx, fdy
 
 
@@ -130,11 +185,12 @@ def _is_wall_camera(cx: float, cy: float) -> bool:
     already defined by their distance from a wall; shifting them would move
     the shot instead of clearing wall-mounted furniture.
     """
-    return min(cx, cy, 1.0 - cx, 1.0 - cy) <= 0.025
+    return 0.0 <= min(cx, cy, 1.0 - cx, 1.0 - cy) <= 0.025  # a rooftop's outside camera hangs beyond the place
 
 
 def _project_image_x(obj_x: float, obj_y: float, view_suffix: str) -> float:
     """Return normalised image-x [0=image-left, 1=image-right] for an object at (obj_x, obj_y)."""
+    view_suffix = ROOFTOP_ALIKE.get(view_suffix, view_suffix)
     if view_suffix in ('View-To-Entrance', 'View-Center-To-Entrance', 'View-By-Entrance', 'View-Opposite'):
         return 1.0 - obj_x
     if view_suffix in ('View-From-Left-Wall', 'View-Ortho-Primary'):
@@ -156,9 +212,11 @@ _VIEW_POSITION_LABEL: dict[str, str] = {
     'View-By-Far-Wall':        '1m from far wall (y≈0.85), facing far wall — close-up',
     'View-By-Entrance':        '1m from entrance (y≈0.15), facing entrance — close-up',
     'View-Primary':            'at the station, facing the primary direction (toward y=1)',
-    'View-Opposite':           'at the station, facing back (toward y=0)',
-    'View-Ortho-Primary':      'at the station, turned 90° right of the primary direction (toward x=1)',
-    'View-Ortho-Opposite':     'at the station, turned 90° left of the primary direction (toward x=0)',
+    'View-Opposite':           'three quarters of the way along (y≈0.75), facing back (toward y=0)',
+    'View-Ortho-Primary':      'on the left side at mid-depth, looking across toward x=1',
+    'View-Ortho-Opposite':     'on the right side at mid-depth, looking across toward x=0',
+    **{s: ("just inside the roof's {e} edge, 3 m up, looking out over it" if way == 'Out' else "hovering outside the roof's {e} edge, 5 m up, looking onto the roof").format(e=e.lower())
+       for s, (e, way, _) in ROOFTOP_EDGE_VIEWS.items()},
 }
 
 
@@ -175,6 +233,8 @@ _VIEW_FACING_WALL: dict[str, str] = {
     'View-Opposite':           'near end  (looking toward y=0)',
     'View-Ortho-Primary':      'right side  (looking toward x=1)',
     'View-Ortho-Opposite':     'left side  (looking toward x=0)',
+    **{s: ("beyond the roof's {e} edge  (looking out)" if way == 'Out' else 'the roof deck  (looking in across the {e} edge)').format(e=e.lower())
+       for s, (e, way, _) in ROOFTOP_EDGE_VIEWS.items()},
 }
 
 
@@ -182,7 +242,8 @@ _VIEW_FACING_WALL: dict[str, str] = {
 # Outdoor lenses on the 16:9 plate: along the street a 28 mm (65°) shows both sidewalks receding;
 # across it a 40 mm (48°) holds the facade square without wide-angle stretch.
 OUTDOOR_ASPECT = '16:9'
-_OUTDOOR_HFOV = {'View-Primary': 65, 'View-Opposite': 65, 'View-Ortho-Primary': 48, 'View-Ortho-Opposite': 48}
+_OUTDOOR_HFOV = {'View-Primary': 65, 'View-Opposite': 65, 'View-Ortho-Primary': 48, 'View-Ortho-Opposite': 48,
+                 **dict.fromkeys(ROOFTOP_EDGE_VIEWS, 65)}
 
 _VIEW_HFOV: dict[str, int] = {
     'View-From-Entrance':      90,
@@ -225,6 +286,8 @@ def _view_rig(view_suffix: str, room_m=None, room_h: float | None = None) -> tup
     canonical position (back_m = 0).
     """
     camera = _VIEW_CAMERA.get(view_suffix)
+    if view_suffix in _OUTDOOR_VIEW_SUFFIXES:  # fixed lens; an edge camera stands in the facade plane, the cut ahead
+        return _view_hfov(view_suffix, room_m), WALL_INSET_M if _is_wall_camera(*camera[:2]) else 0.0
     if (view_suffix not in _VIEW_HFOV or not camera or not _is_wall_camera(*camera[:2])
             or not isinstance(room_m, (list, tuple)) or len(room_m) < 2):
         return _view_hfov(view_suffix, room_m), 0.0

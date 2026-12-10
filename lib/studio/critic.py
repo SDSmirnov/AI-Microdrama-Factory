@@ -20,9 +20,10 @@ from lib.core.utils import DEFAULT_OUTPUT_DIR, canonical_ref_name, grid_dims, pa
 from lib.llm.base import BaseLLM
 from lib.studio.room_geometry import WALL_INSET_M, WALL_NAMES, behind_camera_rule, resolve_room_height_m
 from lib.studio.blocking import blocking_mode
-from lib.studio.blocking_sketch import block_text, panel_blocking, panel_sketch, state_is_pre_reversal
+from lib.studio.blocking_sketch import block_text, panel_blocking, panel_sketch
 from lib.studio.vehicle_geometry import seat_truth
 from lib.studio.room_blocking import RoomBlocking
+from lib.studio.artist.view_catalog import ROOFTOP_ALIKE, ROOFTOP_EDGE_VIEWS, _TURN
 
 logger = logging.getLogger(__name__)
 
@@ -58,10 +59,10 @@ _VIEW_TRUTH_SOURCES: dict[str, list[str]] = {
 
 _DERIVED_VIEW_SUFFIXES = tuple(_VIEW_TRUTH_SOURCES)
 
-# Outdoor views turn in place at one station; View-Primary is the only truth image.
+# Outdoor views: View-Primary at the station, the only truth image; the others look across the place's middle.
 OUTDOOR_TRUTH = 'View-Primary'
 _OUTDOOR_TRUTH_SOURCES: dict[str, list[str]] = {
-    s: [OUTDOOR_TRUTH] for s in ('View-Opposite', 'View-Ortho-Primary', 'View-Ortho-Opposite')
+    s: [OUTDOOR_TRUTH] for s in ('View-Opposite', 'View-Ortho-Primary', 'View-Ortho-Opposite', *ROOFTOP_EDGE_VIEWS)
 }
 
 # Spatial re-mapping rules per view — injected into the QA prompt so the LLM
@@ -108,18 +109,28 @@ _VIEW_SPATIAL_RULES: dict[str, str] = {
         "Entrance wall/door must NOT be visible."
     ),
     'View-Opposite': (
-        "Same camera spot as View-Primary, turned 180°: left/right are SWAPPED. What lined View-Primary's "
-        "image-left now lines the image-right and vice versa; what was behind the View-Primary camera is ahead."
+        "Camera three quarters of the way along View-Primary's direction, looking back: left/right are SWAPPED. What "
+        "lined View-Primary's image-left now lines the image-right and vice versa; what was behind the View-Primary "
+        "camera is in the distance ahead."
     ),
     'View-Ortho-Primary': (
-        "Same camera spot as View-Primary, turned 90° RIGHT: what lined View-Primary's image-right side "
-        "(e.g. the near facade) is straight ahead, seen head-on; View-Primary's distance runs off to the image-LEFT."
+        "Camera on the image-left side at mid-depth, turned 90° RIGHT of View-Primary: what lined View-Primary's "
+        "image-right side (e.g. the near facade) is straight ahead, seen head-on across the place; View-Primary's "
+        "distance runs off to the image-LEFT."
     ),
     'View-Ortho-Opposite': (
-        "Same camera spot as View-Primary, turned 90° LEFT: what lined View-Primary's image-left side "
-        "(e.g. the far side of the street) is straight ahead, seen head-on; View-Primary's distance runs off "
-        "to the image-RIGHT."
+        "Camera on the image-right side at mid-depth, turned 90° LEFT of View-Primary: what lined View-Primary's "
+        "image-left side (e.g. the far side of the street) is straight ahead, seen head-on across the place; "
+        "View-Primary's distance runs off to the image-RIGHT."
     ),
+    **{s: (f"Camera just inside the roof's {e.lower()} edge, 3 m above the deck, looking out over it and down: "
+           "that edge's parapet or rim crosses the lower frame, what lies beyond and below it fills the rest (the "
+           "street, the facades across, neighbouring roofs); the rest of the roof is behind the camera. "
+           if way == 'Out' else
+           f"Camera hovering outside the roof's {e.lower()} edge, 5 m above the deck, looking down onto the roof "
+           "across that edge: its parapet in the foreground, the whole deck beyond with every chimney, skylight and "
+           "hatch at its View-Primary place and size, then the far edges. ") + f"{_TURN[f][0].upper()}{_TURN[f][1:]}."
+       for s, (e, way, f) in ROOFTOP_EDGE_VIEWS.items()},
     'View-By-Entrance': (
         "Camera 1m from the entrance wall, looking toward the entrance door. "
         "Left/right are SWAPPED vs View-From-Entrance — same mirroring as View-To-Entrance. "
@@ -514,10 +525,10 @@ def slice_grid(grid_path: Path, panels_count: int) -> List[Image.Image]:
 
 def _qa_sketch(blocking, panel_meta: Dict, ref_catalog: Dict[str, Dict]) -> Image.Image | None:
     """The panel's blocking sketch, from the cache the render filled (ref_dir/.blocking_sketches beside the location
-    ref), rendered on demand; None in text mode, for a reversed panel's pre-reversal state, or with no engine."""
+    ref), rendered on demand; None in text mode or with no engine."""
     loc = next((r for n in panel_meta.get('location_references') or [] if (r := find_ref(n, ref_catalog))
                 and r.get('json_path')), None)
-    if loc is None or blocking_mode() != 'sketch' or state_is_pre_reversal(panel_meta):
+    if loc is None or blocking_mode() != 'sketch':
         return None
     path = panel_sketch(blocking, Path(loc['json_path']).parent)
     if path is None:
@@ -641,9 +652,10 @@ def analyze_panel(
         'Interior-To-Entrance':    'toward the windshield (camera behind the rear seat)',
         'View-From-Left-Wall':     'toward right wall (camera at x=0 → looking toward x=1)',
         'View-From-Right-Wall':    'toward left wall (camera at x=1 → looking toward x=0)',
-        'View-Ortho-Primary':      'toward the x=1 side (camera at the station, 90° right of primary)',
-        'View-Ortho-Opposite':     'toward the x=0 side (camera at the station, 90° left of primary)',
+        'View-Ortho-Primary':      'toward the x=1 side (camera on the x=0 side, 90° right of primary)',
+        'View-Ortho-Opposite':     'toward the x=0 side (camera on the x=1 side, 90° left of primary)',
     }
+    _VIEW_TO_CAMERA_DIR.update({s: _VIEW_TO_CAMERA_DIR[a] for s, a in ROOFTOP_ALIKE.items()})
     camera_direction = ''
     for loc_ref in panel_meta.get('location_references', []):
         for suffix, direction in _VIEW_TO_CAMERA_DIR.items():
@@ -1067,8 +1079,8 @@ def analyze_room_view(
     if sketch_img is not None and outdoor:
         sketch_section = (
             f"\n## GEOMETRY SKETCH — authoritative for THIS view, not materials\n"
-            f"Image {sketch_index} is a bare 3D sketch of the view under evaluation, from the same "
-            "camera station as View-Primary. Use it for camera heading, perspective, and the "
+            f"Image {sketch_index} is a bare 3D sketch of the view under evaluation, from its own camera. "
+            "Use it for camera position, heading, perspective, and the "
             "left/right/ahead placement of facades, curbs, landmarks and street furniture. Buildings "
             "are plain full-height slabs and the sky is blank; ignore its lines, fills and missing "
             "detail as style.\n"
@@ -1095,7 +1107,7 @@ Your task: evaluate a {place.upper()} VIEW image for material consistency and sp
 {sources_list}
 {sketch_section}
 ## VIEW UNDER EVALUATION
-Image {eval_index} is "{view_suffix}" — a different camera angle {'from the same spot in the same location' if outdoor else 'inside the same room'}.
+Image {eval_index} is "{view_suffix}" — a different camera angle {'of the same location' if outdoor else 'inside the same room'}.
 
 ## REQUIRED GEOMETRY FOR "{view_suffix}"
 {spatial_rule}
@@ -1282,15 +1294,24 @@ def analyze_outdoor_description(
     threshold: int = ROOM_QA_PASS_THRESHOLD,
     style_img: Image.Image | None = None,
     complex_name: str = '',
+    rooftop: bool = False,
 ) -> dict:
-    """QA View-Primary against its description: the other three station views are built from it. A complex
-    member is also judged against its style anchor's look (style_img)."""
+    """QA View-Primary against its description: the other station views are built from it. A complex
+    member is also judged against its style anchor's look (style_img). A rooftop's is an aerial of the whole roof."""
     style_check, style_block = _style_anchor(style_img, 'location', complex_name)
+    camera = ("""a high oblique aerial of a ROOFTOP: the camera stands back from and above the roof's REAR
+edge and looks down about 45° across the roof toward AHEAD (the primary direction); the whole roof deck with all
+its edges is in frame, the street and neighbouring roofs around. The eight edge views are built from it: what it
+draws on the roof is copied into them.""" if rooftop else """the location's STATION, facing AHEAD (the primary direction). The other views turn in
+place at the same spot: RIGHT, BEHIND, LEFT. Anything the image invents is copied into them.""")
+    behind = ('Nothing on the roof is behind the camera: every edge of the roof must show.' if rooftop
+              else 'The BEHIND section is behind the camera: never show or require it.')
+    eye = ('high above and behind the rear edge, looking down onto the whole roof' if rooftop
+           else 'at eye height at the station facing AHEAD')
     prompt = f"""You are a QA supervisor for an AI film production pipeline.
 
-The image is the BASE-TRUTH reference "View-Primary" of an empty outdoor location. The camera
-stands at the location's STATION and faces AHEAD (the primary direction). The other views turn in
-place at the same spot: RIGHT, BEHIND, LEFT. Anything the image invents is copied into them.
+The image is the BASE-TRUTH reference "View-Primary" of an empty outdoor location. The camera shows
+{camera}
 
 ## DESCRIPTION
 {visual_desc}
@@ -1301,7 +1322,7 @@ place at the same spot: RIGHT, BEHIND, LEFT. Anything the image invents is copie
 2. The RIGHT section must line the image-right edge, the LEFT section the image-left edge —
    e.g. a street's main facade the description puts on the RIGHT runs along the image-right side,
    receding. A side swapped left/right is a high-severity geometry issue.
-3. The BEHIND section is behind the camera: never show or require it.
+3. {behind}
 4. List buildings, openings, landmarks and street furniture in the image; each must be described.
    An unrequested landmark or a missing named one is an architecture issue.
 5. Check materials, era, weather, time of day and light against the description.
@@ -1314,7 +1335,7 @@ place at the same spot: RIGHT, BEHIND, LEFT. Anything the image invents is copie
 **architecture_score** (0–10): the inventory matches — same buildings, landmarks and street
   furniture, nothing missing, nothing added.
 
-**geometry_score** (0–10): the camera stands at eye height at the station facing AHEAD, and
+**geometry_score** (0–10): the camera stands {eye}, and
   every element sits on its described side and at its described distance.
 
 {_room_qa_output_spec(threshold)}"""

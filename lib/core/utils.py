@@ -31,6 +31,17 @@ VIEW_CANONICAL = {
     'View-Ortho-Opposite':     'View-Primary',
     'Interior-To-Entrance':    'Interior-From-Entrance',
 }
+# A rooftop's edges by outward heading (+y the edge its station looks at), each with a view from inside it looking
+# out and one from outside it looking onto the roof (artist.view_catalog.ROOFTOP_EDGE_VIEWS).
+ROOFTOP_EDGES = {'Front': (0, 1), 'Rear': (0, -1), 'Left': (-1, 0), 'Right': (1, 0)}
+VIEW_CANONICAL.update({f'View-{e}-Edge-{way}': 'View-Primary' for e in ROOFTOP_EDGES for way in ('Out', 'In')})
+_ROOF = re.compile(r'\broof(?:top)?s?\b')
+
+
+def rooftop(name: str) -> bool:
+    """A place named for a roof: filmed from above and from its edges, not turning on a station."""
+    return bool(_ROOF.search(name.lower().replace('-', ' ').replace('_', ' ')))
+
 CANONICAL_VIEWS = frozenset({'View-From-Entrance', 'View-Primary', 'Interior-From-Entrance', 'Exterior'})
 _VIEW_SUFFIXES = sorted(VIEW_CANONICAL.keys() | CANONICAL_VIEWS, key=len, reverse=True)
 # a view ref's own suffix, exactly, in any case a model writes it: '-Interior-.*' cut the room

@@ -21,6 +21,9 @@ When a panel deviates for dramatic effect, flag it explicitly in `lights_and_cam
 ## What to produce
 - `visual_start` — structured attribute record in MANDATORY FORMAT below. TIMING: freeze-frame JUST BEFORE motion begins.
 - `visual_end` — structured attribute record in MANDATORY FORMAT below. State AFTER motion completes; ≥2 attribute values MUST differ from visual_start.
+
+{{JUST_BEFORE}}
+
 - `lights_and_camera` — shot scale, angle, lens, lighting
 - `references[]` — character/prop slugs physically visible in this panel
 - `location_references[]` — location view slug matching camera direction (copy from CAMERA PLACEMENT when available)
@@ -62,6 +65,7 @@ RULES:
 ## FORBIDDEN in this pass
 - `motion_prompt` or timestamped motion steps
 - Dialogue, voiceover, audio content
+- Fluids on skin: tears, sweat, a glistening sheen, breath vapour, saliva — renders cannot draw them; write the body mechanics instead (jaw clenches, chin trembles, nostrils flare)
 
 ---
 
@@ -418,6 +422,7 @@ At tight shot scales, the camera frame physically cannot contain distant actors.
 
 **Scale distance limits (mirror the Pass 1A `in_frame` rules):**
 - ECU — only the immediate subject and objects/body-parts within ~30cm. No other character may appear in `visual_start`, `visual_end`, or `references[]`.
+- ECU on a face — brow to chin only: `visual_start` and `visual_end` name no shoulders, chest, hands or fingers. A hand's action is its own panel.
 - CU — primary subject and any actor physically within ~1m. All others are excluded from frame descriptions and `references[]`.
 - MS — actors within ~3–4m. Actors beyond 4m are excluded.
 - WS — all actors in the location may appear.
@@ -533,12 +538,12 @@ whole cabin), `rear-window`, `side-<seat>` (outside, through that seat's window)
 seat, looking at the second). Leave it empty outside vehicles. In a camera facing the rear (`front-center-back`,
 `mirror-back`) the vehicle's LEFT side is on frame-RIGHT.
 
-**Outdoor — four views from one station:**
+**Outdoor — four views of the place:**
 - `{Outdoor}-View-Primary` — camera faces the primary direction (toward canonical background landmark).
 - `{Outdoor}-View-Opposite` — camera faces the opposite direction (180°; left/right swapped).
 - **KEY RULE**: "archway behind her" + archway is the PRIMARY-end landmark → camera faces Opposite → View-Opposite.
-- `{Outdoor}-View-Ortho-Primary` — same station, turned 90° right (faces +x; features behind View-Primary appear frame-right),
-  `{Outdoor}-View-Ortho-Opposite` — turned 90° left (faces −x; features behind View-Primary appear frame-left). Use only when listed as valid.
+- `{Outdoor}-View-Ortho-Primary` — from the left side at mid-depth, looking across at the right side (faces +x; features behind View-Primary appear frame-right),
+  `{Outdoor}-View-Ortho-Opposite` — from the right side, looking across at the left side (faces −x; features behind View-Primary appear frame-left). Use only when listed as valid.
 
 Names must match existing refs EXACTLY — lowercase, hyphens only, no spaces, no capitalisation. A single letter difference silently skips the reference image. Copy the slug from ROOM ANCHOR POINTS verbatim.
 

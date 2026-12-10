@@ -16,7 +16,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from lib.llm.openrouter import OpenRouterLLM
+from lib.llm.openrouter import REPLY_TOKENS, OpenRouterLLM
 
 
 def _llm(image_model="bytedance-seed/seedream-5-0-flash", **kw):
@@ -172,6 +172,13 @@ class ReasoningBudgetTests(unittest.TestCase):
         llm._post_openrouter = fake_post
         llm.make_json("P", {"type": "object"}, max_tokens=1000, **kw)
         return sent
+
+    def test_a_json_reply_reserves_64k_by_default(self):
+        llm, sent = _llm(), {}
+        llm._post_openrouter = lambda payload, timeout=300: sent.update(payload) or {
+            "choices": [{"message": {"content": "{}"}}]}
+        llm.make_json("P", {"type": "object"})
+        self.assertEqual((sent["max_tokens"], REPLY_TOKENS), (64_000, 64_000))
 
     def test_cap_is_sent_and_added_to_max_tokens(self):
         sent = self.payload(reasoning_tokens=300)

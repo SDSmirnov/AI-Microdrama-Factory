@@ -1,24 +1,20 @@
-"""Screenplay commands: screenplay, scenes, consistency, summary, split-book."""
-import argparse
+"""Screenplay commands: screenplay, scenes, positions, summary, suno-prompt, split-book."""
 import hashlib
 import json
 import logging
 import sys
 from pathlib import Path
 
-from lib.commands.common import _make_llm, _make_vision_llm
+from lib.commands.common import _make_llm
 from lib.core.project import load_project
 from lib.core.prompts import resolve_style_file
 from lib.core.state import ProjectState
 from lib.core.utils import atomic_write, ref_jsons
 from lib.studio.archivist import load_bible
-from lib.studio.artist import export_image_prompt, load_character_refs, render_character_refs
+from lib.studio.artist import export_image_prompt, load_character_refs
 from lib.studio.screenwriter import cast
-from lib.studio.director import run_continuity_pass
 from lib.studio.room_qa import places_without_anchors
-from lib.studio.screenwriter import (
-    analyze_scenes_master, merge_scenes, process_single_scene, run_scenes_pipeline, _write_episode_checkpoint,
-)
+from lib.studio.screenwriter import analyze_scenes_master, merge_scenes, run_scenes_pipeline
 from lib.studio.screenwriter.episodes import _extract_episode_exit
 from lib.studio.screenwriter.pipeline import steady_voices
 from lib.studio.screenwriter.renumber import renumber
@@ -91,6 +87,7 @@ def cmd_screenplay(args):
         state=state,
         resume=resume,
         episodes_only=episodes_only,
+        review_script=not getattr(args, 'no_review', False),
     )
     if episodes_only:
         return
@@ -159,19 +156,6 @@ def cmd_scenes(args):
         atomic_write(meta_path, json.dumps(metadata, ensure_ascii=False, indent=2))
         logger.info(f"✅ animation_metadata.json updated: {len(metadata['scenes'])} total scene(s)")
     _exit_if_incomplete(incomplete)
-
-
-def cmd_consistency(args):
-    project, prompts, config = load_project(style=args.style)
-    if args.dry_run:
-        logger.info("ℹ️  Dry-run mode: ref JSONs will be enriched but PNGs will NOT be regenerated. Run `make refs` to render.")
-    out = run_continuity_pass(_make_vision_llm(args.llm, project), ref_dir=project.ref_dir,
-                              max_workers=project.max_workers, output_dir=project.output_dir)
-    logger.info(f"✅ animation_metadata.json updated in-place: {out}")
-    if not args.dry_run:
-        load_character_refs(project)
-        render_character_refs(prompts, config, _make_llm(args.llm, project, system_prompt=prompts['screenplay']),
-                              project, no_rooms=True)
 
 
 def cmd_summary(args):
@@ -330,53 +314,6 @@ RETURN JSON:
     logger.info(f"✅ Suno prompt written to {out_path}")
 
 
-def cmd_reverse_refine(args):
-    """Reversal pass on an already-generated raw episode JSON, then upsert into metadata."""
-    try:
-        ep_num = int(args.scene)
-    except (ValueError, TypeError):
-        logger.error("❌ SCENE must be an integer episode number.")
-        sys.exit(1)
-
-    project, prompts, config = load_project(style=args.style)
-    llm = _make_llm(args.llm, project, system_prompt=prompts['screenplay'])
-    load_character_refs(project)
-
-    raw_path = project.output_dir / f"animation_episode_scenes_{ep_num:03d}.json"
-    if not raw_path.exists():
-        logger.error(f"❌ {raw_path} not found. Run 'make scenes SCENE={ep_num}' first.")
-        sys.exit(1)
-
-    raw = json.loads(raw_path.read_text(encoding='utf-8'))
-    scenes = raw.get('scenes', [])
-    if not scenes:
-        logger.error(f"❌ No scenes found in {raw_path}.")
-        sys.exit(1)
-
-    all_scenes: list = []
-    for idx, scene in enumerate(scenes, 1):
-        process_single_scene(
-            ep_num, idx, scene, prompts, config, llm, all_scenes,
-            output_dir=project.output_dir,
-        )
-
-    _write_episode_checkpoint(ep_num, all_scenes, project.output_dir)
-    state = ProjectState.load(project.state_path())
-    state.mark_episode_refined_done(ep_num)
-    logger.info(f"✅ Wrote animation_episode_scenes_{ep_num:03d}_refined.json")
-
-    meta_path = project.output_dir / "animation_metadata.json"
-    metadata = _read_metadata(meta_path)
-
-    new_ep_ids = {s.get('episode_id') for s in all_scenes if s.get('episode_id')}
-    metadata['scenes'] = merge_scenes(metadata, all_scenes, new_ep_ids, project.output_dir, rewritten=set(),
-                                         refs=project.character_info)
-    metadata.setdefault('config', config)
-    atomic_write(meta_path, json.dumps(metadata, ensure_ascii=False, indent=2))
-    logger.info(f"✅ animation_metadata.json updated: {len(metadata['scenes'])} total scene(s)")
-
-
-
 def cmd_split_book(args):
     from lib.studio.bookbinder import split_book
 
@@ -397,29 +334,6 @@ def cmd_split_book(args):
         logger.error(f"❌ {e}")
         sys.exit(1)
     logger.info(f"✅ Split into {len(files)} episode file(s) in {out_dir}/")
-
-
-def cmd_continuity_check(args):
-    from lib.studio.artist.render_utils import _load_scenes
-    from lib.studio.ledger import check, screenplay_issues, vehicle_names
-    from lib.studio.room_blocking import annotate
-
-    project, _, config = load_project(style=args.style)
-    load_character_refs(project)
-    issues = []
-    episodes_path = project.output_dir / 'animation_episodes.json'
-    if episodes_path.exists():
-        issues += screenplay_issues(json.loads(episodes_path.read_text(encoding='utf-8')))
-    scenes = _load_scenes(project)
-    annotate(scenes, project.character_info.get, config['image_generation'].get('aspect_ratio', '9:16'))  # moves in metres
-    issues += check(scenes, vehicle_names(project.character_info))
-    if args.scene != 'all':
-        issues = [i for i in issues if str(i.scene_id) == args.scene]
-    for issue in issues:
-        logger.warning(f"  ⚠️  {issue}")
-    logger.info(f"{'❌' if issues else '✅'} {len(issues)} continuity issue(s)")
-    if issues and args.strict:
-        sys.exit(1)
 
 
 def cmd_positions(args):
@@ -470,14 +384,11 @@ def register(sub):
                    help='Skip already-completed phases (episodes/raw/refined) using pipeline_state.json')
     p.add_argument('--episodes-only', action='store_true', default=False,
                    help='Stop after writing animation_episodes.json (skip scene keyframe generation)')
+    p.add_argument('--no-review', action='store_true',
+                   help='Skip the script critic and editor between the episode breakdown and the scenes')
     p.add_argument('--allow-missing-anchors', action='store_true',
                    help='Write scenes in places without anchor_points (no blocking) instead of exiting 2')
     p.set_defaults(func=cmd_screenplay)
-
-    p = sub.add_parser('continuity-check', help='Unexplained moves, seat swaps and wardrobe changes across panels and scenes')
-    p.add_argument('scene', nargs='?', default='all', help='Scene number (checks its entry from the previous one) or "all"')
-    p.add_argument('--strict', action='store_true', help='Exit 1 when issues are found')
-    p.set_defaults(func=cmd_continuity_check)
 
     p = sub.add_parser('positions', help='Resolve actor positions and panel cameras from anchors (rooms and outdoor)')
     p.add_argument('scene', nargs='?', default='all', help='Scene number or "all"')
@@ -491,15 +402,6 @@ def register(sub):
     p.add_argument('--allow-missing-anchors', action='store_true',
                    help='Write scenes in places without anchor_points (no blocking) instead of exiting 2')
     p.set_defaults(func=cmd_scenes)
-
-    p = sub.add_parser('reverse-refine', help='Reversal pass on existing raw episode JSON')
-    p.add_argument('scene', type=int, help='Episode number (e.g. 2 → reads animation_episode_scenes_002.json)')
-    p.set_defaults(func=cmd_reverse_refine)
-
-    p = sub.add_parser('consistency', help='Run continuity enforcer')
-    p.add_argument('--dry-run', action=argparse.BooleanOptionalAction, default=True,
-                   help='Skip image regeneration (default: on); use --no-dry-run to render refs')
-    p.set_defaults(func=cmd_consistency)
 
     p = sub.add_parser('suno-prompt', help='Generate a Suno instrumental prompt for the current episode')
     p.add_argument('--output', default='suno_prompt.txt',

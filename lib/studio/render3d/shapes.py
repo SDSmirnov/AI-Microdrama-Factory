@@ -1123,10 +1123,23 @@ def _generic(obj, mats):
         _chamfer_box(obj, 'mass', mats, 'base', 0, 0, 0, sx, sy, sz, bevel=0.012)
 
 
+# Clear height under a raised floor people walk beneath (an attic landing over the hall): drawn on posts, no obstacle.
+HEADROOM_M = 2.2
+
+
 def _platform(obj, mats):
-    """A flat landing, stage or terrace: a solid slab with a deck inset and a front approach step."""
+    """A flat landing, stage or terrace: a solid slab with a deck inset and a front approach step. One higher than
+    HEADROOM_M is a floor above (an attic landing over the hall): a deck on corner posts, open underneath."""
     sx, sy, sz = obj['size_m']
     z0 = -sz / 2
+    if sz > HEADROOM_M:
+        deck, post = min(0.25, sz * 0.1), max(0.08, min(0.14, sx * 0.08, sy * 0.08))
+        _chamfer_box(obj, 'slab', mats, 'base', 0, 0, sz / 2 - deck / 2, sx, sy, deck, bevel=0.01)
+        _box(obj, 'deck', mats, 'light', 0, 0, sz / 2 - 0.006, max(0.05, sx * 0.94), max(0.05, sy * 0.94), 0.012)
+        for i, (ex, ey) in enumerate(((-1, -1), (1, -1), (-1, 1), (1, 1))):
+            _box(obj, f'post-{i}', mats, 'dark', ex * (sx - post) / 2, ey * (sy - post) / 2, -deck / 2,
+                 post, post, sz - deck)
+        return
     bevel = max(0.004, min(0.03, sz * 0.12, sx * 0.05, sy * 0.05))
 
     _chamfer_box(obj, 'slab', mats, 'base', 0, 0, 0, sx, sy, sz, bevel=bevel)
@@ -1204,6 +1217,20 @@ def _ladder(obj, mats):
     for side in (-1, 1):
         _box(obj, f'foot-{side}', mats, 'dark', side * (sx / 2 - rail_w / 2), 0, z0 + 0.02,
              rail_w * 1.2, rail_d * 1.1, 0.04)
+
+
+def _parapet(obj, mats):
+    """A solid low wall under a coping that overhangs it by 3 cm a side."""
+    sx, sy, sz = obj['size_m']
+    cap = max(0.04, min(0.12, sz * 0.1))
+    _box(obj, 'wall', mats, 'base', 0, 0, -cap / 2, sx, sy, sz - cap)
+    _box(obj, 'coping', mats, 'light', 0, 0, sz / 2 - cap / 2, sx, sy + 0.06, cap)
+
+
+def _pitched_roof(obj, mats):
+    """A gable: slopes rising from both long eaves to a ridge along its width."""
+    sx, sy, sz = obj['size_m']
+    _prism(obj, 'gable', mats, 'base', 0, 0, 0, sx, sy, sx, 0.0, sz)
 
 
 def _balustrade(obj, mats):
@@ -1563,6 +1590,8 @@ BUILDERS = {
     'platform': _platform,
     'ladder': _ladder,
     'balustrade': _balustrade,
+    'parapet': _parapet,
+    'pitched_roof': _pitched_roof,
     'balcony': _balcony,
     'tree': _tree,
     'hedge': _hedge,
@@ -1868,7 +1897,10 @@ def _build_room(spec):
     floor_mat = _make_material('room-floor', (0.48, 0.47, 0.44))
     wall = 0.06
     if spec.get('outdoor'):
-        _add_box('ground', (width / 2, depth / 2, -wall / 2), (width + 40, depth + 40, wall), floor_mat)
+        level = spec.get('station_level_m') or 0.0
+        _add_box('ground', (width / 2, depth / 2, -level - wall / 2), (width + 40, depth + 40, wall), floor_mat)
+        for i, mass in enumerate(spec.get('station_mass') or ()):
+            _add_box(f'station-mass-{i}', mass['center_m'], mass['size_m'], wall_mat)
         return
     _add_box('floor', (width / 2, depth / 2, -wall / 2), (width, depth, wall), floor_mat)
     _add_box('ceiling', (width / 2, depth / 2, height + wall / 2),

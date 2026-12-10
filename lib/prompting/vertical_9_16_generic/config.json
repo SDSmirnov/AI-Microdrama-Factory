@@ -13,8 +13,7 @@
   },
   "animation": {
     "enabled": true,
-    "keyframe_type": "start",
-    "reversal_pass": true
+    "keyframe_type": "start"
   },
   "slicing": {
     "enabled": true,
@@ -46,7 +45,7 @@
   "blocking": {
     "scale_frame_m": {
       "portrait": {"ECU": 0.14, "CU": 0.32, "MCU": 0.5, "MS": 0.8},
-      "landscape": {"ECU": 0.26, "CU": 0.6, "MCU": 1.0, "MS": 0.9}
+      "landscape": {"ECU": 0.26, "CU": 0.6, "MCU": 0.8, "MS": 1.05}
     }
   },
   "vertical": {

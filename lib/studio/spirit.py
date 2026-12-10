@@ -72,7 +72,7 @@ def write_spirit(text: str, llm: BaseLLM, out_dir: Path) -> dict[str, Path]:
     reply = llm.make_json(f'{_TASK}\n\n{source}', schema=SPIRIT_SCHEMA)
     missing = [k for k in GUIDES if not (reply or {}).get(k, '').strip()]
     if missing:
-        raise RuntimeError(f"spirit: the reply has no {', '.join(missing)} guide")
+        raise RuntimeError(f"spirit: the reply has no {', '.join(missing)} guide {reply}")
     out_dir.mkdir(parents=True, exist_ok=True)
     written = {}
     for reader, name in GUIDES.items():

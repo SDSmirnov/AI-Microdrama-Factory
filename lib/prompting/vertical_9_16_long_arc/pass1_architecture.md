@@ -40,6 +40,8 @@ RIGHT: `"Robert steps back 20cm and shakes his head while delivering the legal o
 - the `turn_panel` stub's `scale` is CU or ECU, to capture the turn
 - the final panel's `hook_type` and `motion_intent` show the outcome the logline names
 
+{{REVEAL_REACTION}}
+
 ---
 
 ## CLIP LENGTH — the ceiling and how to spend it

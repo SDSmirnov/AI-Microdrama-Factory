@@ -14,8 +14,7 @@
   },
   "animation": {
     "enabled": true,
-    "keyframe_type": "start",
-    "reversal_pass": true
+    "keyframe_type": "start"
   },
   "slicing": {
     "enabled": true,

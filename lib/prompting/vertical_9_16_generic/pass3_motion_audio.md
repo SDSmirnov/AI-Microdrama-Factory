@@ -4,28 +4,8 @@ Generate `motion_prompt`, `dialogue`, `voiceover`, `sound_design`, `duration`, a
 Input: `visual_start` + `visual_end` from Pass 2 and `motion_intent` + `motion_action` from Passes 1/1A.
 
 ## What to produce
-`motion_prompt`, `is_reversed`, `motion_prompt_reversed`, `dialogue`, `voiceover`, `voiceover_settings`,
+`motion_prompt`, `dialogue`, `voiceover`, `voiceover_settings`,
 `voiceover_timing`, `emotional_beat`, `hook_type` (refined), `transition_to_next`, `sound_design`, `caption`, `duration`
-
----
-
-## IS_REVERSED — DECISION RULE
-
-Only what the first frame shows is guaranteed to stay on-model (Veo and x.ai direct send no character references) — a character *entering* the frame mid-clip drifts from their reference. The only workaround is **reverse playback**: render the character *leaving*, then play the clip backwards.
-
-Set `is_reversed: true` for any panel where:
-- A character enters the scene, walks in, or appears from off-screen.
-- An object comes into view (door opens revealing someone, fog clears to show a figure, etc.).
-- Someone approaches the camera from a distance.
-- `visual_end` shows a presence that is **ABSENT** in `visual_start`.
-- A character's FACE is hidden at `visual_start` (back to camera, hood up, silhouette, turned away) and is **REVEALED** during the motion (turns around, removes hood, steps into light facing camera). Shoot the character turning AWAY (face → back), reverse so viewer sees the face reveal.
-
-When `is_reversed: true`:
-1. Write `visual_start` and `visual_end` in **normal chronological order** — start = before the action, end = after. The pipeline swaps them automatically before rendering.
-2. Write `motion_prompt` in normal chronological order (the pipeline generates `motion_prompt_reversed`).
-3. Leave `motion_prompt_reversed` as an **empty string**.
-
-When `is_reversed: false`: set `motion_prompt_reversed` to `""`.
 
 ---
 
@@ -33,7 +13,8 @@ When `is_reversed: false`: set `motion_prompt_reversed` to `""`.
 
 Describe what happens physically during the panel's clip using the MANDATORY FORMAT below. The clip runs for the panel's `duration` (up to {{VIDEO_MAX_SECONDS}} s).
 
-**JUST BEFORE ACTION LAW**: At 0s every in-frame actor MUST be in the pre-action pose from `visual_start`. The image model renders `visual_start` as the first frame — if motion_prompt opens mid-action, the rendered frame and the animation diverge. FORBIDDEN: "At 0s arm is already mid-swing", "At 0s she is already turning". EXCEPTION: `cold_open` P1 panels only.
+**JUST BEFORE ACTION LAW**: At 0s every in-frame actor MUST be in the pre-action pose from `visual_start`. The image model renders `visual_start` as the first frame — if motion_prompt opens mid-action, the rendered frame and the animation diverge. FORBIDDEN: "At 0s arm is already mid-swing", "At 0s she is already turning". EXCEPTION: `cold_open` P1 panels only. The motion performs the action `visual_start` winds up: the strike, shot or fall happens in the clip, not before it.
+{{JUST_BEFORE}}
 
 ### MANDATORY FORMAT
 
@@ -368,4 +349,3 @@ Set `transition_to_next` per panel:
 11. **INTER-CHARACTER ORIENTATION CHECK**: every visual_start ACTOR line with 2+ characters has a PROFILE slot with an enumerated token (`FRONTAL`, `3Q-FRONT`, `SIDE`, `3Q-REAR`, `BACK`) AND a GAZE_TARGET pointing to the other character or an anchor? Missing PROFILE token → HARD FAILURE. Also check: `FRONTAL` for a character whose GAZE_TARGET is another person at frame-left or frame-right → CONTRADICTION (FRONTAL means facing the lens, not another character), HARD FAILURE.
 12. **CU/ECU BACKGROUND EXCLUSION CHECK**: scan motion_prompt for timed actions attributed to characters with `in_frame=false` (those beyond ~1m at CU, anyone other than the subject at ECU). Any "In the background, [Character] does X" at CU/ECU scale → HARD FAILURE. Replace with "[Character] is off-frame." at end of prompt or remove entirely.
 12a. **ECU FRAME CHECK**: at `scale=ECU`, scan motion_prompt for any body part below the chin or a weight shift → HARD FAILURE (ECU FRAME LAW). Rewrite as head and face motion.
-13. **IS_REVERSED CHECK**: does `visual_end` contain any character or object that is ABSENT in `visual_start`? Does any character enter the frame, approach from a distance, or reveal their face (was hidden → now visible)? If YES and `is_reversed=false` → HARD FAILURE. Set `is_reversed=true` and verify `motion_prompt_reversed` is left as `""`.

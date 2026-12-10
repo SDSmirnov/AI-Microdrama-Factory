@@ -8,7 +8,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from lib.core import prompts as prompts_mod
-from lib.core.schemas import CHARACTER_SCHEMA, UPDATED_REF_SCHEMA
+from lib.core.schemas import CHARACTER_SCHEMA
 from lib.studio.bible_casting import ITEMS, unsourced_items
 
 STYLES = sorted(d.name for d in prompts_mod.PROMPTING_DIR.iterdir() if d.is_dir())
@@ -29,9 +29,8 @@ class PromptsListNoItems(unittest.TestCase):
                 self.assertNotRegex(prompts_mod.resolve_style_file(style, 'qa') or '', r'e\.g\. a specific ring')
 
     def test_carry_field_descriptions_name_no_item(self):
-        for schema in (CHARACTER_SCHEMA['items'], UPDATED_REF_SCHEMA):
-            desc = schema['properties']['video_visual_desc']['description']
-            self.assertIsNone(ITEM_WORD.search(desc), desc)
+        desc = CHARACTER_SCHEMA['items']['properties']['video_visual_desc']['description']
+        self.assertIsNone(ITEM_WORD.search(desc), desc)
 
 
 class UnsourcedItems(unittest.TestCase):

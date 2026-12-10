@@ -13,7 +13,7 @@ INPUT(Story.TXT) | OUTPUT(Movie.MP4)
 <img width="500" alt="02-view-casting-rooms" src="https://github.com/user-attachments/assets/f941a2bc-745b-4866-87fd-d48b485f9ed3" />
 <img width="500" alt="04-view-casting-variants" src="https://github.com/user-attachments/assets/071a3f10-6d42-4797-bec1-481cb24a0ac9" />
 
-## Demo "Digital Doppelganger" (9:16) & "Terracota Crab" (16:9)
+## Demo "Digital Doppelganger" (9:16), "Terracota Crab" (16:9), "Sniper" (16:9)
 
 
 https://github.com/user-attachments/assets/ced53825-0c5b-46dd-8854-505efd2720aa
@@ -21,6 +21,10 @@ https://github.com/user-attachments/assets/ced53825-0c5b-46dd-8854-505efd2720aa
 
 
 https://github.com/user-attachments/assets/fa2bb572-fdfe-4779-aed9-e3565eb43ae5
+
+
+
+https://github.com/user-attachments/assets/389e0c72-ecb1-4c3a-9d4d-cf7a53a0b96c
 
 
 
@@ -120,7 +124,6 @@ make detail-rooms NOVEL=s01e01.txt           # name furniture and positions in e
 make room-plan                               # floor plans (review ref_thriller/*.plan.png)
 make room-views                              # room and outdoor images, checked by QA
 make screenplay NOVEL=s01e01.txt             # scenes and panels
-make consistency DRY_RUN=1                   # align refs with scenes (without DRY_RUN=1 it re-renders PNGs)
 make refs NO_ROOMS=1                         # character, vehicle and object images
 make panel-by-panel-with-qa SCENE=all        # panel images with QA and refinement
 make animation PROVIDER=veo                  # clips (veo | grok | grok-openrouter)
@@ -135,7 +138,7 @@ Open the results in the web viewer: `make webserver` → http://localhost:5005/w
 | Target | What it runs |
 |--------|--------------|
 | `book` | `split-book` into `book-split/raw/` (once) → `logic-book` → `bible` → `logic-book LOGIC_BIBLE=1` (fix the bible's continuity conflicts) → `bible` |
-| `production` | `init` → `styles` (fresh project only) → `bible` → `casting` → `detail-rooms` → `room-plan` → `room-views` → `screenplay RESUME=1` → `consistency DRY_RUN=1` → `refs NO_ROOMS=1` → `panel-by-panel-with-qa SKIP_EXISTING=1` |
+| `production` | `init` → `styles` (fresh project only) → `bible` → `casting` → `detail-rooms` → `room-plan` → `room-views` → `screenplay RESUME=1` → `refs NO_ROOMS=1` → `panel-by-panel-with-qa SKIP_EXISTING=1` |
 | `draft-with-sketches` | same set-building as `production`, then `screenplay` → … → grid `storyboard` |
 
 A chain stops at the first failing step: for example, a room whose truth view fails QA stops it before the screenplay uses that room. `casting` uses the bible only when the novel's file name matches a bible chapter (`book-split/s01e001.txt` → `s01e001`); otherwise it warns and casts from the text alone. `make help` lists every target.
@@ -216,11 +219,9 @@ make bible AI_TEXT_LLM=openai-compat AI_TEXT_BASE_URL=http://localhost:11434/v1 
 
 **Screenplay**
 - `screenplay <novel> [--episodes-only] [--resume] [--allow-missing-anchors]` (without the flag it stops before any call when a room has no anchors)
-- `scenes [episode|all] [--resume] [--allow-missing-anchors]`, `reverse-refine <scene>`
-- `continuity-check [scene|all] [--strict]`
+- `scenes [episode|all] [--resume] [--allow-missing-anchors]`
 - `positions [scene|all] [--write]` (`--write` places scenes written with `--allow-missing-anchors` once their place has anchors)
 - `blocking-sketches [scene|all] [--dry-run] [--force] [--export DIR] [--blender CMD]` (alias `car-sketches`)
-- `consistency [--dry-run|--no-dry-run]`
 
 **Images**
 - `storyboard [scene|all] [panel|all]`, `rebuild-storyboard [scene|all]`

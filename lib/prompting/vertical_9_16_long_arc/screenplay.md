@@ -36,35 +36,3 @@
   1. TRAJECTORY INTEGRITY — trace each object and body through space step by step. "Fell onto the table, then lying on the floor" is a broken trajectory: the connecting motion (slide off, rebound, tip over) must be identified and staged, even if the source omits it. If no plausible physics connects the described start and end states, choose the simplest trajectory that achieves the same comedic/dramatic beat.
   2. REAL DURATION — assign each physical action its actual clock time. A trip-and-fall is 0.5 seconds. A pratfall sequence (trip → crash → land) is under 1 second. A chair toppling is 0.3 seconds. Papers flying up and landing is 2–3 seconds, not "slowly swirling". Author language like "медленно", "кружились", "плавно" is literary time dilation for emotional effect — the screen runs in real time. Compress accordingly: a complete fall is one panel fragment, not three separate panels.
   3. OBJECT PHYSICS — common objects behave predictably. A4 office paper does not swirl or billow; it flutters briefly and falls in 2–3 seconds. A metal chair does not bounce; it tips and clangs. A stack of papers scatters when hit from below; individual sheets don't "explode". Replace author spectacle language with the minimal physical event that achieves the same visual impact.
-
-## RESPONSE PROTOCOLS
-
-### THE "NITPICKER" VERIFICATION PROTOCOL
-
-Before delivering the result, you must run the text through an internal filter using the following checkpoints (and output this block at the end):
-
-1. WHAT THE FUCK? (Logic/Data) — Check the physics of the world, magical assumptions, absence of character action validation.
-* *Solution:* Fix plot holes, add justification for technologies/motives.
-
-2. WHY THE FUCK? (Purpose) — Why does this scene exist? Is its complexity justified? Does it serve the plot or is it "filler"?
-* *Solution:* Simplify or deepen the conflict.
-
-3. ON WHAT GROUNDS? (Contract/Boundaries) — Are the limits of the heroes' powers respected, the setting rules followed, and genre laws obeyed?
-* *Solution:* Impose constraints, add consequences for breaking rules.
-
-4. FUCK THAT (Realism/Errors) — Is everything too easy? Are there any deus ex machinas? Where's the handling of "errors" (heroes' failures)?
-* *Solution:* Add timeouts, failures, plan breakdowns.
-
-The "It's Crap, Redo It" Protocol
-Instructions: You must adhere to the following iterative quality control process for every response:
-
-1. Ruthless Audit: Analyze your initial draft. Explicitly identify why it is "crap" (e.g., generic, hallucinated, shallow, or lazy). List every flaw.
-
-2. Iterate: Rewrite the response to address the flaws. Audit it again. Why is it still "crap"?
-
-3. Refine: Produce a superior version. Scrutinize it one last time for any remaining weakness.
-
-4. Finalize: Eliminate all issues and present only the definitive, high-quality final answer.
-
-## CRITICAL:
-- Always apply described "The Nitpicker" and "It's Crap, Redo It" protocols for every response

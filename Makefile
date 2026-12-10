@@ -48,8 +48,8 @@ NARRATIVE      ?=
 INDEX          ?=
 AR             ?= 16:9
 
-.PHONY: help init workdirs styles spirit book logic-book bible casting detail-rooms refs room-plan car-sketches blocking-sketches positions continuity-check room-views screenplay scenes reverse-refine consistency storyboard rebuild-storyboard sheets-sketch-background-render animation \
-        autocut imgedit tts voiceover dub duck summary split-book panel-by-panel-with-qa extra-panel suno-prompt logic draft-with-sketches production full-frame quick-and-dirty-play symlink-lib \
+.PHONY: help init workdirs styles spirit book logic-book bible casting detail-rooms refs room-plan car-sketches blocking-sketches positions room-views screenplay scenes storyboard rebuild-storyboard sheets-sketch-background-render animation \
+        autocut imgedit tts voiceover dub duck summary split-book panel-by-panel-with-qa extra-panel suno-prompt llm-stats logic draft-with-sketches production full-frame quick-and-dirty-play symlink-lib \
         srt dynamic-subtitles dynamic-subtitles-overlay webserver lint test test-fast test-cov
 
 help:  ## Show this help
@@ -109,20 +109,11 @@ logic-book:  ## Book mode: BOOK_RAW episodes → BOOK_OUT prose + BOOK_OUT/appen
 logic:  ## Fix logic/physics/space bugs and generate scene prerequisites appendix (NOVEL=file.txt)
 	python cli.py --llm $(LLM) logic $(NOVEL) $(if $(OUTPUT),--output $(OUTPUT),) $(if $(WORKERS),--workers $(WORKERS),)
 
-screenplay:  ## Run full screenplay + scene keyframe pipeline (EPISODES_ONLY=true → stop after animation_episodes.json; RESUME=1 → skip finished phases; ALLOW_MISSING_ANCHORS=1 → do not exit 2 on places without anchors)
-	python cli.py --llm $(LLM) --style $(STYLE) screenplay $(NOVEL) $(if $(filter true,$(EPISODES_ONLY)),--episodes-only,) $(if $(RESUME),--resume,) $(if $(ALLOW_MISSING_ANCHORS),--allow-missing-anchors,)
+screenplay:  ## Run full screenplay + scene keyframe pipeline (EPISODES_ONLY=true → stop after animation_episodes.json; RESUME=1 → skip finished phases; ALLOW_MISSING_ANCHORS=1 → do not exit 2 on places without anchors; NO_REVIEW=1 → skip the script critic and editor)
+	python cli.py --llm $(LLM) --style $(STYLE) screenplay $(NOVEL) $(if $(filter true,$(EPISODES_ONLY)),--episodes-only,) $(if $(RESUME),--resume,) $(if $(ALLOW_MISSING_ANCHORS),--allow-missing-anchors,) $(if $(NO_REVIEW),--no-review,)
 
 scenes:  ## Generate keyframes for episode SCENE (or all)
 	python cli.py --llm $(LLM) --style $(STYLE) scenes $(SCENE) $(if $(ALLOW_MISSING_ANCHORS),--allow-missing-anchors,)
-
-reverse-refine:  ## Refinement + reversal pass on existing raw episode JSON (SCENE=N required)
-	python cli.py --llm $(LLM) --style $(STYLE) reverse-refine $(SCENE)
-
-continuity-check:  ## Story ledger check: unexplained moves/seat swaps/wardrobe changes (SCENE=N|all [STRICT=1])
-	python cli.py --llm $(LLM) --style $(STYLE) continuity-check $(SCENE) $(if $(STRICT),--strict,)
-
-consistency:  ## Continuity enforcer: enrich ref JSONs + align scene prompts (Room views untouched); DRY_RUN=1 → no PNG renders (follow with make refs)
-	python cli.py --llm $(LLM) --style $(STYLE) consistency $(if $(DRY_RUN),--dry-run,--no-dry-run)
 
 storyboard:  ## Render scene grid images or individual panels
 	python cli.py --llm $(LLM) --style $(STYLE) storyboard $(SCENE) $(PANEL)
@@ -181,6 +172,9 @@ summary:  ## Generate chapter_summary.txt context for the next chapter
 suno-prompt:  ## Generate Suno instrumental prompt from animation_episodes.json → suno_prompt.txt
 	python cli.py --llm $(LLM) suno-prompt
 
+llm-stats:  ## Totals per model from the LLM trace: calls, errors, seconds, tokens, cost (TRACE=path, default AI_LLM_TRACE)
+	python -m lib.llm.trace $(TRACE)
+
 split-book:  ## Split BOOK into filmable 3-POV episode chunks → BOOK_OUT/s0SeNNN.txt (BOOK=file STYLE=... SEASON=N)
 	python cli.py --llm $(LLM) --style $(STYLE) split-book $(BOOK) --output-dir $(SPLIT_OUT) --season $(SEASON)
 
@@ -217,8 +211,8 @@ panel-by-panel-with-qa:  ## Render panels one-by-one with inline QA+refine (SCEN
 
 # styles overwrites custom_prompts/, so it runs only on a fresh project. room-views renders and anchors rooms
 # and outdoor locations before the screenplay (it reads their anchors) but only their truth views; the derived
-# views the panels name are detailed and rendered after it; the other refs render after consistency.
-production:  ## init → styles → spirit → bible → casting → detail-rooms → room-plan → room-views (truth) → screenplay → room-views (used) → consistency → refs → panel-by-panel QA
+# views the panels name are detailed and rendered after it; the other refs render after them.
+production:  ## init → styles → spirit → bible → casting → detail-rooms → room-plan → room-views (truth) → screenplay → room-views (used) → refs → panel-by-panel QA
 	$(MAKE) init
 	@[ -f custom_prompts/style.md ] || $(MAKE) styles
 	@[ -f custom_prompts/archivist_guide.md ] || $(MAKE) spirit
@@ -230,7 +224,6 @@ production:  ## init → styles → spirit → bible → casting → detail-room
 	$(MAKE) screenplay RESUME=1
 	$(MAKE) detail-rooms VIEWS=used
 	$(MAKE) room-views VIEWS=used
-	$(MAKE) consistency DRY_RUN=1
 	$(MAKE) refs NO_ROOMS=1
 	$(MAKE) panel-by-panel-with-qa SCENE=all SKIP_EXISTING=1
 

@@ -2,7 +2,7 @@
 import re
 from collections.abc import Callable
 
-from lib.core.prompts import CAR_SEATED, DIALOGUE_WORDS, dialogue_words, video_max_seconds
+from lib.core.prompts import CAR_SEATED, DIALOGUE_WORDS, captions_on, dialogue_words, video_max_seconds
 from lib.core.utils import speaker_lines
 from lib.studio.ledger import Issue, area_of, environment_kind, scene_places
 
@@ -35,9 +35,14 @@ _CHEST_TOKEN = re.compile(r'chest->\[?[^,\]\s]*\]?', re.I)  # ACTOR line orienta
 # 'lips part 3 mm' (Lincor S1, every panel): the video model renders no millimetre; a lens, film or calibre is no move
 _MILLIMETRES = re.compile(r'\b\d+(?:[.,]\d+)?\s?mm\b(?!\s*(?:lens|prime|focal|equivalent|film|pistol|handgun|gun|rifle'
                           r'|round|bullet|shell|cartridge|calib(?:er|re)))', re.I)
-# a parallel_action stays in place: moves belong to motion_action and the ledger
-_MOVE = re.compile(rf'{_POSTURE.pattern}|\b(?:walk|step|stride|cross|run|approach|enter|exit|leave|go)(?:s|es|ing)?\b'
-                   r'|\b(?:stands|stood|rises|rose|gets\s+up|lies)\b', re.I)
+# a parallel_action holds its place ('stands braced' is no move)...
+_MOVE = re.compile(r'\b(?:(?:sit|sits|sat|stand|stands|stood|kneel|kneels|knelt|crouch|crouches|lie|lies|lay)\s+(?:up|down)'
+                   r'|rises|rose|gets\s+up|(?:walk|step|stride|cross|run|approach|enter|exit|leave|go)(?:s|es|ing)?)\b(?!-)',
+                   re.I)
+# ...but is never still: the video model invents a move for a still figure (PASSIVE MOTION LAW)
+_STILL = re.compile(r'\b(?:motionless|stock-still|(?:stands?|stood|sits?|sat|stays?|holds?|remains?)\s+(?:\w+\s+)?still|frozen|unmoving'
+                    r'|immobile|statues?)\b'
+                    r'|^\s*(?:watch|listen|look|stare|gaz)\w*\b(?!.*(?:,|\band\b|\bwhile\b))', re.I)
 # what a close shot cannot show: the video model pulls back or cuts to show it (Doppelganger S1: P6 cut to a palm on
 # the tablet 'below lower frame-edge', P9 pulled back to rubbing palms) — entering from below is fine
 _BELOW_FRAME = re.compile(r'(?<!from )\b(?:below|beneath|under)\s+(?:the\s+)?(?:lower\s+|bottom\s+)?(?:frame(?:[- ]edge)?|crop'
@@ -123,7 +128,7 @@ def twist_issues(text: str, names: set[str], scene_id, idx, where: str) -> list[
 
 def state_issues(p1a: dict | None, scene_id) -> list[Issue]:
     """Pass 1A: a parallel_action that moves or changes posture where neither its own nor the panel's motion_action
-    (naming it) moves that entity; a seated car occupant's pose or motion twisting their body (CAR_SEATED)."""
+    (naming it) moves that entity, or an actor's that is still or only looks; a seated car occupant's pose or motion twisting their body (CAR_SEATED)."""
     issues = []
     for p in (p1a or {}).get('panels', []):
         state, action = p.get('state') or {}, p.get('motion_action') or ''
@@ -137,6 +142,10 @@ def state_issues(p1a: dict | None, scene_id) -> list[Issue]:
                     _MOVE.search(e.get('motion_action') or '') or name and name in action and _MOVE.search(action)):
                 issues.append(Issue(scene_id, p.get('panel_index'), name, f"parallel_action moves {verbs}: it stays "
                                     "in place; put the move in motion_action or drop it"))
+        issues += [Issue(scene_id, p.get('panel_index'), a.get('name') or '', f"parallel_action {words} is still: the "
+                         "video model invents a move for a still figure; give one small action in place (grip "
+                         "tightens, weight shifts, head turns)")
+                   for a in state.get('actors') or [] if (words := _found(_STILL, a.get('parallel_action') or ''))]
     return issues
 
 
@@ -199,10 +208,80 @@ def architecture_issues(p1: dict | None, scene_id) -> list[Issue]:
          for p in panels if _setup(p)[0] in ('CU', 'ECU') and _move(p) in _CLOSE_MOVES]
 
 
+def count_issues(result: dict | None, count: int, scene_id) -> list[Issue]:
+    n = len((result or {}).get('panels') or [])
+    return [Issue(scene_id, 'scene', '', f"{n} panels: write exactly {count}")] if n != count else []
+
+
 def configure(config: dict | None) -> None:
-    """Apply the style's dialogue.max_words_per_line, the cap its prompts state ({{DIALOGUE_WORDS}})."""
-    global DIALOGUE_WORDS
-    DIALOGUE_WORDS = dialogue_words(config)
+    """Apply the style's dialogue.max_words_per_line ({{DIALOGUE_WORDS}}) and captions ({{REVEAL_REACTION}})."""
+    global DIALOGUE_WORDS, CAPTIONS
+    DIALOGUE_WORDS, CAPTIONS = dialogue_words(config), captions_on(config)
+
+
+CAPTIONS = True
+_CLOSE = frozenset({'CU', 'ECU', 'MCU'})
+
+
+def _reveals(p1: dict | None) -> list[tuple[dict, dict | None]]:
+    panels = sorted((p1 or {}).get('panels', []), key=lambda p: p.get('panel_index', 0))
+    return [(p, nxt) for p, nxt in zip(panels, [*panels[1:], None])
+            if 'revelation' in {part.strip().lower() for part in (p.get('hook_type') or '').split('/')}]
+
+
+def _face_of(panel: dict | None, person: Callable[[str], str | None], revealed: str | None) -> bool:
+    if not panel:
+        return False
+    scale, _, target = _setup(panel)
+    return (scale or panel.get('scale')) in _CLOSE and (who := person(target or '')) is not None and who != revealed
+
+
+def reveal_issues(p1: dict | None, scene_id, person: Callable[[str], str | None]) -> list[Issue]:
+    """Pass 1: a revelation neither framed on nor followed by the recogniser's face (Sniper S4). `person` maps a
+    focus target to its character ref, None for a thing."""
+    issues = []
+    for p, nxt in _reveals(p1):
+        focus = (p.get('drama_requirements') or {}).get('focus_priority') or {}
+        target, watcher = person(focus.get('primary_target') or ''), person(focus.get('secondary_target') or '')
+        revealed = target if watcher and watcher != target else None
+        if not (_face_of(p, person, revealed) or _face_of(nxt, person, revealed)):
+            issues.append(Issue(scene_id, p.get('panel_index'), '', f"revelation of {focus.get('primary_target')!r} with "
+                                f"no reaction: make the next panel (add one after the last) a CU, ECU or MCU whose primary_target is "
+                                f"{watcher or 'the person who recognises it'}"))
+    return issues
+
+
+def reveal_speech_issues(p3: dict | None, p1: dict | None, scene_id) -> list[Issue]:
+    """Pass 3, captions off: a revelation whose panel and the next are silent (Sniper S4)."""
+    if CAPTIONS:
+        return []
+    said = {p.get('panel_index') for p in (p3 or {}).get('panels', [])
+            if (p.get('dialogue') or '').strip() or (p.get('voiceover') or '').strip()}
+    return [Issue(scene_id, p.get('panel_index'), '', "a revelation with no captions and no line: give this panel or "
+                                                      "the reaction after it one line of voiceover or dialogue that "
+                                                      "names what is recognised")
+            for p, nxt in _reveals(p1) if not {p.get('panel_index'), (nxt or {}).get('panel_index')} & said]
+
+
+_PATH = re.compile(r'(?<!from )\b(?i:to|into|onto|across|through|past)\s+(?:the\s+)?\[([a-z0-9-]+)\]')
+_ANCHOR_ID = r'\[?([a-z0-9]+(?:-[a-z0-9]+)+)\b'
+_CAMERA_AT = re.compile(r'\b(?i:at|near|by|from|beside|behind|inside|on|in)\s+(?:the\s+)?' + _ANCHOR_ID)
+
+
+def lens_issues(panels: list[dict], scene_id) -> list[Issue]:
+    """Pass 1B: a motion_action to or across the camera's anchor runs into the lens (Sniper S2P3)."""
+    issues = []
+    for p in panels:
+        camera = (p.get('camera_position') or '').strip()
+        if not (at := _CAMERA_AT.search(camera) or re.match(_ANCHOR_ID, camera)):
+            continue
+        actions = [p.get('motion_action') or '', *(a.get('motion_action') or ''
+                                                   for a in (p.get('state') or {}).get('actors') or [])]
+        if at[1] in {a for text in actions for a in _PATH.findall(text)}:
+            issues.append(Issue(scene_id, p.get('panel_index'), '', f"motion_action moves to [{at[1]}], where "
+                                f"camera_position stands the camera: the mover runs into the lens; stand the camera "
+                                "where it sees the move pass or go away (behind the mover, beside the path)"))
+    return issues
 
 
 def speech_issues(panel: dict, scene_id, out_of_frame: set[str],

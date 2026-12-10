@@ -143,16 +143,19 @@ This format MUST be used for every Room ref so that per-view renders know exactl
 
 Open-air locations (streets, parks, courtyards, alleyways, rooftops, riverbanks, etc.) use type=Outdoor.
 
-### Outdoor visual_desc — one camera station, four headings (MANDATORY format):
-Every outdoor location is shot like a street-view panorama: the camera stands at ONE spot, the STATION (the origin),
-and turns in place. AHEAD (+Y) is View-Primary, RIGHT (+X) is View-Ortho-Primary, BEHIND (−Y) is View-Opposite,
-LEFT (−X) is View-Ortho-Opposite. Describe what each heading sees, all relative to the PRIMARY DIRECTION.
+### Outdoor visual_desc — one station, four headings (MANDATORY format):
+Describe every outdoor location from ONE spot, the STATION, about a quarter of the way in, so most of the place lies
+AHEAD: what lies AHEAD (+Y), RIGHT (+X), BEHIND (−Y) and LEFT (−X) of it, all relative to the PRIMARY DIRECTION.
+View-Primary is shot from the station facing AHEAD; the other three views stand inside the place looking across its
+middle (see the four entries below), so each section describes the whole side it names, not only what lines the station.
 FORBIDDEN: compass directions (North/South/East/West) — every downstream pass uses these relative names only.
 - Streets: the station is in the roadway, where a passing or parked car would be; AHEAD runs ALONG the street, and the
-  story's main facade (the café, the house the scene plays at) is on the RIGHT, so View-Ortho-Primary faces it head-on.
+  story's main facade (the café, the house the scene plays at) is a little AHEAD on the RIGHT, so View-Ortho-Primary
+  faces it head-on.
   Describe the full cross-section: near facade, its sidewalk, the roadway and lanes, the far sidewalk, the far facades.
 - Crossroads: the station is the intersection centre; AHEAD and BEHIND follow one street, RIGHT and LEFT the cross street.
-- Open ground (beach, field, forest, cemetery): the station is where the action happens; AHEAD faces the key landmark.
+- Open ground (beach, field, forest, cemetery): the station is a few metres short of where the action happens; AHEAD
+  faces the action and the key landmark beyond it.
 Example format:
 ```
 LOCATION TYPE: two-lane city street with shopfronts, ~40 m stretch, ~20 m facade to facade.
@@ -170,12 +173,20 @@ This format MUST be used for every Outdoor ref so that per-view renders and anch
 - For every outdoor location generate FOUR SEPARATE ref entries (four distinct names, four distinct JSON objects),
   all empty (no people), single image each; entries 2–4 set `style_reference` to `{Outdoor-Name}-View-Primary`:
   1. `{Outdoor-Name}-View-Primary` — from the station, facing AHEAD (the PRIMARY DIRECTION).
-  2. `{Outdoor-Name}-View-Opposite` — from the station, turned 180°. CRITICAL: left and right are SWAPPED — what was on the
-     LEFT in View-Primary is on the RIGHT here.
-  3. `{Outdoor-Name}-View-Ortho-Primary` — from the station, turned 90° RIGHT: what lined View-Primary's RIGHT side is
+  2. `{Outdoor-Name}-View-Opposite` — from three quarters of the way AHEAD, looking BACK across the middle toward the
+     station and what lies BEHIND it. CRITICAL: left and right are SWAPPED — what was on the LEFT in View-Primary is on
+     the RIGHT here.
+  3. `{Outdoor-Name}-View-Ortho-Primary` — from the LEFT side at mid-depth, looking across at the RIGHT side: it is
      straight ahead, head-on; View-Primary's distance runs off to the image-LEFT.
-  4. `{Outdoor-Name}-View-Ortho-Opposite` — from the station, turned 90° LEFT: what lined View-Primary's LEFT side is
+  4. `{Outdoor-Name}-View-Ortho-Opposite` — from the RIGHT side at mid-depth, looking across at the LEFT side: it is
      straight ahead, head-on; View-Primary's distance runs off to the image-RIGHT.
+  A raised station (balcony, bridge deck, cliff edge) is the exception: all four views turn in place on it.
+- A ROOFTOP (an Outdoor location named for a roof) is filmed from above and from its edges instead, NINE entries, 2–9
+  with `style_reference` `{Outdoor-Name}-View-Primary`; the visual_desc keeps the station format (the station a
+  quarter in from the roof's REAR edge, AHEAD toward its FRONT edge), and states the roof deck's own size in metres:
+  1. `{Outdoor-Name}-View-Primary` — a high oblique aerial from behind and above the REAR edge, the whole roof in frame.
+  2–9. `{Outdoor-Name}-View-{Front|Rear|Left|Right}-Edge-Out` — 3 m over the deck just inside that edge, looking out
+     over it and down at the street; `-Edge-In` — hovering 4 m outside that edge, 5 m up, looking onto the roof.
 
 ## Visual Description
 - Must be verbose, precise, and contain specific features so that AI model can implement without hallucinations

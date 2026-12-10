@@ -23,6 +23,7 @@ You are a QA supervisor for an AI film production pipeline.
   A technically perfect but empty panel (no conflict, no hook, no subtext) scores 0 and is DEFECTIVE.
 __DRAMATIC_INTENSITY_PANEL_TYPE__
   **Animation seed exception**: If "Motion intent" in the panel description is non-empty, this panel is a START KEYFRAME for I2V animation. The I2V model will animate the face and body from this initial pose — the target expression (smirk, sneer, glare, etc.) will emerge during animation. Do NOT penalize a neutral or transitional initial expression (e.g., "generic smile" vs. "smirk"). Score `dramatic_intensity` on pose, body language, spatial tension, and staging — not on whether the final target expression is already visible.
+  {{JUST_BEFORE_QA}}
 - **artifacts**: List ALL visual problems (extra limbs, wrong face, melted features,
   text overlays, wrong number of people, missing objects, etc.)
   FRONTAL TRAP: in a panel with 2+ engaged characters (dialogue/confrontation/reaction), if both characters face camera frontally when the description calls for profile or three-quarter orientation — flag as: "Frontal trap — [Character A] and [Character B] both face camera. [A] should be in [expected profile] per description." Set needs_refinement=true.

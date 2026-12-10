@@ -91,7 +91,7 @@ class RoomViewAspectTests(unittest.TestCase):
         llm, img = self.QAStub(), self._image((48, 27))
         critic.analyze_room_view(llm=llm, view_img=img, source_views=[('View-Primary', img)],
                                  view_suffix='View-Ortho-Opposite', visual_desc='Street.', sketch_img=img)
-        self.assertIn('same camera station as View-Primary', llm.prompt)
+        self.assertIn('from its own camera', llm.prompt)
         self.assertIn('Facades: material', llm.prompt)
         self.assertNotIn('Wall views are cut', llm.prompt)
         self.assertNotIn('Ceiling:', llm.prompt)

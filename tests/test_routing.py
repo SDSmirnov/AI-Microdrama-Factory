@@ -62,6 +62,8 @@ _TINY_PNG = bytes.fromhex(
 class _FakeResponse:
     """Minimal requests.Response stand-in."""
 
+    status_code = 200
+
     def __init__(self, payload):
         self._payload = payload
 

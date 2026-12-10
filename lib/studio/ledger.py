@@ -3,12 +3,16 @@
 The LLM decides what changes; this module flags what changed without a reason.
 A place is an area (location ref without its view suffix), a vehicle seat and/or a [room-anchor].
 """
+import logging
 import math
 import re
 from dataclasses import dataclass
 
 from lib.core.utils import VIEW_SUFFIX, detour
 from lib.studio.vehicle_geometry import SEATS, infer_seat, vehicle_kind
+
+logger = logging.getLogger(__name__)
+_WARNED_RAISED: set[str] = set()
 
 _CABIN = (*SEATS, 'cargo', 'trunk', 'outside')
 
@@ -83,13 +87,18 @@ def panel_place(panel: dict, scene: dict | None = None) -> str:
 
 
 def location_anchors(location_ref: str, lookup) -> dict | None:
-    """anchor_points shared by every view of the location (rooms: entrance view, outdoor: primary view)."""
+    """anchor_points shared by every view of the location (rooms: entrance view, outdoor: primary view), rebased."""
+    from lib.studio.room_geometry import raised_name, rebased
     base = area_of(location_ref)
     for suffix in ('-View-From-Entrance', '-View-Primary'):
         info = lookup(f'{base}{suffix}') or {}
         anchors = info.get('anchor_points')
         if anchors and _room_m(anchors):
-            return anchors
+            if base not in _WARNED_RAISED and raised_name(base, anchors):
+                _WARNED_RAISED.add(base)
+                logger.warning(f'  ⚠️  {base}: raised station without station_level_m, drawn level with the ground; '
+                               f're-run room-plan ROOMS={base} FORCE=1')
+            return rebased(anchors)
     return None
 
 

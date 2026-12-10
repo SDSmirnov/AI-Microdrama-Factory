@@ -11,7 +11,7 @@ from lib.core.utils import atomic_write, ref_jsons, safe_name
 from lib.llm.base import BaseLLM
 from lib.studio.artist.anchor_prompt import _anchor_visibility_block, _load_entrance_anchor_points
 from lib.studio.artist.view_catalog import (
-    _OUTDOOR_VIEWS, _ROOM_VIEWS, _VIEW_RENDER_CONSISTENCY, _X_AXIS_VIEWS, _Y_AXIS_VIEWS,
+    _OUTDOOR_VIEWS, _ROOFTOP_VIEWS, _ROOM_VIEWS, _VIEW_RENDER_CONSISTENCY, _X_AXIS_VIEWS, _Y_AXIS_VIEWS, rooftop,
 )
 from lib.studio.artist.view_geometry import OUTDOOR_ASPECT, _parse_room_dims, _view_aspect_ratio
 from lib.studio.room_geometry import behind_camera_rule, resolve_room_height_m, WALL_INSET_M
@@ -38,7 +38,7 @@ def _render_single_ref(char: dict, config: dict, project: Project, llm: BaseLLM,
     logger.info(f"  🎬 Rendering reference: {name}")
 
     view_suffix = next(
-        (s for s, _ in _ROOM_VIEWS + _OUTDOOR_VIEWS if name.endswith(f'-{s}')),
+        (s for s, _ in _ROOM_VIEWS + _OUTDOOR_VIEWS + _ROOFTOP_VIEWS if name.endswith(f'-{s}')),
         None,
     )
 
@@ -51,6 +51,7 @@ def _render_single_ref(char: dict, config: dict, project: Project, llm: BaseLLM,
     style_ref = char.get('style_reference', '')
     is_room = ref_type.lower() == 'room' and bool(view_suffix)
     is_outdoor_view = ref_type.lower() == 'outdoor' and bool(view_suffix)
+    aerial = is_outdoor_view and view_suffix == 'View-Primary' and rooftop(name)  # no station: from above
 
     if is_room:
         # Room views have an explicit truth hierarchy:
@@ -120,6 +121,13 @@ def _render_single_ref(char: dict, config: dict, project: Project, llm: BaseLLM,
                 refs.append(
                     f"↑ Visual style reference for \"{style_ref}\" — match this aesthetic.\n"
                 )
+    elif aerial and (sketch_png := project.ref_dir / f"{safe_name(name)}.sketch.png").exists():
+        img = Image.open(sketch_png)  # an anchored rooftop's aerial: the roof's size and layout from its anchors
+        opened_imgs.append(img)
+        refs += [img, "IMAGE 1 — PLAN SKETCH of this exact camera: the roof from its anchors. Match camera angle, "
+                      "lens, perspective, the roof's size and every object's position, footprint and height; ignore "
+                      "its lines and flat colours.\n"]
+        plan_sketch = True
     elif style_ref and style_ref != name:
         sketch_png = project.ref_dir / f"{safe_name(name)}.sketch.png"
         if ref_type.lower() == 'outdoor' and sketch_png.exists():  # derived outdoor views: geometry from the sketch
@@ -195,7 +203,7 @@ def _render_single_ref(char: dict, config: dict, project: Project, llm: BaseLLM,
             camera_inset_m=WALL_INSET_M if ref_type.lower() == 'room' else 0.0,
             room_height_m=room_height,
         )
-        if anchor_points and view_suffix else ''
+        if anchor_points and view_suffix and not aerial else ''  # the station's visibility; the aerial sees it all
     )
 
     if is_room or is_outdoor_view:
@@ -265,13 +273,16 @@ def _render_single_ref(char: dict, config: dict, project: Project, llm: BaseLLM,
             f"CINEMATIC LOCATION REFERENCE: {name}. "
             f"{render_desc}. "
             f"{anchor_block}"
-            + ("Location-scout photograph from eye height, empty — no people, no moving traffic. "
+            + ("GEOMETRY CONTRACT: the attached sketch is the roof's plan seen from this camera; the roof deck, "
+               "its parapets and every object stand exactly where and as large as it draws them. " if plan_sketch else '')
+            + (f"Location-scout photograph from {'the elevated camera described' if rooftop(name) else 'eye height'}, "
+               "empty — no people, no moving traffic. "
                if char.get('ground') is not False else  # open sky, space or water: nothing to stand on
                "Background plate of the open expanse itself, seen from where the action floats: nothing underfoot at "
                "the camera, distant ground only as described; empty — no people, no craft. ")
             + "SINGLE IMAGE, single camera angle. "
             "DO NOT invent buildings, landmarks or street furniture not described above. "
-            f"{behind_camera_rule(view_suffix)} {NO_LABEL_TEXT} "
+            f"{'' if aerial else behind_camera_rule(view_suffix)} {NO_LABEL_TEXT} "
             f"{_VIEW_RENDER_CONSISTENCY.get(view_suffix, '') if refs and not style_anchor else ''}"
         )
     else:

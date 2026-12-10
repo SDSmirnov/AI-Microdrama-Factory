@@ -46,15 +46,13 @@ class Harness(unittest.TestCase):
                  "motion_intent": "The Groom waits.", "motion_prompt": "",
                  "visual_start": "MS 35mm eye-level cam@[doors]",
                  "visual_disposition": "Groom stands on [top-step]",
-                 "dialogue": "Groom: You came.", "voiceover": "",
-                 "is_reversed": False},
+                 "dialogue": "Groom: You came.", "voiceover": ""},
                 {"panel_index": 2, "duration": 4,
                  "location_references": ["Hall-View-From-Entrance"],
                  "references": [], "state": {"actors": []},
                  "motion_intent": "The Reporter enters.", "motion_prompt": "",
                  "visual_start": "CU 50mm eye-level cam@[doors]",
-                 "visual_disposition": "", "dialogue": "", "voiceover": "",
-                 "is_reversed": False},
+                 "visual_disposition": "", "dialogue": "", "voiceover": ""},
             ],
         }
         self.panels_dir.mkdir(parents=True)

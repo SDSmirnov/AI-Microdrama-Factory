@@ -56,7 +56,6 @@ class Harness(unittest.TestCase):
                 "lights_and_camera": "handheld eye-level",
                 "dialogue": "Groom: You came.",
                 "voiceover": "",
-                "is_reversed": False,
             }],
         }]}
         self.metadata_path = self.root / "animation_metadata.json"
@@ -213,14 +212,6 @@ class WireUpTests(Harness):
 
     def test_end_frame_default_off(self):
         (self.panels_dir / "001_01_end.png").write_bytes(b"PNGend")
-        self.animator().run_all(self.metadata_path, self.panels_dir, self.out_dir)
-        self.assertIsNone(self.llm.calls[0]["last_frame"])
-
-    def test_reversed_panel_skips_pin_until_probe(self):
-        (self.panels_dir / "001_01_end.png").write_bytes(b"PNGend")
-        self.metadata["scenes"][0]["panels"][0]["is_reversed"] = True
-        self.metadata_path.write_text(json.dumps(self.metadata))
-        os.environ["AI_OPENROUTER_LAST_FRAME"] = "1"
         self.animator().run_all(self.metadata_path, self.panels_dir, self.out_dir)
         self.assertIsNone(self.llm.calls[0]["last_frame"])
 

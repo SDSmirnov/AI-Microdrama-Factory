@@ -7,10 +7,11 @@ from PIL import Image
 
 from lib.core.project import Project
 from lib.core.schemas import ANCHOR_SCHEMA
-from lib.core.utils import safe_name
+from lib.core.utils import rooftop, safe_name
 from lib.llm.base import BaseLLM
 from lib.studio import vehicle_templates
 from lib.studio.artist.catalog import load_character_refs
+from lib.studio.room_geometry import level_check
 
 logger = logging.getLogger(__name__)
 
@@ -143,6 +144,15 @@ def _generate_room_anchors(ref: dict, llm: BaseLLM, png_path=None, png_path_reve
         return {}
 
 
+# A rooftop's View-Primary is an aerial (view_catalog._ROOFTOP_VIEWS), not shot from the station it asks for.
+_AERIAL_NOTE = (
+    "\nROOFTOP: View-Primary is a high oblique from behind and above the roof's rear edge, looking down across the "
+    "roof toward the front edge, not a shot from the station. The station is still the spot on the roof deck a "
+    "quarter in from its rear edge, facing the front edge (+Y); measure the roof deck, its parapets and fittings from "
+    "the image, the street and facades around it from the description. Mark the roof as raised: station_level_m is "
+    "its height over the street.\n")
+
+
 def _generate_outdoor_anchors(ref: dict, llm: BaseLLM, png_path=None, png_path_reverse=None) -> dict:
     """Call LLM to derive anchor_points from a View-Primary outdoor ref.
 
@@ -182,22 +192,30 @@ def _generate_outdoor_anchors(ref: dict, llm: BaseLLM, png_path=None, png_path_r
         f"coordinate anchor system for use by a cinematography AI.\n\n"
         f"Location reference: {name}\n"
         f"Camera view: View-Primary (camera faces the primary direction as defined in the layout)."
-        f"{image_note}\n"
+        f"{image_note}{_AERIAL_NOTE if rooftop(name) else ''}\n"
         f"VISUAL DESCRIPTION:\n{desc}\n\n"
         f"INSTRUCTIONS:\n"
-        f"1. COORDINATE SYSTEM — every outdoor view is shot from ONE camera STATION, turning in place: "
-        f"View-Primary faces +Y (ahead), View-Ortho-Primary +X (right), View-Opposite -Y (behind), "
-        f"View-Ortho-Opposite -X (left). Positions are normalized fractions in [0, 1] of a box around the station:\n"
+        f"1. COORDINATE SYSTEM — View-Primary is shot from the camera STATION facing +Y (ahead); View-Opposite "
+        f"faces -Y from three quarters of the way along, View-Ortho-Primary +X from the left side and "
+        f"View-Ortho-Opposite -X from the right side, both at mid-depth. Positions are normalized fractions in "
+        f"[0, 1] of a box around the station:\n"
         f"   X=0 is the LEFT boundary as seen in View-Primary, X=1 the RIGHT boundary.\n"
         f"   Y=0 is the boundary BEHIND the View-Primary camera, Y=1 the far boundary it faces.\n"
-        f"   Z=0 is the ground, Z=1 the top of the tallest landmark.\n"
+        f"   Z=0 is the ground the station stands on, Z=1 the top of the tallest landmark (room_height_m).\n"
         f"   The box spans the whole cross-section the story uses — for a street: facade, sidewalk, roadway, "
         f"far sidewalk, far facade — with the station inside it.\n"
         f"   DO NOT use compass directions (North/South/East/West) anywhere in the output.\n"
         f"2. Estimate room_m = [width_x, depth_y] in meters and station = [x, y], the camera spot "
-        f"(default [0.5, 0.5]; in a street, the roadway lane beside the main facade). When the description "
+        f"(about [0.5, 0.25]: the box reaches as far behind it as the image and description show, most of it ahead; "
+        f"in a street, the roadway lane short of the main facade). When the description "
         f"gives the station's distance to a landmark (a STATION line), station × room_m must reproduce it. "
         f"Building facades are objects with 'facade' in the id, spanning their full frontage.\n"
+        f"   RAISED STATION: if the station stands above the surrounding ground (a rooftop, balcony, gallery, bridge "
+        f"deck, cliff edge, ship's deck over water), give station_level_m: the height in metres of the station's floor "
+        f"above that ground (about 3 m a storey); Z=0 is then the station's floor. Set each object's and zone's level: "
+        f"\"station\" for what stands on the station's floor, \"ground\" for what stands below. A ground object's z and "
+        f"height_m are measured from the ground: a facade across the street starts at z = 0 and is as tall as the "
+        f"building. room_height_m spans from the ground to the top. Otherwise omit all three.\n"
         f"   ALL FOUR HEADINGS: the other views are drawn from 3D sketches of these anchors, so map what each "
         f"heading faces — the RIGHT and LEFT sections (side wings, hedges, walls, balustrades) and the BEHIND "
         f"section (driveway, lawn, gates) — at their real distance from the station, not only what View-Primary shows.\n"
@@ -232,6 +250,8 @@ def _generate_outdoor_anchors(ref: dict, llm: BaseLLM, png_path=None, png_path_r
         else:
             result = llm.make_json(prompt, schema=ANCHOR_SCHEMA)
         if result and result.get('zones'):
+            if warning := level_check(name, result, desc):
+                logger.warning(f"  ⚠️  {warning}")
             return result
         logger.warning(f"  ⚠️  {name}: LLM returned empty anchor data")
         return {}

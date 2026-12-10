@@ -666,7 +666,7 @@ class OutdoorChainTests(unittest.TestCase):
         ortho_judge = next(p for p in llm.prompts if 'Image 2 is "View-Ortho-Primary"' in p)
         self.assertIn('OUTDOOR LOCATION VIEW', ortho_judge)
         self.assertIn('turned 90° RIGHT', ortho_judge)
-        self.assertIn('BEHIND THE CAMERA, NOT VISIBLE: everything the description places on the LEFT', ortho_judge)
+        self.assertIn('BEHIND THE CAMERA, NOT VISIBLE: the LEFT side the camera stands on', ortho_judge)
 
     def test_primary_is_judged_against_its_description(self):
         _, llm = self.run_chain([_qa(10)] * 4)

@@ -4,6 +4,7 @@ import json
 import logging
 import re
 
+from lib.core.prompts import TARGET_LANGUAGE
 from lib.core.schemas import (
     SCREENPLAY_SCHEMA,
 )
@@ -43,13 +44,22 @@ DETOUR_RULE = (
     "A passage shown as events outside the story's present is a detour, its own "
     "scene, never panels inside a present scene: detour = flashback (an earlier time, a recalled scene), foresight (a future: a premonition, a "
     "prophecy, a plan played out) or vision (a dream, a fantasy, a hallucination); location = the reference of the "
-    "place where it happens (from the references below; '' when none fits); setting = its world when it differs from "
+    "place where it happens (from the references below; '' when none fits: a place with no reference is still a "
+    "detour, never voiceover over a present face); setting = its world when it differs from "
     "the book's (era or year, place, technology, dress, rules of reality), else ''; transition_in \"new_location\"; "
     f"panel_count one of {', '.join(map(str, DETOUR_PANEL_COUNTS))}; everyone in their look of that time (a younger, "
     "older or other variation when one is listed). Detour scenes do not count toward the episode's scene limit. The "
     "present scene after a detour continues from the last present scene before it: its transition_in and entry_state "
-    "follow that scene, not the detour. A thought or a passing mention of another time stays in the present scene, as "
-    "voiceover. Every other scene has detour \"none\"."
+    "follow that scene, not the detour. An event the source shows in images (people, a place, what happens there) is a "
+    "detour even inside a character's thoughts, one detour per event, the thought's words as its voiceover; only an "
+    "event named with no image stays in the present scene, as voiceover. Every other scene has detour \"none\"."
+)
+
+FIELD_LANGUAGE = (
+    f"LANGUAGE: raw_narrative and rewritten_condensed_narrative keep the source language, spoken words are in "
+    f"{TARGET_LANGUAGE}; every other field is in English. People are named by ref_name, places and positions by ref "
+    "and anchor id exactly as listed ('station-zone', never 'station' or a translation); a speaker label too: "
+    "'Evelin (female): …', never the name in the text's script."
 )
 
 
@@ -215,8 +225,8 @@ def canonical_people(screenplay: dict | None, refs: dict) -> dict | None:
     return screenplay
 
 
-def analyze_episodes_master(text: str, prompts: dict, config: dict, llm: BaseLLM, character_info: dict = None) -> dict:
-    logger.info("\n🎥 MASTER SCREENWRITER: Preparing screenplay...")
+def episodes_brief(prompts: dict, config: dict, character_info: dict = None) -> tuple[str, dict]:
+    """The episode breakdown's rules, setting, refs and anchors, and its schema: the writer's and the editor's."""
     setting_context = prompts.get('setting', '')
     transitions_cfg = config.get('transitions', {})
     transitions_enabled = transitions_cfg.get('enabled', True)
@@ -246,7 +256,7 @@ def analyze_episodes_master(text: str, prompts: dict, config: dict, llm: BaseLLM
     episodes_rules = prompts.get('screenplay_episodes', '')
     episodes_rules = episodes_rules.replace('__MULTI_POV_INSTRUCTION__', multi_pov_instruction)
     episodes_rules = episodes_rules.replace('__TRANSITIONS_INSTRUCTION__', transitions_instruction)
-    episodes_rules += f"\n\n{DETOUR_RULE}"
+    episodes_rules += f"\n\n{DETOUR_RULE}\n\n{FIELD_LANGUAGE}"
     episodes_count = config.get('episodes_count', 2)
     min_panels = episodes_count * min(panel_count_options)
     max_panels = episodes_count * max(panel_count_options)
@@ -285,12 +295,16 @@ def analyze_episodes_master(text: str, prompts: dict, config: dict, llm: BaseLLM
                 + json.dumps(location_anchors, ensure_ascii=False, indent=2)
             )
 
-    prompt = (
-        f"{episodes_rules}\n\n{setting_context}\n\n"
-        + (f"{char_refs_block}\n\n" if char_refs_block else "")
-        + (f"{anchors_block}\n\n" if anchors_block else "")
-        + f"Respond in specified JSON format.\n\nTEXT TO ADAPT:\n<STORY>{text}</STORY>"
-    )
+    return (f"{episodes_rules}\n\n{setting_context}\n\n"
+            + (f"{char_refs_block}\n\n" if char_refs_block else "")
+            + (f"{anchors_block}\n\n" if anchors_block else "")), schema
+
+
+def analyze_episodes_master(text: str, prompts: dict, config: dict, llm: BaseLLM, character_info: dict = None) -> dict:
+    logger.info("\n🎥 MASTER SCREENWRITER: Preparing screenplay...")
+    panel_count_options = config['format'].get('panel_count_options', PANEL_COUNT_OPTIONS)
+    brief, schema = episodes_brief(prompts, config, character_info)
+    prompt = f"{brief}Respond in specified JSON format.\n\nTEXT TO ADAPT:\n<STORY>{text}</STORY>"
     screenplay = canonical_people(_clamp_panel_counts(llm.make_json(prompt, schema), panel_count_options),
                                   character_info or {})
     issues = ledger.screenplay_issues(screenplay or {}, character_info)

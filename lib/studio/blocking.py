@@ -19,7 +19,7 @@ def blocking_mode() -> str:
 # blocking.scale_frame_m.{portrait,landscape} overrides them per style (configure()).
 SCALE_FRAME_M = {'ECU': 0.14, 'CU': 0.32, 'MCU': 0.5, 'MS': 0.8}  # portrait: CU to the collarbones
 _SCALE_FRAME = {'portrait': dict(SCALE_FRAME_M),
-                'landscape': {'ECU': 0.26, 'CU': 0.6, 'MCU': 1.0, 'MS': 0.9}}  # to the chin/collarbones/mid-chest/waist
+                'landscape': {'ECU': 0.26, 'CU': 0.6, 'MCU': 0.8, 'MS': 1.05}}  # to the chin/collarbones/mid-chest/waist
 
 
 def orientation(aspect: tuple[int, int]) -> str:
@@ -113,9 +113,9 @@ def sketch_width(aspect: tuple[int, int], hfov: float, view_aspect: float) -> fl
     return k if k > 1.05 else 1.0
 
 
-def frame_band_line(place: str) -> str:
+def frame_band_line(place: str, image: int = 1) -> str:
     """The block's note for a widened sketch (`sketch_width` > 1): blocking_sketch._mark_frame dims its sides."""
-    return ('IMAGE 1 is wider than the panel: the panel frame is its undimmed central band between the two black lines. '
+    return (f'IMAGE {image} is wider than the panel: the panel frame is its undimmed central band between the two black lines. '
             f'The dimmed sides only show the {place} around the frame, to match the sketch to the location reference: '
             'never draw them.')
 
@@ -293,7 +293,8 @@ def below_frame_props(panel: dict) -> list[str]:
             and _LOW.search(re.split(r'[,;]', re.sub(r'\[[a-z0-9-]+\]', '', p.get('position') or ''))[0])]
 
 
-_AERIAL_WORDS = re.compile(r"\b(?:aerial|drone|bird'?s[- ]eye|overhead|top[- ]down|crane|helicopter)\b", re.I)
+# not inside kebab anchor ids: 'beneath overhead-skylight' (Sniper S3P1)
+_AERIAL_WORDS = re.compile(r"(?<![\w-])(?:aerial|drone|bird'?s[- ]eye|overhead|top[- ]down|crane|helicopter)(?![\w-])", re.I)
 
 
 

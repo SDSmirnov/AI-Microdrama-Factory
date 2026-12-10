@@ -1,16 +1,31 @@
 """Continuity enforcers: retry a pass once when the ledger, panel lint or placement finds issues; keep the better answer."""
 import copy
+import json
 import logging
 import re
 
 from lib.studio import ledger, panel_lint, room_blocking
 from lib.studio.blocking import below_frame_props
-from lib.studio.positions import prop_holder
+from lib.studio.positions import match_anchor, prop_holder
 from lib.studio.screenwriter.cast import name_people, person, resolve, thing, unit
 
 logger = logging.getLogger(__name__)
 
 _LOOK = re.compile(r'(?:\w+ declares )?wardrobe ')  # Pass 1A's to fix, not 1B's
+
+
+def _retry(result: dict | None, issues: list, block: str, rerun, patch: bool = True) -> dict | None:
+    """rerun(block); with `patch` and every issue on a panel, only the panels from the first of them on, merged back."""
+    panels = (result or {}).get('panels') or []
+    order = [p.get('panel_index') for p in panels]
+    named = {getattr(i, 'panel_index', None) for i in issues}
+    if not patch or not named <= set(order) or not (first := min(map(order.index, named))):
+        return rerun(block)
+    asked = panels[first:]
+    reply = rerun(f"{block}\n\nRETURN ONLY PANELS {', '.join(map(str, order[first:]))}, each whole with its panel_index; "
+                  f"the other panels stand. Your previous answer for them:\n{json.dumps(asked, ensure_ascii=False)}")
+    got = {p.get('panel_index'): p for p in (reply or {}).get('panels') or []}
+    return {**result, 'panels': panels[:first] + [got.get(p.get('panel_index'), p) for p in asked]} if got else None
 
 
 def _ledger_issues(p1a: dict | None, scene_spec: dict, prev_exit: dict | None, vehicles: set[str], lookup=None) -> list:
@@ -31,7 +46,7 @@ def _enforce_ledger(p1a: dict | None, rerun, scene_spec: dict, prev_exit: dict |
         return p1a
     for issue in issues:
         logger.warning(f"      ⚠️  Continuity: {issue}")
-    retry = rerun(ledger.issues_block(issues))
+    retry = _retry(p1a, issues, ledger.issues_block(issues), rerun)
     left = _ledger_issues(retry, scene_spec, prev_exit, vehicles, lookup) if retry else issues
     if retry and len(left) < len(issues):
         logger.info(f"      🔁 Pass 1A retry: {len(issues)} → {len(left)} continuity issue(s)")
@@ -40,14 +55,14 @@ def _enforce_ledger(p1a: dict | None, rerun, scene_spec: dict, prev_exit: dict |
     return p1a
 
 
-def _enforce_lint(result: dict | None, rerun, lint, label: str) -> dict | None:
+def _enforce_lint(result: dict | None, rerun, lint, label: str, patch: bool = True) -> dict | None:
     """One corrective retry when panel_lint finds HARD-FAILURE rule violations; keeps the answer with fewer."""
     issues = lint(result)
     if not issues:
         return result
     for issue in issues:
         logger.warning(f"      ⚠️  {label}: {issue}")
-    retry = rerun(panel_lint.issues_block(issues))
+    retry = _retry(result, issues, panel_lint.issues_block(issues), rerun, patch)
     left = lint(retry) if retry else issues
     if retry and len(left) < len(issues):
         logger.info(f"      🔁 {label} retry: {len(issues)} → {len(left)} rule violation(s)")
@@ -63,6 +78,8 @@ def canonical_refs(p1a: dict | None, refs: dict) -> dict | None:
     and 'Toryumon-Reyden' in the next would be two people. Extras keep their names."""
     for panel in (p1a or {}).get('panels', []):
         for actor in panel.get('state', {}).get('actors', []):
+            if (actor.get('visual_ref') or '').lower() == 'none':
+                actor['visual_ref'] = ''
             actor['visual_ref'] = resolve(actor.get('visual_ref') or actor.get('name', ''), refs) \
                 or actor.get('visual_ref', '')
             actor['name'] = person(actor.get('name', ''), refs) or actor.get('name', '')
@@ -162,8 +179,9 @@ def _apply_placements(p1a: dict | None, p1b: dict | None, refs: dict) -> None:
 
 def _position_issues(p1a: dict | None, p1b: dict | None, scene_spec: dict, character_info: dict, aspect: str,
                      prev_exit: dict | None = None) -> list:
-    """Camera conflicts (room_blocking.conflicts), placements that resolve to nothing or leave their Pass 1A anchors,
-    unexplained moves, and breaks with the scene contract or the previous scene, in metres."""
+    """Camera conflicts (room_blocking.conflicts), a camera standing where the action moves (panel_lint.lens_issues),
+    placements that resolve to nothing or leave their Pass 1A anchors, unexplained moves, and breaks with the scene
+    contract or the previous scene, in metres."""
     _apply_placements(p1a, p1b, character_info)
     cams = {p.get('panel_index'): p for p in (p1b or {}).get('panels', [])}
     # a copy: annotate's out-of-frame flags on Pass 1A's own actors reached Pass 2 and the refs, and the final annotate
@@ -171,12 +189,19 @@ def _position_issues(p1a: dict | None, p1b: dict | None, scene_spec: dict, chara
     scene = {'scene_local_id': scene_spec.get('scene_local_id'), 'location': scene_spec.get('location', ''),
              'environment': scene_spec.get('environment'), 'panels': [{**copy.deepcopy(p), **cams.get(p.get('panel_index'), {})} for p in (p1a or {}).get('panels', [])]}
     stats = room_blocking.annotate([scene], character_info.get, aspect)
-    issues = [ledger.Issue(*c) for c in stats['conflicts']]
+    issues = [ledger.Issue(*c) for c in stats['conflicts']] + panel_lint.lens_issues(scene['panels'],
+                                                                                    scene['scene_local_id'])
     issues += [ledger.Issue(scene['scene_local_id'], p.get('panel_index'), a.get('name'),
                            f"placement {a['placement'].get('anchor') or a['placement'].get('target')!r} matches no "
                            'ROOM ANCHOR id and no actor')
-              for p in scene['panels'] for a in p.get('state', {}).get('actors', [])
-              if a.get('in_frame') and a.get('placement') and not a.get('pos')]
+              for p in scene['panels']
+              for anchors in [ledger.location_anchors(ledger.panel_place(p, scene), character_info.get)
+                              or ledger.location_anchors(scene['location'], character_info.get) or {}]
+              for names in [{x.get('name') for x in p.get('state', {}).get('actors', [])}]
+              for a in p.get('state', {}).get('actors', [])
+              if a.get('in_frame') and a.get('placement') and not a.get('pos')
+              and not match_anchor(a['placement'].get('anchor') or '', anchors)
+              and a['placement'].get('target') not in names]
     issues += [ledger.Issue(scene['scene_local_id'], p.get('panel_index'), a.get('name'),
                             f"placement [{anchor}] is not where Pass 1A puts them: {a['position']!r}")
                for p in scene['panels']
@@ -205,7 +230,7 @@ def _enforce_positions(p1a: dict | None, p1b: dict | None, rerun, scene_spec: di
         return p1b
     for issue in issues:
         logger.warning(f"      ⚠️  Positions: {issue}")
-    retry = rerun(ledger.issues_block(issues))
+    retry = _retry(p1b, issues, ledger.issues_block(issues), rerun)
     left = _position_issues(p1a, retry, scene_spec, character_info, aspect, prev_exit) if retry else issues
     kept, kept_left = (retry, left) if retry and len(left) < len(issues) else (p1b, issues)
     if kept is retry:

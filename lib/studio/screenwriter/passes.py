@@ -12,10 +12,12 @@ from lib.core.schemas import (
     PASS3_SCHEMA,
 )
 from lib.llm.base import BaseLLM
+from lib.core.utils import rooftop
+from lib.studio.artist.view_catalog import ROOFTOP_ALIKE, ROOFTOP_EDGE_VIEWS
 from lib.studio.ledger import environment_kind, scene_places, terrain
 from lib.studio.blocking_sketch import block_text, panel_blocking
 from lib.studio.room_blocking import RoomBlocking, repoint_camera, subject, world_disposition
-from lib.studio.screenwriter import cast, reversal
+from lib.studio.screenwriter import cast
 from lib.studio.screenwriter.episodes import _episode_narrative_block
 
 logger = logging.getLogger(__name__)
@@ -194,10 +196,11 @@ _COUNTERPART_VIEWS = {
     '-View-From-Left-Wall': ('-View-From-Right-Wall',),
     '-View-Center-To-Far': ('-View-Center-To-Entrance',),
     '-View-By-Far-Wall': ('-View-By-Entrance',),
-    '-View-Primary': ('-View-Opposite', '-View-Ortho-Primary', '-View-Ortho-Opposite'),
+    '-View-Primary': ('-View-Opposite', '-View-Ortho-Primary', '-View-Ortho-Opposite',
+                      *(f'-{s}' for s in ROOFTOP_EDGE_VIEWS)),
     '-Interior-From-Entrance': ('-Interior-To-Entrance',),
 }
-_OPTIONAL_VIEWS = ('-View-Ortho-Primary', '-View-Ortho-Opposite')
+_OPTIONAL_VIEWS = ('-View-Ortho-Primary', '-View-Ortho-Opposite', *(f'-{s}' for s in ROOFTOP_EDGE_VIEWS))
 
 
 def _counterpart_slugs(location_keys, available) -> list[str]:
@@ -207,7 +210,8 @@ def _counterpart_slugs(location_keys, available) -> list[str]:
         for suffix, others in _COUNTERPART_VIEWS.items():
             if key.endswith(suffix):
                 base = key[: -len(suffix)]
-                slugs += [base + o for o in others if o not in _OPTIONAL_VIEWS or base + o in available]
+                slugs += [base + o for o in others if o not in _OPTIONAL_VIEWS and not rooftop(base)
+                          or base + o in available]
     return slugs
 
 
@@ -436,8 +440,8 @@ _VIEW_TO_AXIS = {
     'View-Opposite':           'Far-wall  (1-x drives lateral: x>0.65→frame-left, x<0.35→frame-right; depth: high-Y=FG)',
     'View-From-Left-Wall':     'Left-wall (1-y drives lateral: y>0.65→frame-left, y<0.35→frame-right; depth: low-X=FG)',
     'View-From-Right-Wall':    'Right-wall (y drives lateral: y<0.35→frame-left, y>0.65→frame-right; depth: high-X=FG)',
-    'View-Ortho-Primary':      'Cross-axis (1-y drives lateral: y>0.65→frame-left, y<0.35→frame-right; depth: X just past the station=FG, X below it is behind camera)',
-    'View-Ortho-Opposite':     'Cross-axis (y drives lateral: y<0.35→frame-left, y>0.65→frame-right; depth: X just short of the station=FG, X above it is behind camera)',
+    'View-Ortho-Primary':      'Cross-axis (1-y drives lateral: y>0.65→frame-left, y<0.35→frame-right; depth: low-X=FG)',
+    'View-Ortho-Opposite':     'Cross-axis (y drives lateral: y<0.35→frame-left, y>0.65→frame-right; depth: high-X=FG)',
 }
 # Explicit camera facing direction per view — used for PROFILE derivation.
 # PROFILE depends on whether actor chest_direction matches or opposes the camera's look direction.
@@ -454,9 +458,11 @@ _VIEW_TO_DIRECTION = {
     'Interior-To-Entrance':    'toward the windshield (camera behind the rear seat)',
     'View-From-Left-Wall':     'toward right wall (away from left wall)',
     'View-From-Right-Wall':    'toward left wall (away from right wall)',
-    'View-Ortho-Primary':      'from the station toward the x=1 side (90° right of primary)',
-    'View-Ortho-Opposite':     'from the station toward the x=0 side (90° left of primary)',
+    'View-Ortho-Primary':      'from the left side toward the x=1 side (90° right of primary)',
+    'View-Ortho-Opposite':     'from the right side toward the x=0 side (90° left of primary)',
 }
+_VIEW_TO_AXIS.update({s: _VIEW_TO_AXIS[a] for s, a in ROOFTOP_ALIKE.items()})
+_VIEW_TO_DIRECTION.update({s: _VIEW_TO_DIRECTION[a] for s, a in ROOFTOP_ALIKE.items()})
 
 
 def _view_lookup(refs: list[str], table: dict[str, str], default: str) -> str:
@@ -655,8 +661,6 @@ def _pass3_motion_audio(
 ) -> dict | None:
     """Pass 3: motion_prompt, dialogue, voiceover, sound_design, duration per panel."""
     rules, schema = prompts.get('pass3_motion_audio', ''), PASS3_SCHEMA
-    if not reversal.enabled(config):
-        rules, schema = reversal.without_reversal(rules, schema)
     motion_dyn = prompts.get('motion_dynamics', '')
     scene_id = scene_spec.get('scene_local_id', 1)
     panel_count = scene_spec.get('panel_count', 9)
@@ -747,9 +751,9 @@ def _merge_scene_passes(
     p2_panels = {p['panel_index']: p for p in p2_result.get('panels', [])}
     p3_panels = {p['panel_index']: p for p in p3_result.get('panels', [])}
 
-    all_indices = sorted(
-        set(p1_panels) | set(p2_panels) | set(p3_panels)
-    )
+    all_indices = sorted(p2_panels or p1_panels)  # a panel Pass 2 never drew has nothing to render
+    if lost := sorted(set(p1_panels) - set(all_indices)):
+        logger.warning(f"      ⚠️  Scene {scene_spec.get('scene_local_id', 1)}: Pass 2 drew no panel {lost}, dropped")
     merged_panels = []
     for idx in all_indices:
         panel = {}
@@ -767,7 +771,6 @@ def _merge_scene_passes(
                 if p1b.get(key) is not None:
                     panel[key] = p1b[key]
         # Ensure required SCENE_SCHEMA defaults
-        panel.setdefault('motion_prompt_reversed', '')
         panel.setdefault('caption', '')
         panel.setdefault('references', [])
         panel.setdefault('location_references', [])
@@ -787,7 +790,7 @@ def _merge_scene_passes(
         'scene_logline': p1_scene.get('scene_logline', ''),
         'turn_panel': p1_scene.get('turn_panel'),
         'panels': merged_panels,
-        # the scene contract: continuity-check reads it from the metadata
+        # the scene contract, kept in the metadata for blocking and quick-play
         **{k: scene_spec[k] for k in SCENE_CONTRACT if scene_spec.get(k)},
     }
     bg = scene_spec.get('background_activity')

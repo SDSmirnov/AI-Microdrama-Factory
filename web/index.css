@@ -604,7 +604,6 @@ select {
 .panel-field.voiceover { color: var(--text-muted); font-style: italic; }
 .panel-field-disposition { border-left: 2px solid var(--accent); padding-left: 6px; font-size: 11px; }
 .panel-field-intent { border-left: 2px solid var(--accent2); padding-left: 6px; font-size: 12px; }
-.panel-field-reversed { border-left: 2px solid var(--yellow); padding-left: 6px; font-size: 12px; color: var(--yellow); }
 .panel-field-camera-pos { border-left: 2px solid var(--green); padding-left: 6px; font-size: 11px; color: var(--green); }
 .panel-field-drama { border-left: 2px solid #f0b42988; padding-left: 6px; font-size: 11px; }
 
@@ -657,18 +656,6 @@ select {
   background: #4ecdc422;
   color: var(--accent2);
   border: 1px solid var(--accent2);
-  margin-left: 4px;
-}
-
-.reversed-badge {
-  display: inline-block;
-  font-size: 9px;
-  font-weight: 700;
-  padding: 1px 5px;
-  border-radius: 3px;
-  background: #f0b42922;
-  color: var(--yellow);
-  border: 1px solid var(--yellow);
   margin-left: 4px;
 }
 

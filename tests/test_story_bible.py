@@ -1401,7 +1401,7 @@ class FaceTraitTests(unittest.TestCase):
     @staticmethod
     def bible(*people):  # (key, chapters, first offset)
         return {'chapters': [{'id': 'c1'}, {'id': 'c2'}], 'entities': {k: {
-            'key': k, 'type': 'Character', 'chapters': chs, 'refs': [{'chapter': chs[0], 'offset': off}]}
+            'key': k, 'ref_name': k, 'type': 'Character', 'chapters': chs, 'refs': [{'chapter': chs[0], 'offset': off}]}
             for k, chs, off in people}}
 
     def test_co_cast_differ_on_every_axis_and_newcomers_keep_earlier_faces(self):

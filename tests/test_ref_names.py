@@ -59,6 +59,11 @@ class CanonicalRefsTests(unittest.TestCase):
         self.assertEqual(len(issues), 1)
         self.assertIn("'Amitabha'", issues[0])
 
+    def test_a_none_visual_ref_is_no_ref(self):
+        p1a = canonical_refs(state(('Passer-by', 'none'), ('Guard', 'None')), REFS)
+        self.assertEqual(vrefs(p1a), ['', ''])
+        self.assertEqual(unknown_ref_issues(p1a, REFS), [])
+
     def test_unknown_ref_triggers_one_retry(self):
         bad, good = state(('Amitabha', 'Amitabha')), state(('Amida', 'Amida-Buddha'))
         seen = []

@@ -51,8 +51,7 @@ MIN_DURATION, MAX_DURATION = 1, 15
 
 # last_frame passthrough on OpenRouter is UNVERIFIED (model page lists only
 # frame_type "first_frame"). Flip this env to 1 only after the passthrough
-# probe confirms it (GROK-VIDEO-PLAN probe 2 / Item 4). Reversed panels always
-# skip the pin until the pilot verifies their _static/_end semantics.
+# probe confirms it (GROK-VIDEO-PLAN probe 2 / Item 4).
 SEND_LAST_FRAME_ENV = 'AI_OPENROUTER_LAST_FRAME'
 
 # 1 = the request the x.ai provider sent before 3cb39d1: the old raw-field prompt
@@ -204,14 +203,7 @@ class GrokOpenRouterAnimator(BaseAnimator):
         smap = self._spatial_map(scene, panel)
 
         reference_images = [b.png for b in bites if b.role != 'first_frame' and b.png]
-        last_frame = None
-        if (end_path.exists() and self._send_last_frame
-                and not panel.get('is_reversed')):
-            last_frame = end_path
-        elif end_path.exists() and panel.get('is_reversed') and self._send_last_frame:
-            logger.info("    [s%dp%02d] is_reversed panel: last_frame pin skipped "
-                        "until pilot verifies _static/_end semantics.",
-                        scene_id, panel_index)
+        last_frame = end_path if end_path.exists() and self._send_last_frame else None
 
         # What the model will ACTUALLY accept. The screenwriter may ask for
         # 15 s, but reference mode caps at 10 s (measured 400), and some
@@ -322,7 +314,6 @@ class GrokOpenRouterAnimator(BaseAnimator):
             'visual_start': '[SCALE] WS 24mm eye-level cam@[center]\n'
                             'MASTER SHOT for editorial geography only; not a '
                             'story panel',
-            'is_reversed': False,
         }
 
         max_refs = default_max_refs()
@@ -421,7 +412,6 @@ class GrokOpenRouterAnimator(BaseAnimator):
                                  f'motion, face clearly visible throughout.',
                 'visual_start': '[SCALE] MS 40mm eye-level cam@[center]\n'
                                 'IDENTITY STRESS TEST clip, not a story panel',
-                'is_reversed': False,
             }
             bites: list[RefBite] = []
             if self.project is not None:
@@ -614,8 +604,7 @@ class GrokOpenRouterAnimator(BaseAnimator):
 
         duration = _clamp_duration(meta.get('duration') or self.duration, self.model, using_references=False)
         prep = {'start_path': start_path, 'end_path': end_path,
-                'last_frame': end_path if (end_path and self._send_last_frame
-                                           and not meta.get('is_reversed')) else None,
+                'last_frame': end_path if end_path and self._send_last_frame else None,
                 'reference_images': [], 'prompt': build_video_prompt(meta, [], [], duration, prompts=self.prompts),
                 'duration': duration,
                 'bites': []}

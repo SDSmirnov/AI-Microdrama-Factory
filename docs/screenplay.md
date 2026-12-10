@@ -1,0 +1,123 @@
+# Screenplay
+
+`screenplay` (`screenwriter`) turns episodes into scenes and panels, written to `cinematic_render/animation_metadata.json`, the single source of truth for later stages.
+
+## Commands
+
+- **`screenplay`**:
+  - `--resume` skips finished phases. `ALLOW_MISSING_ANCHORS=1` is the make form of `--allow-missing-anchors`.
+  - It exits 2 before any call when a room VFE or outdoor View-Primary has no `anchor_points`. `--allow-missing-anchors` writes those scenes without blocking; `positions --write` places them later.
+  - An episode that lost a scene is written but not checkpointed, and the command exits 2.
+  - Each finished scene of an unfinished episode is kept in `animation_episode_scenes_NNN.partial.json`; `--resume` reuses a scene whose spec and entry state are unchanged (`scenes.analyze_scenes_for_episode`).
+  - **Script review** (`review.review`), between the episode breakdown and the scenes: a critic per episode (`script_critic.md`, `SCRIPT_CRITIQUE_SCHEMA`) reports at most 5 `{problem, fix}` issues judged as drama, never as source coverage; an editor rewrites only the faulted episodes under the breakdown's own rules (`episodes.episodes_brief`). A rewrite that adds continuity issues is dropped. The draft and the report are kept as `animation_episodes.draft.json` and `.critique.json`. `--no-review` (`NO_REVIEW=1`) skips it.
+  - OpenRouter JSON replies default to `openrouter.REPLY_TOKENS` (64k): OpenRouter holds that price before answering. Reasoning stays uncapped.
+- **`scenes`** does the same for chosen episodes (`SCENE` is the episode id) and upserts them. It continues from how the previous episode ends.
+- **`positions`** resolves positions and cameras and reports conflicts. An actor without a Pass 1B placement is placed from their Pass 1A `position` (`positions.legacy_placement`). `--write` saves the result.
+- **`blocking-sketches`** writes the block and cached sketch per panel. `--dry-run` prints the blocks; `--export DIR` writes A/B packs.
+
+## Passes
+
+1. **Pass 1, architecture**: the scene arc (`scene_logline`, `turn_panel`; the turn gets a CU or ECU), the panels, and `drama_requirements`. A count other than the scene's `panel_count` is rewritten (`panel_lint.count_issues`); the merged scene keeps only the panels Pass 2 drew (`passes._merge_scene_passes`).
+2. **Pass 1A, state**:
+   - who is in frame and where, their `visual_ref`, `must_show` / `must_hide`, and `parallel_action` for every non-focus entity;
+   - each state's `place`;
+   - a holder of a focused prop is put in frame (`enforce.frame_focus_holders`).
+3. **Pass 1B, placement**: anchor + relation + posture per actor, never coordinates, and a `camera_position` that requests the view ([blocking.md](blocking.md)).
+4. **Pass 2, visual**: the frame description.
+   - Room and outdoor panels with blocking are geometry-free: no header, frame side, depth, PROFILE, metres or mm. `panel_lint` flags geometry words.
+   - Car panels copy their computed frame sides.
+   - Render and QA quote Pass 1A's directions only for unplaced actors.
+5. **Pass 3, motion and audio**:
+   - It gets each placed character's habits as CHARACTER MANNER (`passes.manner_block`) and writes them into `motion_prompt` as manner, never as an added move.
+   - The motion performs the action `visual_start` winds up (`prompts.JUST_BEFORE`).
+   - `action_movie_16_9_wide` allows a HELD REACTION: up to 3 s of face, eyes and breath after a line lands, twice a scene at most.
+
+## Scenes
+
+- **One setting per scene**: one environment, time and reality.
+- **`environment`** (`{kind, places}`; missing = `single`: `ledger.scene_places`, `environment_kind`) is one of:
+  - `single`: one place;
+  - `complex`: rooms of one building or vessel;
+  - `area`: open places in sight of each other, plus at most one interior; nobody changes place;
+  - `crosscut`: exactly two places, nobody in both.
+- `location` is the main place (`lighting_master`, `entry_state`, fallback view).
+- Code fills each Pass 1A state's `place` (`enforce.fill_places`); a wrong place is a lint retry (`panel_lint.place_issues`).
+- Every pass gets a SCENE ENVIRONMENT block (`passes.environment_block`).
+- **A panel's place** is its first `location_references`, else `state.place`, else the scene's location (`ledger.panel_place`).
+- **Inside vs outside**:
+  - People outside a vehicle or building are never set in its rooms (`episodes.DETOUR_RULE`).
+  - Only the narratives keep the source language; every other field is English, with ref and anchor ids verbatim, speaker labels included (`episodes.FIELD_LANGUAGE`).
+  - Riders' scenes may cut outside to the vehicle as an `area`, with no one out there.
+  - The bible makes open air or water an Outdoor place (`archivist._RULES` 5, 7).
+- **Detours** (`detour`: `flashback` | `foresight` | `vision`; older `flashback: true`, read by `utils.detour`):
+  - A detour is its own scene with `new_location` and 2–4 panels (`DETOUR_PANEL_COUNTS`), outside the 1–3 scene limit.
+  - A memory the source shows in images is a detour, one per event, its thought as voiceover; an event only named stays voiceover in the present scene. A place with no ref is still a detour, `location ''`.
+  - The ledger and scene chaining skip it.
+- **`setting`** plus the detour kind becomes SCENE SETTING (`prompts.scene_setting`) in the screenplay passes, renders and grok-openrouter video prompts, replacing `AI_ERA_LOCK`.
+- A panel count with no grid layout is rendered panel by panel.
+- **Numbering**:
+  - `scene_id` is global, 1..N in story order.
+  - A changed scene count renumbers later scenes and renames their files.
+  - Old files go to `<dir>/orphaned/` (`screenwriter/renumber.py`), since `--skip-existing` trusts passed panels.
+
+## REFS block (`screenwriter/cast.py`)
+
+- **Units**:
+  - a person: base + variations;
+  - a place: its views, truth first;
+  - a thing: base + variations.
+
+  Each unit lists its ref name, bible name, aliases and role.
+- **Scope**:
+  - Prompts show the novel's bible chapter; scene passes show the scene.
+  - Contract units, mentioned units (Russian inflections too) and units carried over from the previous scene outrank the chapter.
+  - Checks still see every ref.
+- Place descriptions lose their empty-plate sentences (`cast.baseline`, `cast.EMPTY_PLATES`).
+- **Name rewriting**: code rewrites people, props, `references` and `location_references` to ref names; extras keep their names. Scene `location` stays free text.
+
+## Continuity enforcement
+
+A pass is retried once, keeping the better answer, on any of the checks below.
+
+- **Patch retry** (`enforce._retry`): when every issue names a panel, only the panels from the first of them on are asked again and merged by `panel_index`. Pass 1, the episode screenplay and a scene-wide issue rewrite the whole answer.
+- `visual_ref: "none"` is no ref (`enforce.canonical_refs`).
+
+- **Episode level**:
+  - a `pov` episode without `pov_character`;
+  - truncated `visual_continuity_rules`;
+  - a single-place scene whose beats name two places;
+  - an environment scene whose places do not fit its kind (`ledger._setting_issue`, `_environment_issue`);
+  - an outdoor scene whose people are inside a vehicle (`ledger._rider_issue`).
+
+  A scene is set in the innermost place that holds its people.
+- **Scene contract**:
+  - Every scene declares `transition_in` (`continuous` | `time_skip` | `new_location`) plus entry and exit states.
+  - A `new_location` into the previous present scene's place is an error.
+  - Pass 1A sees the previous scene's last panel, except after `new_location`.
+- **`panel_lint` hard rules** (all retry the pass):
+  - **Dialogue**: invented dialogue (under 75% of its word stems found in the narratives; voiceover may invent).
+  - **Motion**:
+    - a `motion_prompt` missing its move's `[anchor]` or its posture verb;
+    - a jump cut, i.e. the same scale, angle and focus as the previous panel;
+    - an ECU motion below the chin, or any CU action below the frame (`_BELOW_FRAME`), and ECU text describing a body below the chin (`_face_ecu`);
+    - a CU/ECU with `Truck`, `Pan`, `Tilt` or `Pedestal`;
+    - a PROP line hiding a used prop;
+    - millimetres in a `motion_prompt`.
+  - **Reveals**: a revelation without a reaction close-up of the person it reveals to (`reveal_issues`, `prompts.REVEAL_REACTION`), or, with captions off, without speech (`reveal_speech_issues`).
+  - **Speech** (`speech_issues`):
+    - two speakers on one line;
+    - a line over `DIALOGUE_WORDS` (style `dialogue.max_words_per_line`, set by `panel_lint.configure`; `{{DIALOGUE_WORDS}}` in prompts);
+    - dialogue on a `pivot` panel;
+    - an out-of-frame speaker (Pass 3 gets the blocking's `in_frame`: `passes.framed_state`).
+  - **Duration** (`duration_issues`): over the hook cap (`HOOK_MAX_SECONDS`) or the video model's clip cap (`prompts.video_max_seconds`).
+  - **Parallel action**: a `parallel_action` that moves the entity, or an actor's that is still or only looks (`state_issues`). A held posture is not a move.
+  - **Car seating**: a twisted seated body in a car (`twist_issues`).
+- **After Pass 1B**: the ledger checks resolved positions in metres. Pass 1B is retried when:
+  - a placement is off its anchors;
+  - the first panel is away from where the previous scene ended or from the entry/exit place;
+  - there is a camera conflict (`room_blocking.conflicts`): an unframed or covered focus, or a move to an unreachable anchor (`room_blocking.move_targets`, the `room_plan` walk check);
+  - a move runs into the lens (`panel_lint.lens_issues`).
+
+  Someone still moving across a continuous cut keeps the previous placement (`enforce._carry_over`).
+- **Opening look**: `visual_ref` is the panel's opening look. A look its action changes (`ledger._WARDROBE`) shows from the next panel.
+- **Voices** (`pipeline.steady_voices`): each character keeps their first voiceover gender and age, and dialogue gender tags shrink to one letter.

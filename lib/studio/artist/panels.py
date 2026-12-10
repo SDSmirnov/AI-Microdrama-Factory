@@ -18,7 +18,7 @@ from lib.studio.artist.anchor_prompt import (
     _load_entrance_anchor_points,
 )
 from lib.studio.artist.render_utils import _load_scenes, _ref_label, _run_render_tasks, known_refs
-from lib.studio.artist.view_catalog import _OUTDOOR_VIEWS, _ROOM_VIEWS, _VEHICLE_VIEWS
+from lib.studio.artist.view_catalog import _OUTDOOR_VIEWS, _ROOFTOP_VIEWS, _ROOM_VIEWS, _VEHICLE_VIEWS
 from lib.studio.blocking import ROOM_BLOCKING_TITLE, blocking_mode
 
 logger = logging.getLogger(__name__)
@@ -66,18 +66,28 @@ def panel_anchor_block_enabled() -> bool:
 
 
 SKETCH_LABEL = '↑ IMAGE 1 — BLOCKING SKETCH: geometry only, see the BLOCKING block in the prompt.\n'
+BACKGROUND_HEAD = ('IMAGE 1 — BACKGROUND: the panel\'s location, seen from the camera the mannequin layer (IMAGE 3) '
+                   'is drawn from.\n')
+LAYER_LABEL = ('↑ IMAGE 3 — MANNEQUIN LAYER: only the coloured mannequins of the blocking sketch (IMAGE 2), on a '
+               'transparent (black) ground, drawn from IMAGE 1\'s own camera: laid over IMAGE 1, each shape stands on '
+               'the spot of the location where that person stands, at that size, hidden where the location\'s '
+               'furniture is in front of them. It places people only: the panel\'s camera, lens and framing are '
+               'IMAGE 2\'s; draw no shape or colour from it.\n')
 
 
 def _panel_blocking_context(scene: dict, panel: dict, project: 'Project', aspect_ratio: str,
-                            with_sketch: bool = True) -> tuple[str, Image.Image | None]:
-    """(spatial prompt context, sketch): car blocking replaces the anchor block; room blocking joins it."""
+                            with_sketch: bool = True) -> tuple[str, Image.Image | list | None]:
+    """(spatial prompt context, sketch): car blocking replaces the anchor block; room blocking joins it. The sketch is
+    the blocking sketch, or in the mannequin-layer test (blocking_sketch.layer_mode) the labelled image parts:
+    background view, blocking sketch, mannequin layer."""
     # room_blocking imports artist view math: a module-level import here would cycle through artist/__init__
     from lib.studio.blocking_sketch import (
         block_text,
         label,
+        layer_mode,
+        mannequin_layer,
         panel_blocking,
         panel_sketch,
-        state_is_pre_reversal,
     )
     from lib.studio.room_blocking import RoomBlocking, place_block
 
@@ -87,20 +97,43 @@ def _panel_blocking_context(scene: dict, panel: dict, project: 'Project', aspect
     if blocking is None:
         return '\n'.join(filter(None, [place_block(panel, scene, project.character_info.get), anchors])), None
     sketch = None
-    # A reversed panel's state describes the pre-reversal start: drawing it would hand the
-    # image model the last frame instead of visual_start. The text block still applies.
-    path = (panel_sketch(blocking, project.ref_dir)
-            if mode == 'sketch' and with_sketch and not state_is_pre_reversal(panel) else None)
+    path = panel_sketch(blocking, project.ref_dir) if mode == 'sketch' and with_sketch else None
     if path:
-        with Image.open(path) as img:
-            sketch = img.copy()
-    logger.info(f"    🎭 Blocking: {label(blocking)}{' + sketch' if sketch else ''}")
-    return '\n'.join(filter(None, [block_text(blocking, with_sketch=sketch is not None), anchors])), sketch
+        sketch = _copy(path)
+        view = f'{blocking.location}-{blocking.suffix}' if isinstance(blocking, RoomBlocking) else ''
+        if layer_mode() and view:
+            if not (png := project.character_images.get(view)):
+                logger.info(f"    🎭 No mannequin layer: {view} has no PNG")
+            elif not (layer := mannequin_layer(blocking, project.ref_dir)):
+                logger.info(f"    🎭 No mannequin layer: {view}'s camera frames none of the panel's people")
+            else:
+                info = project.character_info.get(view, {})
+                sketch = [BACKGROUND_HEAD, _copy(png), _ref_label(view, info.get('type', 'Room'), info.get('visual_desc')
+                                                                   or info.get('video_visual_desc', '')),
+                          sketch, SKETCH_LABEL.replace('IMAGE 1', 'IMAGE 2'), _copy(layer), LAYER_LABEL]
+    logger.info(f"    🎭 Blocking: {label(blocking)}{' + sketch' if sketch else ''}"
+                f"{' + background + mannequin layer' if isinstance(sketch, list) else ''}")
+    text = block_text(blocking, with_sketch=sketch is not None, image=2 if isinstance(sketch, list) else 1)
+    return '\n'.join(filter(None, [text, anchors])), sketch
 
 
-def _with_sketch(refs: list, sketch: Image.Image | None) -> list:
-    """First, because the image model weights earlier references more."""
-    return refs if sketch is None else [sketch, SKETCH_LABEL, *refs]
+def _copy(path) -> Image.Image:
+    with Image.open(path) as img:
+        img.load()
+        return img.copy()
+
+
+def _with_sketch(refs: list, sketch: Image.Image | list | None) -> list:
+    """First, because the image model weights earlier references more. Labelled parts (the mannequin-layer test) go
+    as they are, and a reference image they already carry (the background view: same label) leaves the refs."""
+    if sketch is None:
+        return refs
+    if not isinstance(sketch, list):
+        return [sketch, SKETCH_LABEL, *refs]
+    carried = {p for p in sketch if isinstance(p, str)}
+    kept = [r for i, r in enumerate(refs)
+            if not (r in carried if isinstance(r, str) else i + 1 < len(refs) and refs[i + 1] in carried)]
+    return [*sketch, *kept]
 
 
 def _panel_camera_xy(panel: dict) -> tuple[float, float] | None:
@@ -123,7 +156,7 @@ def _panel_anchor_context(panel: dict, project: 'Project') -> str:
         return ''
     anchor_refs = set(panel.get('state', {}).get('anchor_refs', []))
 
-    all_suffixes = [s for s, _ in _ROOM_VIEWS + _VEHICLE_VIEWS + _OUTDOOR_VIEWS]
+    all_suffixes = [s for s, _ in _ROOM_VIEWS + _VEHICLE_VIEWS + _OUTDOOR_VIEWS + _ROOFTOP_VIEWS]
     view_suffix = None
     loc_ref_name = None
     for ref_name in panel.get('location_references', []):
