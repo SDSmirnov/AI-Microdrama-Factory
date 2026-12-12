@@ -434,6 +434,9 @@ def _chair(obj, mats):
     if obj.get('swivel'):
         return _swivel_chair(obj, mats)
     sx, sy, sz = obj['size_m']
+    if obj.get('backless'):  # an ottoman or a pouf: a padded block, its top the seat
+        _chamfer_box(obj, 'seat', mats, 'base', 0, 0, 0, sx, sy, sz, bevel=min(0.03, sz * 0.1))
+        return
     seat_top = -sz / 2 + sz * 0.45
     seat_t = max(0.028, sz * 0.06)
     seat_d = sy * 0.82
@@ -2106,8 +2109,22 @@ def lens_blockers(objects: list[dict], view: dict) -> set[str]:
     return {o['id'] for o in objects if blocks_lens(o, pos, target)}
 
 
+def pulled_walls(spec: dict, view: dict) -> set[str]:
+    """The room shell's pieces the camera stands behind, pulled as a set's wild walls. A near plane is square to the
+    lens and cannot clear a wall the lens meets at a slant: a wide shot backed out through a side wall and re-aimed
+    at the people drew that wall over half the frame (Learning S1P1)."""
+    if spec.get('outdoor'):
+        return set()
+    w, d, h = spec['room_m']
+    x, y, z = view['position_m']
+    return {name for name, behind in (('left-wall', x < 0), ('right-wall', x > w), ('far-wall', y > d),
+                                      ('entrance-wall-left', y < 0), ('entrance-wall-right', y < 0),
+                                      ('entrance-wall-lintel', y < 0), ('ceiling', z > h)) if behind}
+
+
 def room_scenes(spec: dict) -> list[Scene]:
-    """One scene per spec view: the room, its objects minus those culled for that camera, the view's mannequins."""
+    """One scene per spec view: the room minus the walls the camera stands behind, its objects minus those culled for
+    that camera, the view's mannequins."""
     with _collect() as base:
         _build_room(spec)
         _build_objects(spec)
@@ -2116,12 +2133,12 @@ def room_scenes(spec: dict) -> list[Scene]:
                 mesh.group = oid
     scenes = []
     for view in spec['views']:
-        hidden = set(view.get('culled_ids', ())) | lens_blockers(spec['objects'], view)
+        hidden = set(view.get('culled_ids', ())) | lens_blockers(spec['objects'], view) | pulled_walls(spec, view)
         with _collect() as actors:
             for occ in view.get('mannequins', []):
                 build_mannequin(occ, occ.get('seat_z', 0.45))
-        scenes.append(Scene([m for m in base if m.group not in hidden] + actors, _view(view, view.get('clip_start_m')),
-                            bool(spec.get('outdoor'))))
+        scenes.append(Scene([m for m in base if (m.group or m.name) not in hidden] + actors,
+                            _view(view, view.get('clip_start_m')), bool(spec.get('outdoor'))))
     return scenes
 
 

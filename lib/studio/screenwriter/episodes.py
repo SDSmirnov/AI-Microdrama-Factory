@@ -320,6 +320,7 @@ def analyze_episodes_master(text: str, prompts: dict, config: dict, llm: BaseLLM
     panel_count_options = config['format'].get('panel_count_options', PANEL_COUNT_OPTIONS)
     brief, schema = episodes_brief(prompts, config, character_info, scope)
     detour_ids = detour_ids_of(scope)
+    episodes_count = config.get('episodes_count')
 
     def plan(story: str, note: str = '') -> dict | None:
         prompt = (f"{brief}{note}Respond in specified JSON format.\n\nTEXT TO ADAPT:\n<STORY>{story}</STORY>\n\n"
@@ -327,7 +328,7 @@ def analyze_episodes_master(text: str, prompts: dict, config: dict, llm: BaseLLM
         screenplay = canonical_people(_clamp_panel_counts(llm.make_json(prompt, schema), panel_count_options),
                                       character_info or {})
         issues = ledger.screenplay_issues(screenplay or {}, character_info, detour_ids)
-        script = plan_lint.plan_issues(screenplay, story)
+        script = plan_lint.plan_issues(screenplay, story, episodes_count)
         if not issues and not script:
             return screenplay
         for issue in issues:
@@ -337,10 +338,13 @@ def analyze_episodes_master(text: str, prompts: dict, config: dict, llm: BaseLLM
         blocks = '\n\n'.join(filter(None, (issues and ledger.issues_block(issues), plan_lint.block(script))))
         retry = llm.make_json(f"{prompt}\n\n{blocks}", schema)
         retry = retry and canonical_people(_clamp_panel_counts(retry, panel_count_options), character_info or {})
-        left = len(ledger.screenplay_issues(retry or {}, character_info, detour_ids)) + len(plan_lint.plan_issues(retry, story))
-        # fewer errors by adapting less of the text is no fix: the retry must get as far as the first answer
-        if retry and left < len(issues) + len(script) and plan_lint.reach(retry, story) >= plan_lint.reach(screenplay, story):
-            logger.info(f"  🔁 Screenplay retry: {len(issues) + len(script)} → {left} issue(s)")
+
+        def other(sp: dict | None) -> int:
+            return len(ledger.screenplay_issues(sp or {}, character_info, detour_ids)) + len(plan_lint.form_issues(sp, story))
+
+        if plan_lint.better(retry, screenplay, story, other(retry), other(screenplay)):
+            logger.info(f"  🔁 Screenplay retry: {len(issues) + len(script)} → "
+                        f"{other(retry) + len(plan_lint.beat_issues(retry, story, episodes_count))} issue(s)")
             return retry
         return screenplay
 
@@ -362,6 +366,11 @@ def analyze_episodes_master(text: str, prompts: dict, config: dict, llm: BaseLLM
         screenplay = grown
     if screenplay and (left := plan_lint.uncovered(screenplay, text)):
         logger.error(f"  ❌ The plan leaves {len(left)} characters of the text unadapted, from «{left[:80]}…»")
+    if screenplay and (lost := plan_lint.beat_issues(screenplay, text, episodes_count)):
+        logger.error(f"  ❌ The plan's panels voice {plan_lint.voiced(screenplay, text)} of the text's "
+                     f"{len(plan_lint.beats(text))} spoken and thought paragraphs: {len(lost)} issue(s) left")
+    if screenplay and episodes_count and len(screenplay.get('episodes') or []) < episodes_count:
+        logger.warning(f"  ⚠️  The plan has {len(screenplay['episodes'])} episode(s), {episodes_count} configured")
     return screenplay
 
 

@@ -10,6 +10,7 @@ import re
 from dataclasses import dataclass
 
 from lib.core.prompts import MANNEQUIN_LEGEND
+from lib.core.utils import speaker_lines
 from lib.studio.blocking import (
     BLOCKING_OVERRIDES, Camera, basis, equivalent_focal_mm, eyeline, facing, frame_band_line, frame_fovs, head_views, lateral,
     on_frame, parse_aspect, placement, project, scale_of, screen_device, screen_line, shot_size_line, sketch_width, tight_fov,
@@ -706,10 +707,26 @@ def panel_blocking(panel: dict, scene: dict | None, lookup, aspect: str = '9:16'
         else:
             shot, cam = turn
             reason = f'{reason}; turned to see the face'
+    # the one speaking is the shot at any scale: the image model turns a speaker's back of the head to the lens
+    # whatever the block says (Billionaire S1P3: a mirror-back two-shot of the front passenger talking to the rear
+    # seat), so even a mount Pass 2 chose turns; a profile is enough below a close-up
+    elif (speaker := speaker_seat(panel, occ)) and scale in _SPEAKER_SCALES \
+            and (turn := _face_turn(shot, cam, occ, body, side, scale, ratio, speaker, group, profile=True)):
+        logger.info("panel %s: %s %s sees the back of the speaker's head: %s", panel.get('panel_index'), scale, shot, turn[0])
+        shot, cam = turn
+        reason = f'{reason}; turned to see the speaker'
     return Blocking(base, body_key, side, shot, reason, cam, tuple(occ), ratio, scale)
 
 
 _FACE_SCALES = ('CU', 'ECU')
+_SPEAKER_SCALES = ('MCU', 'MS', 'MWS')
+
+
+def speaker_seat(panel: dict, occ: list[Occupant]) -> str | None:
+    """The seat of the first occupant the panel's dialogue gives a line ('Ruslan-Vikontov (m): "…"')."""
+    seats = {_norm(o.name): o.seat for o in occ}
+    return next((seat for head, _ in speaker_lines(panel.get('dialogue') or '')
+                 if (seat := seats.get(_norm(re.sub(r'\s*\(.*?\)', '', head))))), None)
 _FACE_SEEN = 0.34   # cos(head direction, toward the lens) at three-quarter toward the camera or better
 _FACE_LOST = -0.34  # three-quarter from behind or worse: `facing` no longer shows the face
 
@@ -836,7 +853,8 @@ def seat_truth(b: Blocking) -> dict[str, tuple]:
     return truth
 
 
-def blocking_block(b: Blocking, with_sketch: bool = False) -> str:
+def blocking_block(b: Blocking, with_sketch: bool = False, band: bool = True) -> str:
+    """band: the sketch is sent whole, its frame a band (False: cropped to the frame, `blocking_sketch.crop_mode`)."""
     body = b.body
     wheel = 'left' if b.side == 'lhd' else 'right'
     rows = body.rows
@@ -881,7 +899,7 @@ def blocking_block(b: Blocking, with_sketch: bool = False) -> str:
                      'seat layout, pillars and window openings, and each coloured mannequin\'s place, size and head '
                      f'direction. {MANNEQUIN_LEGEND} Grey cabin shapes take the vehicle reference\'s materials; empty '
                      'window openings are tinted glass with the scene\'s exterior behind them.')
-        if b.sketch_width > 1:
+        if band and b.sketch_width > 1:
             lines.append(frame_band_line('cabin'))
     return '\n'.join(lines)
 

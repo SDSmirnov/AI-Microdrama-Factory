@@ -94,6 +94,7 @@ A person at rest is not motionless. Autonomous nervous system produces continuou
 | Thinking / internal | gaze breaks to neutral space then returns, jaw works slightly, free hand moves to face then drops, posture micro-adjusts (shoulder 1–2cm) |
 | Talking | head nods accent the phrases (5–15° per accent beat), free hand rises for gesture then returns, torso turns slightly toward or away from listener between sentences, eyebrows move with emotional tone |
 | Stressed / waiting | foot weight transfer every 2–3s, fingers drum or press together, thumb rubs index finger, lips compress and release |
+| Dread / shock / uncanny (CU, ECU) | stillness: the eyes widen once and hold, a slow swallow, breath caught then released, a head turn of a few degrees; never a trembling chin, a knotted jaw or deeply drawn brows: on a face this close the video model plays them as crying |
 
 **HOW TO APPLY in motion_prompt:**
 - Every timed beat must include idle motion for ALL in-frame characters — even those not the primary actor.

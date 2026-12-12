@@ -6,7 +6,10 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from lib.studio.fixer import _CLAIMS_MARK, _TEXT_MARK, fix_book, fix_book_conflicts
+from unittest import mock
+
+from lib.studio import fixer
+from lib.studio.fixer import _CLAIMS_MARK, _REGISTRY_MARK, _TEXT_MARK, fix_book, fix_book_conflicts
 
 RAW = ('Джо стоял у стола. В следующий миг он прыгнул на пять метров прямо в Джека и отбросил его на три метра '
        'в дверь. Джек застонал. ' + 'Дождь шёл весь вечер. ' * 20)
@@ -20,7 +23,8 @@ class FakeLLM:
         self.calls.append(prompt)
         text = prompt.rsplit('Текст эпизода:\n\n', 1)[1]
         if 'Мастер сеттинга' in (system_prompt or ''):
-            return 'Кабинет: 4 × 5 × 3 м (оценка). Дверь в дальней стене.'
+            size = '9 × 9 × 9' if 'УТВЕРЖДЁННЫЕ' in prompt else '4 × 5 × 3'
+            return f'Кабинет: {size} м (оценка). Дверь в дальней стене.\n{_REGISTRY_MARK}\n- Кабинет: {size} м'
         if 'противоречия между эпизодом' in prompt:
             fixed = text if self.mode != 'rewrite' else 'Совсем другой текст. ' * 30
             if self.mode == 'stray':  # an uncited sentence changed too
@@ -129,6 +133,36 @@ class LogicBookTests(unittest.TestCase):
         fix_book(self.raw, self.out, Budgeted(), workers=1)
         fix_book_conflicts(self.out, self.BIBLE, Budgeted(), workers=1)
         self.assertEqual((len(seen), set(seen)), (3, {(fixer.LOGIC_REPLY_TOKENS, fixer.LOGIC_REASONING_TOKENS)}))
+
+    def test_appendices_hold_to_earlier_episodes_rooms(self):
+        """Martin's office was 3×3 in one episode and 3.5×4 in the next."""
+        (self.raw / 's01e002.txt').write_text(RAW, encoding='utf-8')
+        llm = FakeLLM()
+        fix_book(self.raw, self.out, llm, workers=2)
+        second = next(c for c in llm.calls if 'эпизода s01e002 составь' in c)
+        self.assertIn('УТВЕРЖДЁННЫЕ ЛОКАЦИИ прошлых эпизодов', second)
+        self.assertIn('- Кабинет: 4 × 5 × 3 м', second)
+        self.assertNotIn('УТВЕРЖДЁННЫЕ', next(c for c in llm.calls if 'эпизода s01e001 составь' in c))
+
+    def test_an_appendix_prompt_change_keeps_the_prose(self):
+        fix_book(self.raw, self.out, FakeLLM(), workers=1)
+        prose = self.out / 's01e001.txt'
+        prose.write_text(prose.read_text(encoding='utf-8') + ' Правка конфликта.', encoding='utf-8')
+        llm = FakeLLM()
+        with mock.patch.object(fixer, '_APPENDIX_SYSTEM', fixer._APPENDIX_SYSTEM + ' Новое правило.'):
+            fix_book(self.raw, self.out, llm, workers=1)
+        self.assertEqual(len(llm.calls), 1)  # the appendix alone
+        self.assertIn('Правка конфликта.', prose.read_text(encoding='utf-8'))
+
+    def test_appendix_rules_one_choice_and_the_story_world(self):
+        self.assertIn('«(принято)»', fixer._APPENDIX_SYSTEM)
+        self.assertIn('бутафорская кровь', fixer._APPENDIX_SYSTEM)
+        self.assertIn('Одна локация — одно замкнутое помещение', fixer._APPENDIX_SYSTEM)
+
+    def test_registry_lines(self):
+        appendix = f'- Не реестр: 1 м\n{_REGISTRY_MARK}\n- Палата 12: 4 × 6 × 3 м\n  - Коридор: 2,5 × 15 × 3 м\n'
+        self.assertEqual(fixer.registry_lines(appendix), {'палата 12': '- Палата 12: 4 × 6 × 3 м',
+                                                          'коридор': '- Коридор: 2,5 × 15 × 3 м'})
 
     def test_no_raw_episodes_is_an_error(self):
         with self.assertRaises(FileNotFoundError):

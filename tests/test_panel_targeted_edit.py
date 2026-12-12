@@ -169,7 +169,7 @@ class LoopEscalationTests(unittest.TestCase):
                 return 'regen' if escalate else 'targeted'
 
             scene = {'scene_id': 1, 'panels': [{'panel_index': 1}]}
-            with mock.patch.object(storyboard, '_render_single_panel', side_effect=lambda *a, **k: _png(png)), \
+            with mock.patch.object(storyboard, '_render_single_panel', side_effect=lambda *a, **k: _png(png) or True), \
                     mock.patch.object(storyboard, 'analyze_panel', side_effect=lambda **k: verdicts.pop(0)), \
                     mock.patch.object(storyboard, 'load_ref_catalog', return_value={}), \
                     mock.patch.object(storyboard, 'refine_panel', side_effect=refine):
@@ -189,7 +189,7 @@ class LoopEscalationTests(unittest.TestCase):
                 p.mkdir()
             png = project.panels_dir / '001_01_static.png'
             scene = {'scene_id': 1, 'panels': [{'panel_index': 1}]}
-            with mock.patch.object(storyboard, '_render_single_panel', side_effect=lambda *a, **k: _png(png)), \
+            with mock.patch.object(storyboard, '_render_single_panel', side_effect=lambda *a, **k: _png(png) or True), \
                     mock.patch.object(storyboard, 'analyze_panel', side_effect=lambda **k: verdicts.pop(0)), \
                     mock.patch.object(storyboard, 'load_ref_catalog', return_value={}), \
                     mock.patch.object(storyboard, 'refine_panel', side_effect=refine(project)):

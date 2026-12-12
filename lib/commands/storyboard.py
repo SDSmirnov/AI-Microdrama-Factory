@@ -17,7 +17,7 @@ from lib.commands.common import _make_llm, _make_vision_llm
 from lib.core.project import QA_JUDGE_MODEL, QA_REASONING_EFFORT, Project, load_project
 from lib.core.prompts import TARGET_LANGUAGE
 from lib.core.schemas import SCENE_SCHEMA
-from lib.core.utils import atomic_write, grid_dims, has_grid, load_metadata, safe_name
+from lib.core.utils import atomic_write, load_metadata, safe_name, sheet_dims
 from lib.studio.artist import (
     _render_single_panel,
     load_character_refs,
@@ -100,11 +100,7 @@ def cmd_rebuild_storyboard(args):
             logger.warning(f"  ⚠️  Scene {sid}: no panels in metadata, skipping")
             skipped += 1
             continue
-        if not has_grid(panel_count, panel_ar):
-            logger.info(f"  ⏭  Scene {sid}: no grid for {panel_count} panels, skipping")
-            skipped += 1
-            continue
-        cols, rows, _ = grid_dims(panel_count, panel_ar)
+        cols, rows = sheet_dims(panel_count, panel_ar)
 
         panel_imgs = []
         missing = []
@@ -449,10 +445,9 @@ def _panel_by_panel_scene(scene, metadata, panel_filter, args, project, prompts,
             logger.info(f"  ⏭  Panel {pid} passed QA earlier, image unchanged")
             passed += 1
             continue
-        if not reuse:
-            _render_single_panel(scene, panel, scene_id, 'static', aspect_ratio, project, img_llm, prompts, config)
-        if not panel_path.exists():
-            logger.error(f"  ❌ Panel {pid} failed to render, skipping")
+        if not (reuse or _render_single_panel(scene, panel, scene_id, 'static', aspect_ratio, project, img_llm,
+                                              prompts, config, force=True)) or not panel_path.exists():
+            logger.error(f"  ❌ Panel {pid} failed to render, skipping")  # never judge the image it was to replace
             continue
 
         # Keep the best version seen across the attempt loop: a refinement

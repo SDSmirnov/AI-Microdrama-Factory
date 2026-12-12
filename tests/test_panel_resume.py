@@ -45,6 +45,7 @@ class PanelResumeTests(unittest.TestCase):
         def render(*args, **kwargs):
             renders.append(1)
             self.png.write_bytes(_png((len(renders), 0, 0)))
+            return True
 
         def judge(**kwargs):
             judged.append(1)
@@ -73,6 +74,17 @@ class PanelResumeTests(unittest.TestCase):
     def test_without_skip_existing_an_existing_panel_is_rendered_again(self):
         self.png.write_bytes(_png((9, 9, 9)))
         self.assertEqual(self._run([{'needs_refinement': False, 'fidelity': 9}]), (0, 1, 1, 0))
+
+    def test_a_failed_render_is_never_judged_as_the_old_image(self):
+        """S3P6: the render skipped an existing PNG and the judge failed the old image again."""
+        self.png.write_bytes(_png((9, 9, 9)))
+        with mock.patch.object(storyboard, '_render_single_panel', return_value=False), \
+                mock.patch.object(storyboard, 'analyze_panel') as judge, \
+                mock.patch.object(storyboard, 'load_ref_catalog', return_value={}):
+            storyboard._panel_by_panel_scene(self.scene, {'scenes': [self.scene]}, None,
+                                             SimpleNamespace(max_attempts=2, threshold=5, skip_existing=False),
+                                             self.project, {}, {'image_generation': {}}, None, None)
+        judge.assert_not_called()
 
     def test_judge_failure_is_never_refined_and_counts_as_failed(self):
         failed, renders, judged, refines = self._run(

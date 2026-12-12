@@ -342,6 +342,17 @@ class LensClearanceTests(unittest.TestCase):
         self.assertNotIn('dining-table', groups)
         self.assertIn('tall-cabinet', groups)
 
+    def test_a_camera_outside_the_room_pulls_the_walls_it_stands_behind(self):
+        """Learning S1P1: a wide shot backed out through the right wall and re-aimed at a slant drew that wall."""
+        spec = build_sketch_spec(ANCHORS, [], {})
+        spec['views'] = [view([6.6, 1.0, 1.5], [3, 3, 1.0]), view([3, 2, 1.5], [3, 5, 1.5])]
+        outside, inside = (shapes.pulled_walls(spec, v) for v in spec['views'])
+        self.assertEqual(outside, {'right-wall'})
+        self.assertEqual(inside, set())
+        names = {m.name for m in shapes.room_scenes(spec)[0].meshes}
+        self.assertNotIn('right-wall', names)
+        self.assertIn('left-wall', names)
+
     def test_close_shot_cut_clears_the_wall_a_full_depth_ceiling_reaches(self):
         from lib.studio.room_sketch import _cut
         ceiling = _box('ceiling', (2.25, 3.0, 3.15), (4.5, 6.0, 0.1))  # front face at the far wall

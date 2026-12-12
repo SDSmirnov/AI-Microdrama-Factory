@@ -55,8 +55,14 @@ SHOT_SIZES = {
                'this large, not a room-wide shot',
     'WS': 'wide shot: whole figures with the space around them',
     'FEET': 'extreme close-up of the feet: shoes and the floor around them fill the frame; no face',
+    'HANDS': 'extreme close-up of the hands: the hands and what they hold or touch fill the frame; no face',
 }
 _FEET = re.compile(r'\b(?:feet|foot|shoes?|stilettos?|heels?|ankles?|boots?|toes?)\b', re.I)
+_HANDS = re.compile(r'\b(?:hands?|fingers?|fingertips?|fists?|palms?|knuckles?|grip)\b', re.I)
+# the shot held on a body part: 'Hold tightly on Martin's fingers twisting …' (target_trajectory)
+_HELD_ON = re.compile(r"\bon\s+(?:(?:his|her|their|the|\w+['’]s)\s+)?(?:\w+\s+){0,2}?"
+                      r"(?:hands?|fingers?|fingertips?|fists?|palms?|knuckles?|grip)\b", re.I)
+PART_SCALES = ('FEET', 'HANDS')  # body-part inserts: no face in frame
 
 
 # Where a frame's bottom edge crosses a body, metres below the head centre (Pose.head_z). The frame's width sets a
@@ -128,11 +134,27 @@ def parse_aspect(aspect: str) -> tuple[int, int]:
         return 9, 16
 
 
+def part_shot(panel: dict) -> str | None:
+    """'FEET' or 'HANDS': a close shot on someone's feet or hands. Feet when a focus target names them; hands when
+    one does, or the shot is held on them ('Hold tightly on Martin's fingers …'), and no focus target is a face
+    (Learning S1P4: an ECU of fingers twisting the bedsheet aimed at the head and was written as a face)."""
+    drama = panel.get('drama_requirements') or {}
+    focus = drama.get('focus_priority') or {}
+    if scale_of(panel) not in ('CU', 'ECU') or not isinstance(focus, dict):
+        return None
+    targets = f"{focus.get('primary_target') or ''} {focus.get('secondary_target') or ''}"
+    if _FEET.search(targets):
+        return 'FEET'
+    move = drama.get('movement_intent') or {}
+    held = str(move.get('target_trajectory') or '') if isinstance(move, dict) else ''
+    if not _FACE_FIRST.search(targets) and (_HANDS.search(targets) or _HELD_ON.search(held)):
+        return 'HANDS'
+    return None
+
+
 def feet_shot(panel: dict) -> bool:
     """A close shot whose focus targets are someone's feet or shoes."""
-    focus = (panel.get('drama_requirements') or {}).get('focus_priority') or {}
-    return scale_of(panel) in ('CU', 'ECU') and isinstance(focus, dict) and bool(
-        _FEET.search(f"{focus.get('primary_target') or ''} {focus.get('secondary_target') or ''}"))
+    return part_shot(panel) == 'FEET'
 
 
 # not a hyphenated compound (screen-left, TV-Camera) nor the screen's light
@@ -187,7 +209,7 @@ def insert_prop(panel: dict) -> str | None:
     if scale_of(panel) not in ('CU', 'ECU') or not isinstance(focus, dict) or screen_device(panel):
         return None
     text = str(focus.get('primary_target') or '')
-    if not text or _FACE_FIRST.search(text) or _FEET.search(text):
+    if not text or _FACE_FIRST.search(text) or _FEET.search(text) or _HANDS.search(text):
         return None
     actors = [str(a.get('name') or '').lower() for a in (panel.get('state') or {}).get('actors') or []]
     if text.lower() in actors:
@@ -281,7 +303,7 @@ def below_frame_props(panel: dict) -> list[str]:
     """Props a CU/ECU/MCU cannot show: resting low (on a knee, in a pocket, planted on the floor) and not a focus
     target. Listed in its refs, the image model drew them anyway, raised into the frame (WWIMF S2P2/P4: the knife from
     his knee to his throat; S2P8: the cane handle at Evelin's chin)."""
-    if scale_of(panel) not in ('ECU', 'CU', 'MCU') or feet_shot(panel):
+    if scale_of(panel) not in ('ECU', 'CU', 'MCU') or part_shot(panel):
         return []
     focus = (panel.get('drama_requirements') or {}).get('focus_priority') or {}
     named = f"{focus.get('primary_target') or ''} {focus.get('secondary_target') or ''}".lower() \

@@ -6,6 +6,7 @@ LLM that sees one chunk or one scene and fills every gap with the generic: they 
 the beats, lines, motifs, objects and looks an adaptation must keep — so nothing is left to guess.
 """
 import logging
+import re
 from pathlib import Path
 
 from lib.llm.base import BaseLLM
@@ -25,7 +26,7 @@ SPIRIT_SCHEMA = {
     "required": ["screenwriter", "archivist"],
 }
 
-_TASK = """You are the showrunner of a film adaptation made by LLM models: a screenwriter model that sees one scene at a time and an archivist model that sees one fragment at a time and writes every person's, place's and object's looks for the image and video models. Neither has read the whole book. Wherever the text leaves them room they fall back on the generic, condense away what makes this story itself, and guess the rest. Write two guides that stop that: concrete, story-specific, imperative, in English; quote the source verbatim in its own language where the words matter. Never generic film-making advice, never a plot summary for its own sake.
+_TASK = """You are the showrunner of a film adaptation made by LLM models: a screenwriter model that sees one scene at a time and an archivist model that sees one fragment at a time and writes every person's, place's and object's looks for the image and video models. Neither has read the whole book. Wherever the text leaves them room they fall back on the generic, condense away what makes this story itself, and guess the rest. Write two guides that stop that: concrete, story-specific, imperative, in English; quote the source verbatim in its own language where the words matter. Never generic film-making advice, never a plot summary for its own sake. Plain markdown: quote with double quotes, never backticks or code spans.
 
 SCREENWRITER GUIDE (markdown, these sections):
 ## Spine — the story in three sentences: what it is about beneath the plot, and the one effect the ending must land.
@@ -49,6 +50,18 @@ _NOTES = """You are reading part {n} of {total} of a novel for its film adaptati
 </PART>"""
 
 
+# each guide's '## <heading> —' lines in _TASK; a guide that lacks one was cut off: gemini-4-hydrogen closed the
+# archivist guide's string at its third line, on a backtick, with finish_reason stop
+SECTIONS = {k: re.findall(r'(?m)^## (.+?) —', part) for k, part in zip(GUIDES, _TASK.split('ARCHIVIST GUIDE'))}
+ASK_ATTEMPTS = 2
+
+
+def missing_sections(reply) -> list[str]:
+    """'<guide>: <heading>' for each section heading a guide of the reply lacks."""
+    return [f'{k}: {h}' for k, heads in SECTIONS.items() for h in heads
+            if not re.search(rf'(?m)^#+\s*{re.escape(h)}\b', g if isinstance(g := (reply or {}).get(k), str) else '')]
+
+
 def parts(text: str, size: int = PART_CHARS) -> list[str]:
     """The text cut at paragraph ends into pieces of at most `size` characters (a longer paragraph alone)."""
     out, cur = [], ''
@@ -69,10 +82,13 @@ def write_spirit(text: str, llm: BaseLLM, out_dir: Path) -> dict[str, Path]:
                              f'</NOTES>' for i, p in enumerate(pieces, 1))
     else:
         source = f'<NOVEL>\n{text}\n</NOVEL>'
-    reply = llm.make_json(f'{_TASK}\n\n{source}', schema=SPIRIT_SCHEMA)
-    missing = [k for k in GUIDES if not (reply or {}).get(k, '').strip()]
-    if missing:
-        raise RuntimeError(f"spirit: the reply has no {', '.join(missing)} guide {reply}")
+    for attempt in range(1, ASK_ATTEMPTS + 1):
+        reply = llm.make_json(f'{_TASK}\n\n{source}', schema=SPIRIT_SCHEMA)
+        if not (missing := missing_sections(reply)):
+            break
+        logger.warning(f"⚠️  spirit: cut-off guides, no {'; '.join(missing)} ({attempt}/{ASK_ATTEMPTS})")
+    else:
+        raise RuntimeError(f"spirit: the guides lack {'; '.join(missing)}: {str(reply)[:500]}")
     out_dir.mkdir(parents=True, exist_ok=True)
     written = {}
     for reader, name in GUIDES.items():

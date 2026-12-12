@@ -29,6 +29,11 @@ class ComposeTests(unittest.TestCase):
         self.assertEqual(sheet.getpixel((56 + 28, y)), (255, 255, 255))  # no fifth panel
 
 
+    def test_cols_default_by_panel_count(self):
+        cells = lambda n: [(None, f'P{i}') for i in range(n)]
+        self.assertEqual(compose([cells(4)], [1], row_h=10).width, 2 * 10)
+        self.assertEqual(compose([cells(9)], [1], row_h=10).width, 3 * 10)
+
     def test_widened_sketch_shows_whole(self):
         """A sketch widened to its view keeps its dimmed sides: the column takes its shape, nothing is cropped."""
         wide = self.tmp / 'wide.png'

@@ -130,6 +130,22 @@ class BibleComplexTests(unittest.TestCase):
         self.assertIn(design, entry_prompt(bible, office, [Slot('detective-office', '', VFE, 'X')], {}, []))
         self.assertNotIn('SHARED DESIGN', entry_prompt(bible, bible['entities']['ivan-petrov'], [], {}, []))
 
+    def test_casting_takes_a_characters_open_look_from_the_guide(self):
+        """Learning to Be Me: the guide's lean dark-haired insomniac was cast as a red-haired boy."""
+        bible, _ = self.build()
+        guide = {'archivist_guide': '## Essential looks\n- Ivan: lean, dark hair, insomnia circles.\n## Do not\n- x'}
+        ivan, office = bible['entities']['ivan-petrov'], bible['entities']['detective-office']
+        prompt = entry_prompt(bible, ivan, [], guide, [])
+        self.assertIn('insomnia circles', prompt)
+        self.assertNotIn('## Do not', prompt)
+        self.assertNotIn('STORY GUIDE', entry_prompt(bible, office, [], guide, []))
+        self.assertNotIn('STORY GUIDE', entry_prompt(bible, ivan, [], {}, []))
+
+    def test_a_variation_keeps_face_and_hair_not_the_outfit(self):
+        bible, _ = self.build()
+        prompt = entry_prompt(bible, bible['entities']['ivan-petrov'], [], {}, [])
+        self.assertIn('nothing of the base outfit, its colour included', prompt)
+
     def test_casting_links_a_current_card_without_rewriting_it(self):
         from lib.studio.bible_casting import cast_from_bible
         bible, _ = self.build()

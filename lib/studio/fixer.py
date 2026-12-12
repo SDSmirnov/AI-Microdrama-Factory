@@ -87,6 +87,17 @@ _APPENDIX_SYSTEM = """Ты — технический консультант п�
 - на столе до начала сцены лежат бумаги
 - свободное пространство для падения тела — не менее 1,5 м
 
+Одна локация — одно замкнутое помещение с одной коробкой ширина × глубина × высота. Смежные помещения (палата и
+коридор, предоперационная и операционная, кабинет и спальня) — всегда отдельные локации со своими размерами, даже
+в одной квартире или больнице; дверь или проход между ними указывай в обеих.
+
+Один выбор: где текст не уточняет деталь (бумажный дневник или планшет, сиденья вдоль или поперёк, кровать
+изголовьем к стене или боком), прими одно конкретное решение и пометь его «(принято)». Никаких «или», «либо»,
+«опционально», вариантов на выбор.
+
+Только мир истории: пиши о персонажах, ранах, крови, вживлённом порте так, как они есть в мире. Никакого съёмочного
+языка: актёр, массовка, дублёр, грим, накладка, бутафория, бутафорская кровь, глицерин, имитация, «если опускается».
+
 Пиши по-русски. Будь конкретен. Это технический документ для постановщика, а не критика текста."""
 
 
@@ -241,8 +252,8 @@ def _system(setting: str) -> str:
 
 
 def fix_episode(text: str, label: str, llm: BaseLLM, setting: str = '') -> dict | None:
-    """Logic fix + setup appendix for one episode → {text, claims, appendix}; None when the fix is unusable
-    (no marked text, or the word count drifted outside _WORD_RATIO)."""
+    """Logic fix of one episode → {text, claims}; None when the fix is unusable (no marked text, or the word count
+    drifted outside _WORD_RATIO)."""
     reply = _text(
             llm,
         prompt=(f"Используй роль ЗАНУДА-ЛОГИК. Проанализируй эпизод {label} по всем шести критериям, внеси ВСЕ "
@@ -256,16 +267,33 @@ def fix_episode(text: str, label: str, llm: BaseLLM, setting: str = '') -> dict 
     if not _words_ok(text, fixed):
         logger.error(f"  ❌ {label}: fix changed the length {len(text.split())} → {len(fixed.split())} words — rejected")
         return None
-    fixed = _unmixed(text, fixed, label)
+    return {'text': _unmixed(text, fixed, label), 'claims': claims}
+
+
+_REGISTRY_MARK = '=== РЕЕСТР ЛОКАЦИЙ ==='
+_REGISTRY_RULE = (f"В конце приложения — раздел {_REGISTRY_MARK}: по строке на каждую локацию эпизода, "
+                  "«- <название>: <ширина> × <глубина> × <высота> м».")
+
+
+def registry_lines(appendix: str) -> dict[str, str]:
+    """name → '- name: W × L × H м' from an appendix's registry section."""
+    section = appendix.partition(_REGISTRY_MARK)[2]
+    return {m[1].strip().casefold(): m[0].strip() for m in re.finditer(r'(?m)^\s*-\s*([^:\n]+):.*$', section)}
+
+
+def appendix_episode(fixed: str, label: str, llm: BaseLLM, registry: str = '') -> str | None:
+    """The setup appendix of one fixed episode, its rooms held to the registry of earlier episodes; None when empty."""
+    known = (f"УТВЕРЖДЁННЫЕ ЛОКАЦИИ прошлых эпизодов — то же помещение здесь носит то же название и те же размеры, "
+             f"никогда не заводится второй раз под другим именем:\n{registry}\n\n" if registry else '')
     appendix = _text(
-            llm,
-        prompt=f"По тексту эпизода {label} составь техническое приложение \"Мастер сеттинга и декораций\".\n\n"
-               f"Текст эпизода:\n\n{fixed}",
+        llm,
+        prompt=f"По тексту эпизода {label} составь техническое приложение \"Мастер сеттинга и декораций\".\n"
+               f"{_REGISTRY_RULE}\n\n{known}Текст эпизода:\n\n{fixed}",
         system_prompt=_APPENDIX_SYSTEM)
     if not (appendix or '').strip():
         logger.error(f"  ❌ {label}: empty appendix")
         return None
-    return {'text': fixed, 'claims': claims, 'appendix': appendix.strip()}
+    return appendix.strip()
 
 
 def _conflict_prompt(label: str, items: list[dict], text: str) -> str:
@@ -335,8 +363,10 @@ def _write(path: Path, text: str) -> None:
 def fix_book(raw_dir: Path, out_dir: Path, llm: BaseLLM, workers: int, setting: str = '',
              force: bool = False) -> list[str]:
     """raw_dir/*.txt → out_dir/<same>.txt (fixed prose only) + out_dir/appendix/<same>.md (setup for the bible)
-    + <same>.claims.md (review). Cached by raw text and prompts; the prose is rewritten only when its raw text or
-    prompts changed, so a later conflict fix survives re-runs. → failed episode ids."""
+    + <same>.claims.md (review). Fixes run in parallel, appendices then in episode order, each given the rooms of the
+    earlier ones (registry_lines) so an office keeps its size and name. Cached by raw text and prompts; the prose is
+    rewritten only when its raw text or the fix prompts changed (not the appendix's), so a later conflict fix survives
+    re-runs. → failed episode ids."""
     paths = sorted(raw_dir.glob('*.txt'))
     if not paths:
         raise FileNotFoundError(f"no episode files in {raw_dir}")
@@ -346,13 +376,12 @@ def fix_book(raw_dir: Path, out_dir: Path, llm: BaseLLM, workers: int, setting: 
 
     def one(p: Path) -> tuple[str, dict | None]:
         text = p.read_text(encoding='utf-8')
-        key = _hash('fix', _ZANUDA_SYSTEM, _APPENDIX_SYSTEM, _OUTPUT_RULES, setting, text)
+        key = _hash('fix', _ZANUDA_SYSTEM, _OUTPUT_RULES, setting, text)
         result = _cached(state / f'{p.stem}.json', key, lambda: fix_episode(text, p.stem, llm, setting), force)
         base = state / f'{p.stem}.base'  # key of the fix the prose file was written from
         if result and (force or not (out_dir / p.name).exists() or not base.exists()
                        or base.read_text() != key):
             _write(out_dir / p.name, result['text'])
-            _write(out_dir / 'appendix' / f'{p.stem}.md', result['appendix'])
             _write(out_dir / 'appendix' / f'{p.stem}.claims.md', result['claims'] or '_нет правок_')
             base.write_text(key)
         return p.stem, result
@@ -366,7 +395,22 @@ def fix_book(raw_dir: Path, out_dir: Path, llm: BaseLLM, workers: int, setting: 
 
     with ThreadPoolExecutor(max_workers=workers) as ex:
         results = list(ex.map(lambda p: progress.run(lambda: one(p), describe), paths))
-    return [stem for stem, r in results if r is None]
+    failed, registry = [stem for stem, r in results if r is None], {}
+    progress = Progress('appendix', len(results) - len(failed))
+    for stem, r in results:
+        if r is None:
+            continue
+        rooms = '\n'.join(registry.values())
+        key = _hash('appendix', _APPENDIX_SYSTEM, _REGISTRY_RULE, r['text'], rooms)
+        appendix = progress.run(lambda: _cached(state / f'{stem}.appendix.json', key,
+                                                lambda: appendix_episode(r['text'], stem, llm, rooms), force),
+                                lambda a: f"{stem}: " + (f"{len(registry_lines(a))} room(s)" if a else '❌ no appendix'))
+        if appendix is None:
+            failed.append(stem)
+            continue
+        _write(out_dir / 'appendix' / f'{stem}.md', appendix)
+        registry |= {k: v for k, v in registry_lines(appendix).items() if k not in registry}  # the first stays
+    return sorted(failed)
 
 
 def fix_book_conflicts(out_dir: Path, bible: dict, llm: BaseLLM, workers: int, setting: str = '',

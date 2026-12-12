@@ -36,6 +36,7 @@ from lib.studio.room_models import (
     classify_object,
     door_opens,
     is_facade,
+    is_backless,
     is_swivel,
     keyword_dims_m,
     partition_pieces,
@@ -86,6 +87,22 @@ def _is_full_height_wall(obj: dict, category: str) -> bool:
         for token in (' feature wall ', ' window wall ', ' shelving wall ',
                       ' full height wall ', ' floor to ceiling wall ')
     )
+
+
+_LONG_SEATS = frozenset({'bed', 'sofa', 'bench'})
+
+
+def long_seat_facing(category: str, facing: float, along_x: bool, xf: float, yf: float) -> float:
+    """The way a long seat's front points, snapped to its footprint: a bed's foot along its length, a sofa's or a
+    bench's front across it; the stated facing's side, else away from the nearer wall it backs onto. Turned by a
+    facing on the wrong axis, a 1.75 m bed was built 1.75 m wide and a sofa backed onto its own end (Learning)."""
+    front_x = along_x if category == 'bed' else not along_x
+    if facing >= 0:
+        rad = math.radians(facing)
+        toward = math.sin(rad) if front_x else -math.cos(rad)  # toward x=1 / toward y=1
+        if abs(toward) > 0.5:
+            return (90.0 if toward > 0 else 270.0) if front_x else (180.0 if toward > 0 else 0.0)
+    return (90.0 if xf < 0.5 else 270.0) if front_x else (180.0 if yf < 0.5 else 0.0)
 
 
 def _hinge_sign(hinge_side, along_x: bool) -> int:
@@ -248,6 +265,8 @@ def build_sketch_spec(anchor_points: dict, view_names: list[str], config: dict,
             continue
         center_x = _fraction(obj.get('x')) * width_m
         center_y = _fraction(obj.get('y')) * depth_m
+        if category in _LONG_SEATS and abs(size_x - size_y) > 0.1:
+            facing = long_seat_facing(category, facing, size_x > size_y, center_x / width_m, center_y / depth_m)
 
         # Legacy anchors describe wall features by their projected footprint in
         # the entrance view, so a feature can be declared wider across the room
@@ -347,6 +366,7 @@ def build_sketch_spec(anchor_points: dict, view_names: list[str], config: dict,
                 'hinge_sign': _hinge_sign(obj.get('hinge_side'), along_x),
                 **door,
                 **({'swivel': True} if category == 'chair' and is_swivel(obj) else {}),
+                **({'backless': True} if is_backless(obj) else {}),
             })
 
     views = []

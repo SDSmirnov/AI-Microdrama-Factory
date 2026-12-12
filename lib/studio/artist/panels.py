@@ -83,6 +83,9 @@ def _panel_blocking_context(scene: dict, panel: dict, project: 'Project', aspect
     # room_blocking imports artist view math: a module-level import here would cycle through artist/__init__
     from lib.studio.blocking_sketch import (
         block_text,
+        crop_mode,
+        frame_crop,
+        frames_across,
         label,
         layer_mode,
         mannequin_layer,
@@ -96,7 +99,7 @@ def _panel_blocking_context(scene: dict, panel: dict, project: 'Project', aspect
     anchors = '' if blocking and not isinstance(blocking, RoomBlocking) else _panel_anchor_context(panel, project)
     if blocking is None:
         return '\n'.join(filter(None, [place_block(panel, scene, project.character_info.get), anchors])), None
-    sketch = None
+    sketch, band = None, True
     path = panel_sketch(blocking, project.ref_dir) if mode == 'sketch' and with_sketch else None
     if path:
         sketch = _copy(path)
@@ -111,9 +114,11 @@ def _panel_blocking_context(scene: dict, panel: dict, project: 'Project', aspect
                 sketch = [BACKGROUND_HEAD, _copy(png), _ref_label(view, info.get('type', 'Room'), info.get('visual_desc')
                                                                    or info.get('video_visual_desc', '')),
                           sketch, SKETCH_LABEL.replace('IMAGE 1', 'IMAGE 2'), _copy(layer), LAYER_LABEL]
+    if sketch is not None and not isinstance(sketch, list) and crop_mode() and (across := frames_across(blocking)) > 1:
+        sketch, band = frame_crop(sketch, across), False
     logger.info(f"    🎭 Blocking: {label(blocking)}{' + sketch' if sketch else ''}"
                 f"{' + background + mannequin layer' if isinstance(sketch, list) else ''}")
-    text = block_text(blocking, with_sketch=sketch is not None, image=2 if isinstance(sketch, list) else 1)
+    text = block_text(blocking, with_sketch=sketch is not None, image=2 if isinstance(sketch, list) else 1, band=band)
     return '\n'.join(filter(None, [text, anchors])), sketch
 
 
@@ -352,11 +357,14 @@ def _render_single_panel(
     llm: BaseLLM,
     prompts: dict,
     config: dict,
-):
+    force: bool = False,
+) -> bool:
+    """Render one panel frame; True when a new image was written. An existing one is kept unless `force`
+    (panel-by-panel-with-qa without --skip-existing re-renders: it re-judged the old image instead, Learning S3P6)."""
     out_path = _panel_output_path(project, scene_id, panel['panel_index'], frame_type)
-    if out_path.exists():
+    if out_path.exists() and not force:
         logger.info(f"  ⏭  Skip {out_path.name} (exists)")
-        return
+        return False
 
     logger.info(f"  🎨 Rendering {out_path.name} ...")
 
@@ -387,13 +395,14 @@ def _render_single_panel(
         if img_bytes:
             atomic_write(out_path, img_bytes)
             logger.info(f"    ✅ Saved {out_path}")
-        else:
-            logger.error(f"    ❌ Empty response for {out_path.name}")
+            return True
+        logger.error(f"    ❌ Empty response for {out_path.name}")
     except Exception as e:
         logger.error(f"    ❌ Failed {out_path.name}: {e}")
     finally:
         for img in opened_imgs:
             img.close()
+    return False
 
 
 def render_panels(

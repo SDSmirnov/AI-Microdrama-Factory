@@ -45,6 +45,7 @@ Defaults in parentheses. `AI_*` make variables are exported to the CLI.
 - `AI_RENDER3D` (`blender` | `pyvista` | `auto` = pyvista when installed).
 - `AI_DRIVE_SIDE` (`lhd` | `rhd`; a vehicle JSON's `drive_side` wins).
 - `AI_PANEL_ANCHOR_BLOCK=0`: drop the anchor block from panel render and QA prompts.
+- `AI_SKETCH_CROP=1` (A/B): panel renders get the blocking sketch cropped to its frame band and no band line (`blocking_sketch.frame_crop`); the QA judge still gets the whole sketch.
 - `AI_MANNEQUIN_LAYER=1` (A/B): room and outdoor renders take IMAGE 1 the view PNG, IMAGE 2 the blocking sketch, IMAGE 3 the mannequin layer (the panel's mannequins alone, from the view's own camera, so they lie on IMAGE 1), then the other refs. The layer is the view sketch with minus without mannequins, near mannequin colours only (`blocking_sketch.mannequin_layer`). Panels whose view shows none of their people, and the QA judge, are unchanged.
 
 ## Prompt A/B switches

@@ -512,10 +512,11 @@ def find_ref(name: str, catalog: Dict[str, Dict]) -> Optional[Dict]:
 # Grid slicing
 # ---------------------------------------------------------------------------
 
-def slice_grid(grid_path: Path, panels_count: int) -> List[Image.Image]:
+def slice_grid(grid_path: Path, panels_count: int, panel_ar: str = "9:16") -> List[Image.Image]:
+    """A landscape 12-grid is 3×4, a portrait one 4×3: the panels' aspect picks the layout."""
     with Image.open(grid_path) as img:
         w, h = img.size
-        cols, rows, _ = grid_dims(panels_count)
+        cols, rows, _ = grid_dims(panels_count, panel_ar)
         return [img.crop(box).copy() for box in panel_boxes(w, h, cols, rows, panels_count)]
 
 
@@ -586,6 +587,18 @@ def _history_block(history: list | None) -> str:
             + "\nDo not prescribe a fix that did not hold again: write a different one, or fix_action regen.\n")
 
 
+def capped_refs(chars: list[str], locs: list[str], cap: int = MAX_REFS_PER_PANEL) -> list[str]:
+    """The refs whose images the judge gets, up to cap: characters and props first, but the first location always
+    keeps a slot (a crowded panel was judged with no room to judge it against)."""
+    locs = list(dict.fromkeys(locs))
+    names = [n for n in dict.fromkeys(chars) if n not in locs]
+    kept = names[:cap - min(1, len(locs))]
+    kept += locs[:cap - len(kept)]
+    if dropped := [n for n in names + locs if n not in kept]:
+        logger.warning(f"  ⚠️  over {cap} refs: no image of {', '.join(dropped)} for the judge")
+    return kept
+
+
 def analyze_panel(
     llm: BaseLLM,
     panel_img: Image.Image,
@@ -611,7 +624,7 @@ def analyze_panel(
     loaded_refs: List[str] = []
 
     opened_ref_imgs: List[Image.Image] = []
-    for rname in ref_names[:MAX_REFS_PER_PANEL]:
+    for rname in capped_refs(char_ref_names, loc_ref_names):
         ref = find_ref(rname, ref_catalog)
         if ref and ref.get("img_path"):
             try:
@@ -850,6 +863,7 @@ def process_scene(
     output_dir: Path = DEFAULT_OUTPUT_DIR,
     prev_scene_last_panel: str = None,
     prompts: dict = None,
+    panel_ar: str = "9:16",
 ) -> List[Dict]:
     scene_id = scene["scene_id"]
     grid_path = output_dir / f"scene_{scene_id:03d}_grid_combined.png"
@@ -858,7 +872,7 @@ def process_scene(
     actual_panel_count = len(panels) if panels else panels_per_scene
 
     if grid_path.exists():
-        panel_images_list = slice_grid(grid_path, actual_panel_count)
+        panel_images_list = slice_grid(grid_path, actual_panel_count, panel_ar)
         # index 0-based list → dict by panel_index for uniform access below
         panel_images: Dict[int, "Image.Image"] = {
             i + 1: img for i, img in enumerate(panel_images_list)

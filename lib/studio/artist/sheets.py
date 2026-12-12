@@ -10,7 +10,7 @@ from lib.studio.blocking import parse_aspect
 
 logger = logging.getLogger(__name__)
 
-ROW_H, CAP, COLS, GUTTER = 560, 36, 3, 40
+ROW_H, CAP, GUTTER = 560, 36, 40
 
 
 def _shape(cells: list, default: float) -> float:
@@ -34,10 +34,11 @@ def _cell(path: Path | None, w: int, h: int) -> Image.Image:
     return cell
 
 
-def compose(grids: list[list], ratios: list[float], cols: int = COLS, row_h: int = ROW_H) -> Image.Image:
-    """Grids of (path, caption) side by side, `cols` cells wide; cell k of every grid shares a row."""
+def compose(grids: list[list], ratios: list[float], cols: int | None = None, row_h: int = ROW_H) -> Image.Image:
+    """Grids of (path, caption) side by side, `cols` cells wide (None: 2 for 4 or 6 panels, else 3); cell k of every
+    grid shares a row."""
     widths = [round(row_h * r) for r in ratios]
-    cols = 2 if max(map(len, grids)) in [4,6] else 3
+    cols = cols or (2 if max(map(len, grids)) in (4, 6) else 3)
     rows = math.ceil(max(map(len, grids)) / cols)
     sheet = Image.new('RGB', (cols * sum(widths) + GUTTER * (len(grids) - 1), rows * (row_h + CAP)), 'white')
     draw, font = ImageDraw.Draw(sheet), ImageFont.load_default(size=20)

@@ -6,7 +6,7 @@
   - `custom_prompts/screenwriter_guide.md` goes into the screenwriter's system prompt as STORY SPIRIT (`prompts.spirit_block`).
   - `custom_prompts/archivist_guide.md` goes into the bible's extraction and look prompts and their cache keys (`archivist._guide_block`).
 - **`split-book`** (`bookbinder`) cuts the novel into episodes of ~6000 words of whole chapters, using verbatim split anchors. Back matter is dropped. No cache.
-- **`logic`** (`fixer`) makes prose filmable: physical, spatial, temporal and causal fixes, and action scaled to what actors can do. It writes a setup appendix (`book-split/appendix/<ep>.md`) and claims (`<ep>.claims.md`). `--bible` rewrites only the sentences the bible flagged, once per conflict set.
+- **`logic`** (`fixer`) makes prose filmable: physical, spatial, temporal and causal fixes, and action scaled to what actors can do. It writes a setup appendix (`book-split/appendix/<ep>.md`) and claims (`<ep>.claims.md`). Appendices run after all fixes, in episode order, each given the earlier ones' room registry (`fixer.registry_lines`); they are cached apart from the fix, so an appendix prompt change never rewrites the prose. `--bible` rewrites only the sentences the bible flagged, once per conflict set.
 - `logic` and `bible` cache every call by content hash (`book-split/.logic/`, `story_bible/.cache/`).
 
 ## Story bible (`archivist`)
@@ -15,13 +15,13 @@
 
 - **Types**: a person, animal, creature, or robot or machine moving by its own will or program is a `Character`; a thing handled or used is an `Object` (`prompts.AGENTS`, rule 10).
 - **Periods** have a `detour` (`none` | `flashback` | `foresight` | `vision`) and a `setting` ('' = the book's). A detour passage inside a chunk, located by its first and last words, gets its own period.
-- **Base look** is the entity's first present look. Variants are:
+- **Base look** is the entity's look in its base period: the first present one; for a character whose adult age the facts state, the first present one where no fact states it a child (`archivist._base_period`: a memoir's childhood may be present). Another age is a variant. Variants are:
   - earlier, later or other-world looks;
   - looks worn for a job, activity or place;
   - an item off or on, or a binding;
   - each stage of a thing built or destroyed.
 
-  Image models cannot derive these from the base. In an entity enriched in parts, only part 1 holds the base (`archivist._LATER_PART`).
+  Image models cannot derive these from the base. In an entity enriched in parts, only the part holding the base period holds the base (`archivist._OTHER_PART`).
 - **Guards**:
   - `visual_desc` is cut at a dump of the answer's own fields (`_undumped`).
   - A clause another person's facts state is dropped from a person's look (`_drop_bleed`).
@@ -43,6 +43,7 @@
 Bible casting runs when the bible has a chapter whose id is the novel's file stem, or with `--all`. Otherwise casting logs a warning and falls back to text casting, which names refs differently.
 
 - **Which refs exist** (`archivist.needs_ref`): 3+ facts, 2+ chapters, or a character named 2+ times or an object 5+ times (`MENTIONS`). Each gets its base look plus one variation per variant in the chapter's story time, and every place gets every view.
+- **Casting a look**: a character's entry gets the `spirit` guide's Essential looks for what the bible leaves open (`bible_casting.guide_looks`). A variation keeps the base's face and hair, aged when its age differs; its clothing and colours are its own (casting rule 3, `ref_render`'s SAME PERSON line).
 - **Vehicles**:
   - A vehicle with Room entities of its own (`<vehicle>-…`, or a saloon its text names: `bible_casting.vehicle_of`) gets only an `Exterior`; the rooms are its inside. The bible names compartments as Rooms under the vehicle (`archivist._RULES` 5), sized as the 4–8 m section where action happens (`vehicle_interior`).
   - A walk-in vehicle without compartments (bus, trolleybus, minibus, train carriage, tram, airliner: `vehicle_geometry.vehicle_kind`, `bible_casting.walk_in`) gets an `Exterior` plus a Room's eight views under its own name.

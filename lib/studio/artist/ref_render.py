@@ -141,8 +141,9 @@ def _render_single_ref(char: dict, config: dict, project: Project, llm: BaseLLM,
             opened_imgs.append(img)
             refs.append(img)
             refs.append(
-                f"↑ SAME PERSON: \"{style_ref}\" — keep face, hair, age and build IDENTICAL; "
-                f"change only the outfit and accessories described below.\n"
+                f"↑ SAME PERSON: \"{style_ref}\" — keep the face and hair IDENTICAL, aged as the description "
+                f"below says when it gives another age; the outfit and accessories are the description's alone: "
+                f"nothing of this image's clothing or its colours carries over.\n"
                 if style_ref == char.get('character_ref') else
                 f"↑ Visual style reference for \"{style_ref}\" — match this aesthetic.\n"
             )

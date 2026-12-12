@@ -572,7 +572,7 @@ class InteriorViewTests(unittest.TestCase):
              'visual_start': 'CU 85mm eye-level\nKidnapper: frame-right FG, back of the head\nGirl: frame-center MG'}
         annotate([{'location': 'Black-SUV', 'panels': [p]}], self.REFS.get)
         self.assertEqual(p['references'], ['Girl'])
-        self.assertEqual(p['visual_start'], 'CU 85mm eye-level\nGirl: frame-center MG')
+        self.assertEqual(p['visual_start'], 'CU 85mm eye-level cam@ots:rear-left>rear-right\nGirl: frame-center MG')
         self.assertEqual({a['name']: a['in_frame'] for a in p['state']['actors']},
                          {'Driver': False, 'Kidnapper': False, 'Girl': True})
 
@@ -589,6 +589,59 @@ class InteriorViewTests(unittest.TestCase):
         ruslan, alisa = p['visual_start'].splitlines()[1:]
         self.assertIn('SIDE→gaze:Alisa,chest->windshield,head->Alisa', ruslan)
         self.assertIn('→gaze:Ruslan,chest->windshield,head->Ruslan', alisa)
+
+    def test_a_car_panel_takes_the_seat_cameras_header_and_no_street_anchors(self):
+        """Billionaire S1: Pass 2 stood the camera at a bus shelter of the street the windows show, with a 133 mm lens,
+        and Pass 1B seated Alisa 'at [station-double-arm-lantern]' beside the VEHICLE BLOCKING's own seat camera."""
+        from lib.studio.room_blocking import annotate
+        alisa = {**actor('Alisa', 'in the rear passenger-side seat at [station-double-arm-lantern], 1.2m toward '
+                                  '[behind-end-building-facade] from Kidnapper', gaze='[right-stalinist-highrise-facade]'),
+                 'chest_direction': 'toward [far-intersection-traffic-lights]'}
+        p = {**panel([actor('Driver', "in the driver's seat", in_frame=False), alisa], scale='CU'),
+             'references': ['Alisa'],
+             'visual_start': 'CU 133mm eye-level cam@[right-bus-shelter-30m]\n'
+                             'Alisa: frame-center BG, eyes on [right-stalinist-highrise-facade]'}
+        annotate([{'location': 'Black-SUV', 'panels': [p]}], self.REFS.get)
+        header, line = p['visual_start'].splitlines()
+        b = vg.panel_blocking(p, {'location': 'Black-SUV'}, self.REFS.get)
+        self.assertEqual(header, f'CU {vg.equivalent_focal_mm(b.camera)}mm eye-level cam@{b.shot}')
+        self.assertEqual(line, 'Alisa: frame-center BG, eyes on right stalinist highrise facade')
+        seated = p['state']['actors'][1]
+        self.assertEqual(seated['position'], 'in the rear passenger-side seat')
+        self.assertEqual(seated['gaze_target'], 'right stalinist highrise facade')
+        self.assertNotIn('chest_direction', seated)
+
+    def test_a_speakers_back_of_the_head_turns_the_shot_even_one_pass_2_chose(self):
+        """Billionaire S1P3: a mirror-back MS of the front passenger talking to the rear seat; every render turned his
+        face to the lens and failed QA."""
+        crew = [actor('Ruslan', 'x', seat='front-passenger', gaze='Alisa'), actor('Alisa', 'x', seat='rear-right', gaze='Ruslan')]
+        quiet = {**panel(crew, scale='MS', vehicle_shot='mirror-back'), 'references': ['Ruslan', 'Alisa']}
+        self.assertEqual(vg.panel_blocking(quiet, {'location': 'Black-SUV'}, self.REFS.get).shot, 'mirror-back')
+        talking = {**quiet, 'dialogue': 'Ruslan (m): "Как тебе ночная Москва?"'}
+        b = vg.panel_blocking(talking, {'location': 'Black-SUV'}, self.REFS.get)
+        self.assertNotEqual(b.shot, 'mirror-back')
+        ruslan = next(o for o in b.occupants if o.name == 'Ruslan')
+        self.assertGreater(vg._face_cos(b.camera, ruslan, b.body, b.side), vg._FACE_SEEN)
+        listening = {**quiet, 'dialogue': 'Alisa (f): "Красиво."'}  # her face is seen: the shot stands
+        self.assertEqual(vg.panel_blocking(listening, {'location': 'Black-SUV'}, self.REFS.get).shot, 'mirror-back')
+
+    def test_the_crop_test_sends_the_frame_band_alone_and_no_band_line(self):
+        """AI_SKETCH_CROP=1: CU and ECU rendered as MS (Billionaire S1), as if the model drew the dimmed cabin too."""
+        import tempfile
+        from PIL import Image
+        from lib.studio import blocking_sketch
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'sketch.png'
+            Image.new('RGB', (1152, 1024), 'grey').save(path)
+            blocking_sketch._mark_frame(path, 576)
+            with Image.open(path) as img:
+                band = blocking_sketch.frame_crop(img.convert('RGB'), 2.0)
+        self.assertEqual(band.size, (568, 1024))
+        self.assertGreater(min(band.getpixel((x, 500))[0] for x in range(band.width)), 60)  # no black edge, not dimmed
+        b = vg.panel_blocking({**panel(REAR_PAIR, scale='CU'), 'references': ['Girl']}, {'location': 'Black-SUV'},
+                              self.REFS.get)
+        self.assertIn('undimmed central band', blocking_sketch.block_text(b, with_sketch=True))
+        self.assertNotIn('undimmed central band', blocking_sketch.block_text(b, with_sketch=True, band=False))
 
     def test_seated_twists_fail_every_pass(self):
         """Pass 1A, 2 and 3 all wrote Ruslan's torso turned toward the rear (CAR_SEATED); a head turn is fine."""

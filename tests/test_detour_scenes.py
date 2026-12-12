@@ -12,7 +12,7 @@ import os
 
 from lib.animation.prompt_builder import build_video_prompt
 from lib.core.prompts import scene_arc, scene_setting
-from lib.core.utils import DETOUR_PANEL_COUNTS, detour, has_grid
+from lib.core.utils import DETOUR_PANEL_COUNTS, detour, grid_dims, has_grid, sheet_dims
 from lib.studio import ledger
 from lib.studio.screenwriter import scenes as scenes_mod
 from lib.studio.screenwriter.episodes import DETOUR_RULE, _clamp_panel_counts, _extract_episode_exit
@@ -125,6 +125,18 @@ class FlashbackSceneTests(unittest.TestCase):
         self.assertFalse(has_grid(2, '16:9'))
         self.assertFalse(has_grid(3, '9:16'))
         self.assertTrue(has_grid(4, '16:9'))
+
+
+class SheetTests(unittest.TestCase):
+    def test_rebuild_storyboard_sheets_any_panel_count(self):
+        """rebuild-storyboard skipped every scene whose count had no generation grid (7, 8, 11 panels)."""
+        self.assertEqual(sheet_dims(12, '9:16'), grid_dims(12, '9:16')[:2])
+        self.assertEqual(sheet_dims(5, '9:16'), (3, 2))
+        self.assertEqual(sheet_dims(7, '16:9'), (2, 4))
+        for ar in ('9:16', '16:9'):
+            for n in range(1, 30):
+                cols, rows = sheet_dims(n, ar)
+                self.assertTrue(cols * rows >= n > (rows - 1) * cols, (ar, n))  # every panel, no empty row
 
 
 class DetourKindTests(unittest.TestCase):

@@ -11,7 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from lib.core import prompts as prompts_mod
 from lib.studio import archivist, spirit
 
-GUIDES = {"screenwriter": "## Spine\nA murder told as a joke.", "archivist": "## Looks that are variants\nFortunato - no cap"}
+GUIDES = {k: "\n".join(f"## {h}\nA murder told as a joke." for h in heads) for k, heads in spirit.SECTIONS.items()}
 
 
 class FakeLLM:
@@ -51,6 +51,22 @@ class WriteSpiritTests(unittest.TestCase):
                 spirit.write_spirit("text", FakeLLM({"screenwriter": "x", "archivist": " "}), Path(d))
             self.assertEqual(list(Path(d).iterdir()), [])
 
+    def test_a_cut_off_guide_is_asked_again(self):
+        """gemini-4-hydrogen ended the archivist guide on a backtick at its third line, finish_reason stop."""
+        cut = {**GUIDES, "archivist": "## Essential looks\n- **Martin**: tired dark eyes, and a composed, `"}
+        llm = FakeLLM(cut)
+        llm.make_json = lambda prompt, schema=None, max_tokens=0: llm.json_prompts.append(prompt) or (
+            cut if len(llm.json_prompts) == 1 else GUIDES)
+        with tempfile.TemporaryDirectory() as d:
+            written = spirit.write_spirit("text", llm, Path(d))
+            self.assertEqual(written["archivist"].read_text(), GUIDES["archivist"] + "\n")
+        self.assertEqual(len(llm.json_prompts), 2)
+        self.assertEqual(spirit.missing_sections(cut), [f"archivist: {h}" for h in spirit.SECTIONS["archivist"][1:]])
+
+    def test_inline_backticks_pass(self):
+        ticked = {**GUIDES, "archivist": GUIDES["archivist"].replace("joke.", "`bland, tranquil face`")}
+        self.assertEqual(spirit.missing_sections(ticked), [])
+
     def test_parts_cut_at_paragraph_ends(self):
         self.assertEqual(spirit.parts("aa\n\nbb\n\ncc", 6), ["aa\n\nbb", "cc"])
         self.assertEqual(spirit.parts("a" * 9, 4), ["a" * 9])
@@ -77,7 +93,7 @@ class ReadersTests(unittest.TestCase):
         self.assertNotIn("STORY GUIDE", archivist._chunk_prompt(chunk))
         cache = Path(tempfile.gettempdir())
         self.assertNotEqual(archivist._chunk_entry(chunk, 1, cache)[1], archivist._chunk_entry(guided, 1, cache)[1])
-        self.assertIn("Fortunato - no cap", archivist._enrich_prompt("Fortunato", "Character", "victim", "", "p1",
+        self.assertIn("## Looks that are variants", archivist._enrich_prompt("Fortunato", "Character", "victim", "", "p1",
                                                                        [], [], "", guide=GUIDES["archivist"]))
 
 

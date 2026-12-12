@@ -33,7 +33,7 @@ TTS_MODEL = "google/gemini-3.8-flash-tts"
 SPEECH_RATE = 24_000  # Hz of the bare 16-bit mono PCM gpt-audio streams and Gemini TTS speaks
 # OpenRouter reserves the price of max_tokens; DeepSeek spends ~1 token per Cyrillic letter, so a Russian episode split
 # (~44k tokens elsewhere) runs past 64k there; Gemini caps output at 65,536 whatever is asked
-REPLY_TOKENS = 164_000
+REPLY_TOKENS = 64_000
 
 
 def _raise_with_body(resp) -> None:

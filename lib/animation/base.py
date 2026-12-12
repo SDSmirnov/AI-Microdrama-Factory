@@ -29,6 +29,7 @@ ANIMATION_PROHIBITIONS = (
     "NO oral liquids — no saliva, drool, foam, or spittle.\n"
     "NO theatrical facial extremes: no bared teeth in anger, no sustained gaping mouth, "
     "no frozen wide-eye terror held beyond 1s.\n"
+    "NO crying face for fear or shock: no trembling chin, no knotted jaw, no deeply drawn brows.\n"
 )
 
 

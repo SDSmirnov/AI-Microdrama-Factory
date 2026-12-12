@@ -539,7 +539,7 @@ class CameraTests(unittest.TestCase):
         p['state']['must_show'] = ['Director']
         block = blocking_block(panel_blocking(p, None, refs.get, '9:16'))
         self.assertIn('Director at its frame-right end, Manager at its far long side — at right angles', block)
-        self.assertIn('- Director (seated, at [ceo-armchair]): cut by the frame-right edge, 2.2 m from the lens, '
+        self.assertIn('- Director (seated, at [ceo-armchair]): cut by the frame-right edge, 2.1 m from the lens, '
                       '1.0 m nearer than Manager: a little larger than Manager, no nearer', block)
         self.assertNotIn('out of focus', block)
 

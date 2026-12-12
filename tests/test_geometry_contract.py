@@ -108,11 +108,13 @@ class IntentTests(unittest.TestCase):
         self.assertEqual(p['references'], ['Ann', 'Max'])
 
     def test_a_person_the_camera_misses_goes_out_and_loses_their_ref(self):
+        """Max 2 m from Ann: beyond arm's reach an ECU of her does not widen to a room (room_blocking._REACH_M)."""
         p = panel(actor('Ann', 'far-spot'), actor('Max', 'near-spot'), scale='ECU', references=['Max'])
         p['state']['must_show'] = ['Max']
         stats = annotate([{'scene_id': 1, 'panels': [p]}], REFS.get)
         self.assertEqual(flags(p), {'Ann': True, 'Max': False})
         self.assertEqual(p['references'], ['Ann'])
+        self.assertEqual(p['drama_requirements']['shot_scale'], 'ECU')
         self.assertIn('is in must_show but no camera', ' '.join(c[3] for c in stats['conflicts']))
 
     def test_the_camera_is_built_on_the_intent_alone(self):

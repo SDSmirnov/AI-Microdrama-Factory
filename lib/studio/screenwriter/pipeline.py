@@ -313,7 +313,7 @@ def analyze_scenes_master(
             )
         if review_script:
             _dump(output_dir / "animation_episodes.draft.json", episodes)
-            episodes, critique = review(episodes, prompts, config, llm, character_info, scope=scope)
+            episodes, critique = review(episodes, prompts, config, llm, character_info, scope=scope, text=text)
             _dump(output_dir / "animation_episodes.critique.json", critique)
         _dump(episodes_path, episodes)
         if state:

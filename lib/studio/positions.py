@@ -10,7 +10,7 @@ import re
 from dataclasses import dataclass
 
 from lib.studio.ledger import _room_m, area_of, location_anchors, panel_place, terrain  # noqa: F401  (re-exported)
-from lib.studio.room_models import (DEFAULT_CATEGORY, DEFAULT_HEIGHT_M, FLOOR_STANDING, classify_object, is_sloped,
+from lib.studio.room_models import (DEFAULT_CATEGORY, DEFAULT_HEIGHT_M, FLOOR_STANDING, classify_object, is_backless, is_sloped,
                                      is_spot, row_count, walkable_floor_m)
 from lib.studio.blocking import SCREEN_DEVICE
 from lib.studio.room_geometry import flight_facing, on_level, underfoot_m, up_a_level
@@ -30,6 +30,7 @@ _BODY_CLEAR_M = 0.3  # a body's half depth: its spot keeps this far from a solid
 _ALONG_M = 3.0       # looking at what one stands on: the point this far ahead along one's facing
 _SEAT_TURN_DEG = 60.0  # beyond it a seated person would sit sideways; the eyeline turns the rest
 _SEAT_M = 0.6  # one seat of a bench, sofa or row of chairs: 'the left seat' is the end seat's centre
+_SEAT_INSET_M = 0.2  # a body sharing a seat sits this far inside its edge
 # 'the left-wall seat of [operator-chairs]', 'the right end of [bench]', 'the middle seat': image-left/right of the
 # entrance view, as left-of/right-of (Lincor S1: everyone 'on' a 3.2 m row of chairs sat at its centre)
 _SEAT_SIDE = re.compile(r'\b(?:image-)?(left|right|cent(?:er|re)|middle)(?:most|[- ](?:wall|hand))?[- ]'
@@ -88,6 +89,12 @@ class Pose:
     landmark: tuple[float, float] | None = None  # normalized point of the landmark they look at
     carried_by: str | None = None  # in someone's arms: lying across their front at carrying height
     face_down: bool = False
+    body_deg: float | None = None  # lying: where the head end points, when not where the face looks (_beside)
+
+    @property
+    def axis_deg(self) -> float:
+        """A lying body's head end, from the hip spot: its own axis, else its facing."""
+        return self.facing_deg if self.body_deg is None else self.body_deg
 
     def metres(self, room_m) -> tuple[float, float]:
         return self.x * room_m[0], self.y * room_m[1]
@@ -102,7 +109,8 @@ class Pose:
                 'facing_deg': round(self.facing_deg), 'posture': self.posture, 'anchor': self.anchor, 'source': self.source,
                 **({'floor_m': round(self.floor_m, 2)} if self.floor_m else {}),
                 **({'carried_by': self.carried_by} if self.carried_by else {}),
-                **({'face_down': True} if self.face_down else {})}
+                **({'face_down': True} if self.face_down else {}),
+                **({'body_deg': round(self.body_deg)} if self.body_deg is not None else {})}
 
 
 def _tokens(text: str) -> set[str]:
@@ -255,6 +263,7 @@ class _Spot:
     sits: bool           # on the anchor's seat: furniture does not push them off
     floor_m: float = 0.0
     seat: tuple[float, float] | None = None  # the seat's facing: a seated body turns from it by _SEAT_TURN_DEG at most
+    edge: bool = False   # the seat is a bed's edge, its facing code's: no stated facing to blame
 
 
 def _place(p: dict, anchors: dict, room_m, placed: dict[str, _Spot]) -> _Spot | None:
@@ -273,7 +282,22 @@ def _place(p: dict, anchors: dict, room_m, placed: dict[str, _Spot]) -> _Spot | 
                      target.y + face[1] * (reach + (distance or 0.6)))
         else:
             point = _offset(relation, (target.x, target.y), (0.2, 0.2), target.face, centre, distance)
-        return _Spot(*point, None, _unit(target.x - point[0], target.y - point[1]), False, target.floor_m)
+        face = _unit(target.x - point[0], target.y - point[1])
+        bed = match_anchor(target.anchor, anchors, strict=True) if target.sits and target.anchor \
+            and p.get('posture') in ('seated', 'lying') else None
+        fw, fd = _footprint(bed, room_m) if bed else (0.0, 0.0)
+        if max(fw, fd) >= 2 * _SEAT_M:  # sat beside someone on a bed or a sofa: on it, not pushed off it by _settle
+            bx, by = float(bed.get('x', 0.5)) * w, float(bed.get('y', 0.5)) * d  # (Learning S1P1); an armchair seats one
+            k = 0 if fw >= fd else 1  # along its length: 'beside' on a sofa along the depth sat across its cushion,
+            off = (point[0] - target.x, point[1] - target.y)  # in front of him (Learning S3P8)
+            if abs(off[k]) < abs(off[1 - k]):
+                mid, half, at = (bx, by)[k], (fw, fd)[k] / 2, (target.x, target.y)[k]
+                step = math.hypot(*off) * (1 if mid + half - at >= at - mid + half else -1)  # toward more room
+                point = (target.x + step, target.y) if k == 0 else (target.x, target.y + step)
+            point = tuple(min(c + max(0.0, half - _SEAT_INSET_M), max(c - max(0.0, half - _SEAT_INSET_M), v))
+                          for v, c, half in zip(point, (bx, by), (fw / 2, fd / 2)))
+            return _Spot(*point, target.anchor, face, True, target.floor_m)  # turned to them, as on a bed
+        return _Spot(*point, None, face, False, target.floor_m)
     item = match_anchor(p.get('anchor', ''), anchors)
     if not item:
         return None
@@ -295,6 +319,12 @@ def _place(p: dict, anchors: dict, room_m, placed: dict[str, _Spot]) -> _Spot | 
                                                   and p.get('posture') in ('seated', 'lying'))
     if sit:  # left/right on a sofa, a bench or a row of chairs: its end seat; lying on a bed or sofa: that half
         seat = _facing_vec(item, to_centre)
+        if classify_object(item) == 'bed' and p.get('posture') != 'lying':
+            # sat on a bed: on the edge of its open long side, feet on the floor, not mid-mattress facing its foot
+            # with the headboard at the back (Learning S1P3: a CU from the foot turned him 90° off the edge)
+            out = max((-seat[1], seat[0]), (seat[1], -seat[0]), key=lambda n: n[0] * to_centre[0] + n[1] * to_centre[1])
+            inset = (abs(out[0]) * fw + abs(out[1]) * fd) / 2 - _SEAT_INSET_M
+            return _Spot(base[0] + out[0] * inset, base[1] + out[1] * inset, item['id'], out, True, seat=out, edge=True)
         row = (-seat[1], seat[0]) if -seat[1] >= 0 else (seat[1], -seat[0])  # along the seats, toward image-right
         side = {'left-of': -1, 'right-of': 1}.get(relation) or p.get('seat_side', 0)
         if abs(row[0]) < 0.5:  # the seats run toward the far wall: left and right are not along them
@@ -302,7 +332,8 @@ def _place(p: dict, anchors: dict, room_m, placed: dict[str, _Spot]) -> _Spot | 
         length = abs(row[0]) * fw + abs(row[1]) * fd
         seats = 2 if p.get('posture') == 'lying' else row_count(item) or max(1, round(length / _SEAT_M))
         shift = side * (length / 2 - length / (2 * seats))
-        return _Spot(base[0] + row[0] * shift, base[1] + row[1] * shift, item['id'], seat, True, seat=seat)
+        return _Spot(base[0] + row[0] * shift, base[1] + row[1] * shift, item['id'], seat, True,
+                     seat=None if is_backless(item) else seat)
     # a zone has no front: in front of it is toward the entrance
     front = _facing_vec(item, (0.0, -1.0) if zone else to_centre)
     point = _offset(relation, base, (fw / 2, fd / 2), front, centre, distance)
@@ -386,6 +417,25 @@ def names_person(name: str, text: str) -> bool:
     return any(re.search(rf'\b{re.escape(t)}\b', text) for t in re.split(r'[- ]+', name.lower()) if len(t) > 2 and t != 'the')
 
 
+def _whole(name: str, text: str) -> bool:
+    return bool(re.search(rf'(?<![\w-]){re.escape(name.lower())}(?![\w-])', text))
+
+
+def persons_named(text: str, names) -> list[str]:
+    """The names the text names (names_person), less one matched by a word it shares with a name the text gives
+    whole: 'Gang-Boy' names Gang-Boy, not the Gang, and 'the gang' the Gang, not Gang-Boy (Learning S2P1 turned
+    Martin to the gang behind him, away from the boy he faced)."""
+    text = text.lower()
+    hit = [n for n in names if names_person(n, text)]
+    whole = {n for n in hit if _whole(n, text)}
+    words = {n: set(re.split(r'[- ]+', n.lower())) for n in hit}
+    return [n for n in hit if n in whole or not any(words[n] & words[m] for m in whole)]
+
+
+def person_named(text: str, names) -> str | None:
+    return next(iter(persons_named(text, names)), None)
+
+
 _WORN_ON = (r"wrists?|neck|finger|hair|updo|bun|braid|head|ears?|earlobes?|lapels?"
             # carried on the body: a radio in a breast pocket, a pouch on a vest (CRAB S1P4 framed Lin's face, not the radio)
             r"|(?:\w+\s+)?pockets?|pouch(?:es)?|vest|belt|holster|chest|breast|jacket|shirt|coat|harness|shoulders?")
@@ -449,6 +499,17 @@ def _deg(vx: float, vy: float) -> float:
     return math.degrees(math.atan2(vx, -vy)) % 360
 
 
+_SIDE_BY_SIDE_M = 1.2  # two lying on the ground this near lie side by side, whatever they look at
+
+
+def _beside(face_deg: float) -> float:
+    """The axis of a body lying beside someone (the bearing to them): across the line to them, the head toward the far
+    wall (a tie: image-right). Two lying together share it, side by side; the head end at each other laid them head
+    to head, legs apart (Learning S4P1-P3, P9)."""
+    return min(((face_deg + 90) % 360, (face_deg - 90) % 360),
+               key=lambda d: (abs(d - 180), -math.sin(math.radians(d))))
+
+
 def _turned_from(base: tuple[float, float], face: tuple[float, float], limit: float) -> tuple[float, float]:
     turn = (_deg(*face) - _deg(*base) + 180) % 360 - 180
     a = math.radians(_deg(*base) + max(-limit, min(limit, turn)))
@@ -461,7 +522,7 @@ def _warn_seat(anchor: str) -> None:
 
 
 def _check_seat(spot: '_Spot') -> None:
-    if abs((_deg(*spot.face) - _deg(*spot.seat) + 180) % 360 - 180) > 2 * _SEAT_TURN_DEG:
+    if not spot.edge and abs((_deg(*spot.face) - _deg(*spot.seat) + 180) % 360 - 180) > 2 * _SEAT_TURN_DEG:
         _warn_seat(spot.anchor)
 
 
@@ -521,11 +582,11 @@ def resolve(panel: dict, anchors: dict) -> dict[str, Pose]:
             # a gaze at oneself ('Evelin' for Evelin) is at one's reflection when the place has a mirror
             mirrored = bool(_REFLECTION.search(gaze_text) or mirror and names_person(name, gaze_text.lower()))
             others = [n for n in placed if n != name]
-            person = None if mirrored else next((n for n in others if names_person(n, said)), None) or (
+            person = None if mirrored else person_named(said, others) or (
                 gaze_text and holder_of(panel.get('state', {}), said, others))
             # 'back turned to Evelin' in the position or pose: their back is to that person, whatever the gaze says
             away = ' '.join(m[1] or m[2] for m in _TURNED_AWAY.finditer(f"{position}; {a.get('pose') or ''}"))
-            shunned = next((n for n in others if names_person(n, away.lower())), None)
+            shunned = person_named(away, others)
             behind = None if shunned else _gazed_anchor(away, anchors, room_m)[0]
             if shunned and shunned == person:
                 person, gaze_text = None, ''
@@ -539,8 +600,7 @@ def resolve(panel: dict, anchors: dict) -> dict[str, Pose]:
                 behind = None
             # a stated gaze at nothing placed ('the ceiling', a prop on no one): the body faces whom chest_direction
             # names (WWIMF S1P8 faced away from the woman he cut); the eyeline still names nobody
-            chest = None if person or shunned or behind or point or not gaze_text else next(
-                (n for n in others if names_person(n, (a.get('chest_direction') or '').lower())), None)
+            chest = None if person or shunned or behind or point or not gaze_text else person_named(a.get('chest_direction') or '', others)
             if point and math.dist(point, (here.x, here.y)) <= 0.5 and (
                     item.get('id') == here.anchor or walkable_floor_m(item) is not None):
                 # the thing they stand on ('the [grand-staircase] top landing' from its steps): they look along it
@@ -580,20 +640,38 @@ def resolve(panel: dict, anchors: dict) -> dict[str, Pose]:
     settle_and_face([*anchored, *relative])  # gazes at the people placed later
     face_of = {n: s.face for n, s in placed.items()}
     settle_and_face([t for t in todo if t[0]['name'] in carriers])  # whom they look at; the body stays across
+    carried_by = {n: c for n, c in carriers.items() if c in placed}
+
+    def posture_of(a: dict, p: dict) -> str:
+        stated = _stated_posture(a.get('pose') or '')
+        return 'lying' if a['name'] in carried_by else stated or (p.get('posture') if p.get('posture') in POSTURES
+                                                                  else 'standing')
+
+    # lying on the ground, not on a seat or bed (those keep their own axis) and not in someone's arms
+    ground = {a['name']: placed[a['name']] for a, p, _ in todo if a['name'] in placed and a['name'] not in carried_by
+              and not placed[a['name']].sits and posture_of(a, p) == 'lying'}
     poses = {}
     for a, p, source in todo:
         name = a['name']
         if (spot := placed.get(name)) is None:
             continue
-        carried = carriers.get(name) if carriers.get(name) in placed else None
-        stated = _stated_posture(a.get('pose') or '')
-        posture = 'lying' if carried else stated or (p.get('posture') if p.get('posture') in POSTURES else 'standing')
+        carried = carried_by.get(name)
+        posture = posture_of(a, p)
         face = face_of[name] if carried else spot.face
         words = f"{a.get('position') or ''}; {a.get('pose') or ''}"
         face_down = posture == 'lying' and bool(_FACE_DOWN.search(words))
         blind = face_down or bool(_LIMP.search(words)) and not a.get('gaze_target')
-        poses[name] = Pose(spot.x / room_m[0], spot.y / room_m[1], _deg(*face), posture, spot.anchor, source,
-                           spot.floor_m, '' if blind else looks.get(name), landmarks.get(name), carried, face_down)
+        looked = '' if blind else looks.get(name)
+        body = None
+        if name in ground:
+            near, mate = min(((math.hypot(s.x - spot.x, s.y - spot.y), s) for n, s in ground.items() if n != name),
+                             key=lambda t: t[0], default=(math.inf, None))
+            body = (_beside(_deg(mate.x - spot.x, mate.y - spot.y)) if near <= _SIDE_BY_SIDE_M
+                    else _beside(_deg(*face)) if looked else None)
+        # looking at nobody (the sky, eyes shut): the head lies along the body
+        facing = body if body is not None and not looked and not landmarks.get(name) else _deg(*face)
+        poses[name] = Pose(spot.x / room_m[0], spot.y / room_m[1], facing, posture, spot.anchor, source,
+                           spot.floor_m, looked, landmarks.get(name), carried, face_down, body)
     return poses
 
 
@@ -608,7 +686,7 @@ def _carrier(actor: dict, placement: dict, names: list[str]) -> str | None:
         return None
     if (target := placement.get('target')) in names and target != actor['name']:
         return target
-    return next((n for n in names if n != actor['name'] and names_person(n, pose.lower())), None)
+    return person_named(pose, [n for n in names if n != actor['name']])
 
 
 def coverage(scenes: list[dict], lookup) -> dict:

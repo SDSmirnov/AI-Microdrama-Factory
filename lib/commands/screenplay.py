@@ -195,7 +195,7 @@ def cmd_summary(args):
     meta_path = project.output_dir / "animation_metadata.json"
     scenes_block = ""
     cliffhanger_info = ""
-    produced = ProjectState.load(project.state_path()).source_sha256()
+    produced = ProjectState.load(project.state_path()).source_sha256
     if meta_path.exists() and produced not in (None, sha):
         logger.warning(f"⚠️  {meta_path} was made from another source: summarising {args.novel} from its text alone")
     elif meta_path.exists():

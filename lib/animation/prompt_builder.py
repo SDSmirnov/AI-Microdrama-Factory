@@ -261,10 +261,14 @@ def _spatial_blocking(prompt_data) -> str:
     disposition = (prompt_data["panel"].get("visual_disposition") or "").strip()
     if disposition:
         lines.append(f"Disposition: {disposition}")
-    anchors = prompt_data.get("anchor_refs") or []
+    off = (prompt_data["panel"].get("state") or {}).get("off_frame_anchors") or []
+    anchors = [a for a in prompt_data.get("anchor_refs") or [] if a not in off]
     if anchors:
         lines.append("Locked in place for the entire shot, do not shift: "
                      + ", ".join(anchors) + ".")
+    if off:  # room_blocking.off_frame_fixtures: the model builds what the motion names
+        lines.append(f"Outside this shot: {', '.join(off)}. Never draw them nor open a wall for them; a look or a "
+                     "step toward one goes past the frame edge and touches nothing in frame.")
     return "\n".join(lines)
 
 

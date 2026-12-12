@@ -936,3 +936,26 @@ class SketchIndexTests(unittest.TestCase):
             index.write_text(json.dumps({'S001_P01': 'old1.png', 'S001_P02': 'gone.png', 'S002_P02': 's2.png'}))
             write_index(index, [(1, 1, 'b')], {'b': root / 'new1.png'}, root)
             self.assertEqual(json.loads(index.read_text()), {'S001_P01': 'new1.png', 'S002_P02': 's2.png'})
+
+
+class BedFacingTests(unittest.TestCase):
+    """Learning: a bed with its headboard on the left wall (facing 90, 1.75 m along x) was built with yaw 0, the
+    headboard on the far side: a double bed 1.75 m wide."""
+
+    @staticmethod
+    def bed(facing, width_x, depth_y, x=0.23):
+        from lib.studio.room_sketch import build_sketch_spec
+        anchors = {'room_m': [3.8, 3.4], 'objects': [{'id': 'martin-bed', 'label': "Single child's bed", 'x': x,
+                                                       'y': 0.79, 'z': 0.17, 'width_x': width_x, 'depth_y': depth_y,
+                                                       'height_m': 0.85, 'facing_degrees_y': facing}]}
+        return next(o for o in build_sketch_spec(anchors, [], {})['objects'] if o['id'] == 'martin-bed')
+
+    def test_a_bed_turns_its_foot_the_way_it_faces(self):
+        o = self.bed(90, 0.461, 0.265)
+        self.assertEqual(o['yaw_degrees'], 90.0)
+        self.assertLess(o['size_m'][0], o['size_m'][1])  # local: narrow across, long from head to foot
+
+    def test_a_facing_across_the_bed_keeps_its_length_and_heads_to_the_nearer_wall(self):
+        o = self.bed(0, 0.461, 0.265)
+        self.assertEqual(o['yaw_degrees'], 90.0)
+        self.assertAlmostEqual(o['size_m'][1], 0.461 * 3.8, places=2)

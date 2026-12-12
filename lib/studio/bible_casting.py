@@ -25,7 +25,7 @@ from lib.core.utils import REQUESTED_DIR, atomic_write, safe_name
 from lib.llm.base import BaseLLM
 from lib.studio.archivist import (
     ENRICH_BUDGET, EXCERPT_RADIUS, Progress, _excerpts, chapter_texts, chapter_window, complex_of, entity_block,
-    find_entity, in_window, mentions, needs_ref, ref_key, render_markdown, shared_design,
+    find_entity, in_window, mentions, needs_ref, ref_key, render_markdown, shared_design, stated_age,
 )
 from lib.studio.artist.catalog import load_character_refs
 from lib.studio.artist.view_catalog import _OUTDOOR_VIEWS, _ROOM_VIEWS, _VEHICLE_VIEWS, outdoor_views
@@ -128,27 +128,12 @@ FACE_AXES = {
 }
 
 
-_NUM_WORDS = {w: i for i, w in enumerate(
-    'zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen '
-    'eighteen nineteen'.split())} | {w: 10 * i for i, w in enumerate('_ _ twenty thirty forty fifty sixty seventy eighty ninety'.split()) if i > 1}
-_AGE = re.compile(r"\b(\d{1,2}|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[- ](?:one|two|three|four|five|six|seven|eight|nine))?"
-                  r"|(?:ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen))[- ]years?[- ]old\b", re.I)
 _HEAVY = re.compile(r"\b(?:plump\w*|fat|stout|chubby|portly|overweight|paunch\w*|pot-?bell\w*|heavy-?set|soft[- ]bellied|rounded)\b", re.I)
 _THIN = re.compile(r"\b(?:thin|skinny|gaunt|lean|wiry|scrawny|emaciated|bony|slender)\b", re.I)
 _OLD_HAIR = ('salt-and-pepper hair',)
 _THIN_LOOKS = ('gaunt hollow-cheeked face', 'lean and wiry, ~185 cm', 'slight and narrow-shouldered, ~168 cm',
                'lanky and long-limbed, ~190 cm')
 _HEAVY_LOOKS = ('round full face', 'heavyset and broad, ~180 cm', 'soft-bellied, rounded, ~175 cm')
-
-
-def stated_age(text: str) -> int | None:
-    """The first 'N years old' the text states, digits or words ('thirty-four years old' → 34)."""
-    if not (m := _AGE.search(text or '')):
-        return None
-    word = m[1].lower()
-    if word.isdigit():
-        return int(word)
-    return sum(_NUM_WORDS.get(part, 0) for part in re.split(r'[- ]', word))
 
 
 # Where most people have dark hair and eyes: a dealt light colour there drew Chen (Taiwan) blue-eyed, Lin dark blond
@@ -473,7 +458,7 @@ You are writing reference entries for ONE entity of the story bible. The bible w
 ## ENTITY (story bible)
 Role: {entity['role']}
 {entity_block(bible, entity)}
-{_design_block(bible, entity)}{_face_block(face)}
+{_design_block(bible, entity)}{_guide_block(entity, prompts)}{_face_block(face)}
 ## SOURCE EXCERPTS (what the novel says around this entity)
 {excerpt_block}
 
@@ -483,7 +468,7 @@ Role: {entity['role']}
 RULES
 1. visual_desc: detailed, for image generation. Every bible feature visible in the entry is drawn, including those first named later in the book — they are already there.
 2. A view entry describes ONE camera angle (its Camera line), with image-left/right for that camera; what is behind the camera is not in frame. No multi-panel layouts.
-3. A variation copies the base look's physical traits verbatim (face, hair, build, age, skin, eyes) and describes only what changes.
+3. A variation copies the base look's face, hair, skin and eyes verbatim (aged to its own age, with that age's build, when it is another age) and describes only what changes. Its clothing is its own: what its context gives it, in its own colours and fabrics — nothing of the base outfit, its colour included, unless the bible says the same garment is worn.
 4. video_visual_desc: concise; for characters keep build, clothing, face and what is worn or carried on the body with its placement. A prop taken out and used in one scene has its own ref: not part of a look.
 5. behavioral_signature and physical_vocabulary: characters only, from the excerpts (observable behaviour, together within 60 words); empty for everything else. voice: characters only, from what the excerpts say of their speech and age; a variation keeps its base's voice.
 6. logline_subject_info: one sentence, who/what this is in the story.
@@ -493,6 +478,20 @@ RULES
 10. No aspect ratio or frame format in any description: the renderer sets the frame.
 11. An entry with a SETTING is drawn in that world — its era, technology, materials, dress and rules of reality — which overrides the setting above for that entry only; every other entry is in the setting above.
 12. An entry with a CLIMATE is dressed and lit for it: clothing for the season and the weather (a coat and hat in a winter rain, damp hair and wet cloth in rain), the light of its time of day; a view shows its ground, sky and light that way.{_INTERIOR_RULE if vehicle_interior(bible, entity) else ''}{_TERRAIN_RULE if entity['type'] == 'Outdoor' else ''}"""
+
+
+def guide_looks(guide: str) -> str:
+    """The `spirit` guide's Essential looks section: a look the text never gives (Egan's narrator) is the guide's."""
+    m = re.search(r'(?ms)^##\s*Essential looks\b.*?(?=^##\s|\Z)', guide or '')
+    return m[0].strip() if m else ''
+
+
+def _guide_block(entity: dict, prompts: dict) -> str:
+    if entity['type'] != 'Character' or not (looks := guide_looks(prompts.get('archivist_guide', ''))):
+        return ''
+    return (f"\n## STORY GUIDE (the showrunner's, from the whole book)\n{looks}\nWhere the bible and the excerpts "
+            f"leave this character's look open (face, hair, eyes, build, age, clothes), take it from the guide; the "
+            f"bible wins where they differ.\n")
 
 
 def _design_block(bible: dict, entity: dict) -> str:

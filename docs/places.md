@@ -77,6 +77,8 @@ A flat-colour render of the anchors from the view's camera (Blender, or pyvista)
 Shape rules (`render3d/shapes.py`, `room_models.py`):
 
 - Office, desk, swivel, executive chair or armchair (`room_models.is_swivel`): chair on a five-star base. A sofa under 1 m is one seat.
+- **Bedside tables** (`room_plan._bedside_issues`): stand within `BEDSIDE_GAP_M` of the nearest bed, beside its head half; else the plan is retried.
+- **Long seats** (`room_sketch.long_seat_facing`): a bed, sofa or bench turns by its facing (`FACING_ALIGNED`), snapped to its footprint: a bed's foot along its length, a sofa's front across it.
 - The lens clears its space: an object around the lens or across the first 0.5 m toward the subject (stopping 0.15 m short) is struck from sketch, section cut and frame inventory (`shapes.blocks_lens`).
 - A door, archway or portal off every wall indoors is an interior doorway inside a built partition; an opening with no `opens` has no leaf (`room_models.partition_pieces`, `door_opens`).
 - Parapet / breastwork: solid low wall under a coping. Pitched, gabled, sloping or hipped roof: a gable. Balustrade: balusters, only when railed.

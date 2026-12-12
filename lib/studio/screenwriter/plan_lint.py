@@ -1,7 +1,9 @@
 """Checks on the episode plan that code can see and a weak model gets wrong: a scene whose P-blocks are not its
 panel_count (the scene passes write exactly panel_count panels, so the rest is lost), a line the episode's
-rewritten_condensed_narrative keeps that no DIALOGUE SEED speaks, and a seed cut off mid-sentence. The script editor
+rewritten_condensed_narrative keeps that no DIALOGUE SEED speaks, a seed cut off mid-sentence, and a source line or
+thought no panel voices (a narrative squeezed to a summary passes every check against itself: `beat_issues`). The script editor
 must not add lines: `added_lines` finds one neither the draft nor the source has."""
+import math
 import re
 
 from lib.studio.ledger import Issue
@@ -42,14 +44,16 @@ def sentences(text: str) -> list[str]:
 
 def source_sentences(source: str) -> list[str]:
     """The source's sentences, a dialogue paragraph without its attributions: '— Сначала, — сказал он, — мы выпьем
-    мартини.' → 'сначала мы выпьем мартини'. A lowercase part after a spoken one is the attribution; narration that
-    follows it stays (more text only makes the checks lenient)."""
+    мартини.' → 'сначала мы выпьем мартини'. The part after a spoken one ending in a comma, !, ? or … is the
+    attribution, whatever its case ('— Слушай, — Руслан сделал паузу, — может, заедем?': a capitalised name kept the
+    attribution and dropped the line after it); narration that follows it stays (more text only makes the checks
+    lenient)."""
     out = []
     for para in filter(None, map(str.strip, source.splitlines())):
         if para[0] in '—–':
             kept, spoken = [], False
             for part in _DASH.split(para.lstrip('—– ')):
-                attribution = spoken and part[:1].islower()
+                attribution = spoken
                 if not attribution:
                     kept.append(part)
                 elif kept and part.rstrip()[-1:] in '.!?…':  # 'сказал он.' ended the sentence its line began
@@ -64,14 +68,28 @@ def source_sentences(source: str) -> list[str]:
 _SPEAKER = re.compile(r'^\s*([^\W\d][\w-]*(?:\s*\([^)]*\))?)\s*:\s*(.+)$')
 
 
+_PARTS = re.compile(r'\s+/\s+')  # 'A (male): "…" / B (female): "…"': one seed, two lines
+_WRAPPED = re.compile(r'^["“„](.*)["”“]$', re.S)  # a line in straight or curly quotes; «» nest, so quotes() reads them
+
+
 def _lines(seed: str) -> list[tuple[str, str]]:
-    """(what precedes it, line) per spoken line of a seed: its «» quotes, else the text after its speaker."""
-    if found := quotes(seed):
-        return found
-    if re.fullmatch(r'\W*silence\W*', seed.strip(), re.I):
-        return []
-    m = _SPEAKER.match(seed)
-    return [(m.group(1) + ':', m.group(2).strip())] if m else [('', seed.strip())] if seed.strip() else []
+    """(what precedes it, line) per spoken line of a seed: each ' / ' part, its speaker cut off, unwrapped from its
+    "…" quotes or read from its «» ones, else the text after its speaker."""
+    out = []
+    for part in map(str.strip, _PARTS.split(seed)):
+        if not part or re.fullmatch(r'\W*silence\W*', part, re.I):
+            continue
+        m = _SPEAKER.match(part)
+        head, text = (m.group(1) + ':', m.group(2).strip()) if m else ('', part)
+        if wrapped := _WRAPPED.match(text):
+            out.append((head, wrapped.group(1).strip()))
+        elif text.startswith('«') and (found := quotes(text)):
+            out += [(head + before, line) for before, line in found]
+        elif not head and (found := quotes(text)):
+            out += found
+        else:
+            out.append((head, text))
+    return out
 
 
 def _seeds(scene: dict) -> list[tuple[int, str, bool]]:
@@ -108,14 +126,16 @@ def coverage_issues(screenplay: dict) -> list[Issue]:
         def said(s: str) -> bool:
             return s in spoken or len(w := s.split()) >= _NEAR_WORDS and sum(x in words for x in w) >= _NEAR * len(w)
 
-        # voiceover is capped at a few words: one that opens a line speaks it, the panel shows the rest
-        vo = [v for s in ep.get('scenes') or [] for _, line, is_vo in _seeds(s) if is_vo
-              and len((v := norm(line)).split()) >= _VO_WORDS]
+        # voiceover is capped at a few words: one that opens a line speaks it, the panel shows the rest; a kept
+        # thought ('Алиса думает: «…»') is voiced by a VO condensing it (`_echoes`)
+        voiceover = [line for s in ep.get('scenes') or [] for _, line, is_vo in _seeds(s) if is_vo]
+        vo = [v for line in voiceover if len((v := norm(line)).split()) >= _VO_WORDS]
         kept = [line for before, line in quotes(ep.get('rewritten_condensed_narrative') or '')
                 if before.rstrip().endswith(':')]
         missing = [line for line in kept if (lines := sentences(line))
                    and 2 * sum(map(said, lines)) < len(lines)  # most of it unspoken
-                   and not any(norm(line).startswith(v) for v in vo)]
+                   and not any(norm(line).startswith(v) for v in vo)
+                   and not any(_echoes(v, line) for v in voiceover)]
         if missing:
             issues.append(Issue(f"{ep.get('episode_id')}.*", 'episode', '',
                                 f"{len(missing)} line(s) rewritten_condensed_narrative keeps have no DIALOGUE SEED: "
@@ -150,27 +170,129 @@ def fragment_issues(screenplay: dict, source: str) -> list[Issue]:
 
 _TOLD_WORDS = 5  # a paragraph this long found in the plan's raw_narrative marks how far it got ('— Да.' is anywhere)
 _TAIL = 0.1  # an unadapted tail shorter than this share of the text is a dropped detail, not a lost act
+_KEEP = 0.7  # share of the source's spoken and thought paragraphs, up to where the plan gets, its panels must voice
+_MATCH, _MATCH_STEMS, _STEM, _STEM_MIN = 0.6, 2, 6, 4  # a seed voices a beat holding this share of its word stems
+_EXCERPT = 14  # words of a lost beat quoted in its issue
+_AFTER = 2  # unvoiced beats after the last voiced one that place the plan's end there; one is a dropped minor line
+
+
+def _paras(source: str) -> list[str]:
+    return [p for p in map(str.strip, source.splitlines()) if p]
+
+
+def _stems(text: str) -> set[str]:
+    return {w[:_STEM] for w in norm(text).split() if len(w) >= _STEM_MIN}
+
+
+def beats(source: str) -> list[tuple[int, str]]:
+    """(paragraph index, kind) of each paragraph someone speaks ('— …': 'line') or thinks (opening «…»: 'thought'):
+    the story the panels must carry. Narration between them is shown, not voiced."""
+    return [(i, 'line' if p[0] in '—–' else 'thought') for i, p in enumerate(_paras(source)) if p[0] in '—–«“"']
+
+
+def _echo(stems: set[str], text_stems: set[str]) -> float:
+    """The share of a seed line's word stems a text holds, 0 below _MATCH_STEMS shared."""
+    shared = len(stems & text_stems)
+    return shared / len(stems) if shared >= _MATCH_STEMS else 0.0
+
+
+def _echoes(line: str, text: str) -> bool:
+    """A seed line that condenses the text: most of its word stems are the text's."""
+    return _echo(_stems(line), _stems(text)) >= _MATCH
+
+
+def _voiced(screenplay: dict, source: str) -> set[int]:
+    """Paragraph indices of the beats some DIALOGUE SEED voices: a whole source sentence of it, or most word stems of
+    a seed line (a voiceover condenses a thought). Each seed line voices one beat, the one it matches best."""
+    paras = _paras(source)
+    found = {i: (_stems(paras[i]), set(source_sentences(paras[i]))) for i, _ in beats(source)}
+    voiced = set()
+    for ep in screenplay.get('episodes') or []:
+        for scene in ep.get('scenes') or []:
+            for _, line, _ in _seeds(scene):
+                said, stems = set(sentences(line)), _stems(line)
+                score = {i: 1.0 if said & whole else _echo(stems, own) for i, (own, whole) in found.items()}
+                if best := [i for i, x in score.items() if x >= _MATCH]:
+                    voiced.add(max(best, key=lambda i: (score[i], i not in voiced, -i)))
+    return voiced
 
 
 def _told(screenplay: dict, source: str) -> tuple[list[str], int]:
-    """The source's paragraphs and the index of the last long one the episodes' raw_narrative holds (-1: none)."""
-    paras = [p for p in map(str.strip, source.splitlines()) if p]
+    """The source's paragraphs and the index of the last one the plan adapts (-1: none). Its panels say how far it
+    gets: the last beat a seed voices, when _AFTER or more beats the panels never voice follow it; else its raw_narrative, which
+    a weak model copies whole while its scenes stop halfway."""
+    paras = _paras(source)
     told = norm(' '.join(e.get('raw_narrative') or '' for e in screenplay.get('episodes') or []))
-    return paras, max((i for i, p in enumerate(paras) if len((n := norm(p)).split()) >= _TOLD_WORDS and n in told),
-                      default=-1)
+    raw = max((i for i, p in enumerate(paras) if len((n := norm(p)).split()) >= _TOLD_WORDS and n in told), default=-1)
+    voiced = _voiced(screenplay, source)
+    last = max(voiced, default=-1)
+    if voiced and sum(i > last for i, _ in beats(source)) >= _AFTER:
+        return paras, last
+    return paras, max(raw, last)
 
 
 def reach(screenplay: dict | None, source: str) -> int:
-    """How far into the text the plan gets: the index of the last long paragraph it holds, -1 when none."""
+    """How far into the text the plan gets: the index of the last paragraph it adapts, -1 when none."""
     return _told(screenplay or {}, source)[1]
 
 
 def uncovered(screenplay: dict, source: str) -> str:
     """The text after the last paragraph the plan adapts, '' when it gets to the end or nothing places it (a
-    raw_narrative not copied from the text)."""
+    raw_narrative not copied from the text, no seed voicing a beat)."""
     paras, last = _told(screenplay, source)
     rest = paras[last + 1:]
     return '\n\n'.join(rest) if last >= 0 and sum(map(len, rest)) > _TAIL * len(source) else ''
+
+
+def voiced(screenplay: dict | None, source: str) -> int:
+    """How many of the text's spoken and thought paragraphs the plan's panels voice."""
+    return len(_voiced(screenplay or {}, source))
+
+
+def _lost(screenplay: dict, source: str) -> tuple[list[tuple[int, str]], list[tuple[int, str]]]:
+    """(beats up to where the plan gets, those no seed voices when they are more than 1 - _KEEP of them, else [])."""
+    last = reach(screenplay, source)
+    found = [(i, kind) for i, kind in beats(source) if last < 0 or i <= last]
+    voiced = _voiced(screenplay, source)
+    lost = [(i, kind) for i, kind in found if i not in voiced]
+    return found, lost if len(lost) > (1 - _KEEP) * len(found) else []
+
+
+def _beat_issue(paras: list[str], i: int, kind: str) -> Issue:
+    words = paras[i].split()
+    excerpt = ' '.join(words[:_EXCERPT]).strip('«»"“”') + (' …' if len(words) > _EXCERPT else '')
+    how = ("give it a DIALOGUE SEED quoting it" if kind == 'line' else
+           "give it a panel whose DIALOGUE SEED is a VO condensing it to its point in 4–5 words")
+    return Issue('*', 'text', '', f"no panel voices the {'spoken line' if kind == 'line' else 'thought'} «{excerpt}» — "
+                                  f"{how} and keep it in rewritten_condensed_narrative, or drop it whole only if it "
+                                  "is a minor beat")
+
+
+def beat_issues(screenplay: dict, source: str, episodes_count: int | None = None) -> list[Issue]:
+    """Up to where the plan gets (the rest is a continuation's), the spoken and thought paragraphs no seed voices,
+    one issue each, when fewer than _KEEP of them are voiced: a condensed narrative squeezed to a summary loses the
+    story while every check against it passes. Too few panels for them is an issue of its own: take more scenes."""
+    found, lost = _lost(screenplay, source)
+    if not lost:
+        return []
+    need = math.ceil(len(found) * _KEEP)
+    panels = sum(s.get('panel_count') or 0 for e in screenplay.get('episodes') or [] for s in e.get('scenes') or [])
+    budget = [Issue('*', 'plan', '', f"{panels} panels for {len(found)} spoken and thought paragraphs of the text: "
+                                     f"voice at least {need} of them — add scenes (up to 3 per episode) and "
+                                     f"episodes{f' (configured: {episodes_count})' if episodes_count else ''}; "
+                                     "never squeeze the text into fewer panels")] if panels < need else []
+    paras = _paras(source)
+    return budget + [_beat_issue(paras, i, kind) for i, kind in lost]
+
+
+def episode_beat_issues(screenplay: dict, source: str, n: int) -> list[Issue]:
+    """The plan's lost beats (`beat_issues`) that fall to its episode at index n: a beat belongs to the first episode
+    whose panels get past it."""
+    _, lost = _lost(screenplay, source)
+    ends = [max(_voiced({'episodes': [e]}, source), default=-1) for e in screenplay.get('episodes') or []]
+    paras = _paras(source)
+    return [_beat_issue(paras, i, kind) for i, kind in lost
+            if next((j for j, end in enumerate(ends) if end >= i), None) == n]
 
 
 def last_line(source: str, words: int = 12) -> str:
@@ -184,16 +306,59 @@ def last_told(screenplay: dict, source: str) -> str:
     return paras[last] if last >= 0 else ''
 
 
-def plan_issues(screenplay: dict | None, source: str) -> list[Issue]:
+def form_issues(screenplay: dict | None, source: str) -> list[Issue]:
+    """What a plan gets wrong in the panels it has: P-blocks, unspoken kept lines, cut seeds."""
     return count_issues(screenplay or {}) + coverage_issues(screenplay or {}) + fragment_issues(screenplay or {}, source)
 
 
+def plan_issues(screenplay: dict | None, source: str, episodes_count: int | None = None) -> list[Issue]:
+    return form_issues(screenplay, source) + beat_issues(screenplay or {}, source, episodes_count)
+
+
+def better(new: dict | None, old: dict | None, source: str, new_other: int, old_other: int) -> bool:
+    """A retry or rewrite is taken when it gets as far into the text, voices as many of its beats and has no more
+    other issues (`new_other`: form and continuity issues), and is ahead on one: fewer issues by adapting less of the
+    text is no fix, and more beat issues from getting further is no loss."""
+    ahead = (reach(new, source), voiced(new, source), -new_other)
+    behind = (reach(old, source), voiced(old, source), -old_other)
+    return bool(new) and all(x >= y for x, y in zip(ahead, behind)) and ahead != behind
+
+
+# a sentence that reports speech: its content may be staged as the speaker's line (prompts.DIALOGUE_ADAPTATION)
+_SPEECH = re.compile(r'\b(?:t[oe]ll|told|sa(?:y|ys|id)|ask|explain|shout|yell|scream|cr(?:y|ied|ies)|call|whisper'
+                     r'|murmur|mutter|warn|promis|insist|admit|confess|repl|answer|announc|beg|plead|order|swore|swear'
+                     r'|сказа|говор|рассказ|сообщ|объясн|спрос|крикн|крич|закрич|кричал|орал|шепт|прошепт|бормот|ответ'
+                     r'|позва|окликн|предупред|пообещ|призна|умоля|приказ|поклял)', re.I)
+_UNSAID = re.compile(r'\b(?:something|anything|words?|in (?:english|spanish|french|german|italian|russian|chinese|\w+ish)'
+                     r'|что-то|что-нибудь|по-\w+|неразборчиво|невнятно)\b', re.I)
+_BARK_WORDS = 4  # an unspecified cry staged as a line: this many words at most, no new fact
+
+
+def _stems(text: str) -> set[str]:
+    return {w[:5] for w in norm(text).split() if len(w) > 3}
+
+
+def reported(line: str, said: list[str]) -> bool:
+    """A line staging speech the source reports ('they told me there was a small, dark jewel inside my skull' →
+    'There's a jewel inside your skull'): most of its words in a reporting sentence; or a short cry for speech it
+    leaves unsaid ('his wife ran in, shouting something in Spanish' → 'Carlos! No!'). `said`: reporting sentences."""
+    stems = _stems(line)
+    cry = all(p.rstrip().endswith('!') for p in _SENTENCE.split(line.strip()) if p.strip())
+    if cry and len(norm(line).split()) <= _BARK_WORDS and any(_UNSAID.search(s) for s in said):
+        return True
+    return bool(stems) and any(len(stems & _stems(s)) >= 0.6 * len(stems) for s in said)
+
+
 def added_lines(draft: dict, episode: dict, source: str) -> list[str]:
-    """Spoken lines the rewrite has that neither the draft's seeds nor the source has: invented by the editor."""
+    """Spoken lines the rewrite has that neither the draft's seeds nor the source has: invented by the editor. A
+    voiceover condenses a thought into a few words of its own, so it is never one; nor is speech the source reports,
+    staged as the line it reports (reported)."""
     had = {s for scene in draft.get('scenes') or [] for _, line, _ in _seeds(scene) for s in sentences(line)}
-    text = ' | '.join(source_sentences(source))
-    return [line for scene in episode.get('scenes') or [] for _, line, _ in _seeds(scene)
-            if any(s not in had and s not in text for s in sentences(line))]
+    sents = source_sentences(source)
+    text = ' | '.join(sents)
+    said = [s for s in sents if _SPEECH.search(s)]
+    return [line for scene in episode.get('scenes') or [] for _, line, vo in _seeds(scene)
+            if not vo and any(s not in had and s not in text for s in sentences(line)) and not reported(line, said)]
 
 
 def block(issues: list[Issue]) -> str:

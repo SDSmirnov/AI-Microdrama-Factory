@@ -1,6 +1,6 @@
 """Weak-model defects the episode plan and the scene passes are checked or repaired for: P-blocks that are not the
-panel_count, kept lines no seed speaks, seeds cut mid-sentence, lines the script editor invents, another person's look
-on a character, a car seen from outside referenced by its interior view, a parked car left out of the frame."""
+panel_count, kept lines no seed speaks, seeds cut mid-sentence, lines the script editor invents, a narrative squeezed
+to a summary (Billionaire S1E1: the source's lines and thoughts no panel voices), another person's look on a character, a car seen from outside referenced by its interior view, a parked car left out of the frame."""
 import json
 import sys
 import unittest
@@ -78,6 +78,17 @@ class PlanTests(unittest.TestCase):
         rewrite = plan('', scene(['Юноша: «Да.»', 'Карлос: «Вы будете судьей.»',
                                   'Женщина: «Он, наверное, поставил машину?»']))['episodes'][0]
         self.assertEqual(plan_lint.added_lines(draft, rewrite, SOURCE), ['Вы будете судьей.'])
+
+    def test_speech_the_source_reports_may_be_staged_as_the_line(self):
+        """Learning S1: 'my parents told me there was a jewel' staged as the father's line threw the rewrite away."""
+        source = ('I was six years old when my parents told me that there was a small, dark jewel inside my skull, '
+                  'learning to be me. His wife ran into the room, shouting something in Spanish. The sun was hot.')
+        draft = plan('', scene(['VO: «Learning to be me.»']))['episodes'][0]
+        rewrite = plan('', scene(['Father: «There is a jewel inside your skull, Martin.»', 'Wife: «Carlos! No! No!»',
+                                  'Father: «The jewel will replace you, and we will sell your body.»',
+                                  'Wife: «Hello there.»']))['episodes'][0]
+        self.assertEqual(plan_lint.added_lines(draft, rewrite, source),
+                         ['The jewel will replace you, and we will sell your body.', 'Hello there.'])
 
 
 class PlanRetryTests(unittest.TestCase):
@@ -171,6 +182,126 @@ class PlanRetryTests(unittest.TestCase):
 
         fixed, _ = review.review(draft, PROMPTS, CONFIG, LLM())
         self.assertEqual(fixed['episodes'][0]['scenes'], draft['episodes'][0]['scenes'])
+
+
+# Billionaire S1E1, cut down: two people think in turn; the plan copied the whole chapter into raw_narrative and
+# voiced its first lines only.
+DUEL = """Руслан сидит на переднем сиденье машины и смотрит в окно.
+
+«Ё‑маё, — подумал Руслан, поправляя запонку с бриллиантами, — сколько можно? Оплатил — получил. Утром такси».
+
+«Ну вот, опять, — подумала Алиса, — мне не нужна шуба, а нужен ты. Весь. С особняком, счетами, фамилией».
+
+— Как тебе ночная Москва? — Руслан повернулся боком. — Красиво, правда?
+
+— Слушай, — Руслан сделал паузу, как опытный актёр, — может, заедем ко мне, выпьем по бокалу вина?
+
+«Отказ, — внутренне ликовала Алиса, — пусть побегает за мной до самого утра».
+
+— Я не люблю, когда всё так… быстро, — ответила Алиса.
+
+«Она или гений манипуляции, или сумасшедшая, — размышлял он, — ладно, сыграем».
+
+Машина остановилась у кованых ворот, и оба вышли в ночь под фонари комплекса.
+
+— Пойдём, — ответила Алиса."""
+
+
+def duel(*seeds, raw=DUEL, panels=None):
+    return {'episodes': [{'episode_id': 1, 'raw_narrative': raw, 'rewritten_condensed_narrative': '',
+                          'scenes': [scene(list(seeds), count=panels)]}]}
+
+
+class SeedFormTests(unittest.TestCase):
+    def test_straight_quoted_lines_split_on_slashes_are_lines(self):  # Billionaire: one blob with the speaker labels
+        s = scene(['Ruslan-Vikontov (male): "Согласен," / Ruslan-Vikontov (male): "Суета убивает всё живое."',
+                   'VO: Оплатил — получил. / Ruslan-Vikontov (male): "Есть потрясающий «Петрюс» пятого года."'])
+        self.assertEqual(plan_lint._seeds(s), [(1, 'Согласен,', False), (1, 'Суета убивает всё живое.', False),
+                                               (2, 'Оплатил — получил.', True),
+                                               (2, 'Есть потрясающий «Петрюс» пятого года.', False)])
+
+    def test_a_capitalised_attribution_keeps_the_line_after_it(self):
+        said = plan_lint.source_sentences(DUEL)
+        self.assertIn('слушай может заедем ко мне выпьем по бокалу вина', said)
+        self.assertNotIn('руслан сделал паузу', ' '.join(said))
+
+    def test_a_trimmed_line_or_a_voiceover_is_not_invented(self):
+        draft = duel('Руслан: "Как тебе ночная Москва?"')['episodes'][0]
+        rewrite = duel('Руслан: "Как тебе ночная Москва?"', 'VO: Нужен весь. С особняком.',
+                       'Руслан: "Может, заедем ко мне, выпьем по бокалу вина?"')['episodes'][0]
+        self.assertEqual(plan_lint.added_lines(draft, rewrite, DUEL), [])
+
+
+class BeatTests(unittest.TestCase):
+    def test_paragraphs_spoken_or_thought_are_the_beats(self):
+        self.assertEqual([kind for _, kind in plan_lint.beats(DUEL)],
+                         ['thought', 'thought', 'line', 'line', 'thought', 'line', 'thought', 'line'])
+
+    def test_a_plan_voicing_the_first_lines_only_leaves_the_rest_whatever_its_raw_narrative(self):
+        short = duel('Руслан: "Как тебе ночная Москва?"')
+        self.assertIn('может, заедем ко мне', plan_lint.uncovered(short, DUEL))
+        self.assertIn('Ё‑маё', str(plan_lint.beat_issues(short, DUEL)))  # lost before where it stops
+
+    def test_a_squeezed_plan_gets_one_issue_per_lost_beat_and_one_for_too_few_panels(self):
+        squeezed = duel('Руслан: "Как тебе ночная Москва?"', 'Алиса: "Пойдём."')
+        issues = plan_lint.beat_issues(squeezed, DUEL, episodes_count=3)
+        self.assertIn('2 panels for 8 spoken and thought paragraphs', str(issues[0]))
+        self.assertIn('(configured: 3)', str(issues[0]))
+        self.assertEqual(len(issues), 1 + 6)
+        self.assertIn('a VO condensing it to its point in 4–5 words', str(issues[1]))
+
+    def test_a_plan_voicing_its_lines_and_condensed_thoughts_passes(self):
+        full = duel('VO: Оплатил — получил. Утром такси.', 'VO: Нужен весь. С особняком.',
+                    'Руслан: "Как тебе ночная Москва?"', 'Руслан: "Может, заедем ко мне, выпьем по бокалу вина?"',
+                    'VO: Отказ. Пусть побегает.', 'Алиса: "Я не люблю, когда всё так… быстро."',
+                    'VO: Гений манипуляции или сумасшедшая?', 'Алиса: "Пойдём."')
+        self.assertEqual(plan_lint.beat_issues(full, DUEL), [])
+        self.assertEqual(plan_lint.uncovered(full, DUEL), '')
+        self.assertEqual(plan_lint.voiced(full, DUEL), 8)
+
+    def test_a_short_voiceover_voices_one_thought_not_every_one_sharing_a_word(self):
+        self.assertEqual(plan_lint.voiced(duel('VO: Отказ. Пусть побегает.'), DUEL), 1)
+
+    def test_a_kept_thought_is_spoken_by_the_voiceover_condensing_it(self):
+        ep = {'episode_id': 1, 'rewritten_condensed_narrative': 'Алиса думает: «Отказ. Пусть побегает за мной до утра».',
+              'scenes': [scene(['VO: Отказ. Пусть побегает.'])]}
+        self.assertEqual(plan_lint.coverage_issues({'episodes': [ep]}), [])
+
+    def test_a_retry_voicing_more_is_better_though_it_has_more_beat_issues(self):
+        short = duel('Руслан: "Как тебе ночная Москва?"')
+        longer = duel('Руслан: "Как тебе ночная Москва?"', 'Алиса: "Я не люблю, когда всё так… быстро."')
+        self.assertTrue(plan_lint.better(longer, short, DUEL, 0, 0))
+        self.assertFalse(plan_lint.better(short, longer, DUEL, 0, 0))
+        self.assertFalse(plan_lint.better(longer, short, DUEL, 1, 0))  # no trading continuity for coverage
+
+    def test_a_lost_beat_falls_to_the_first_episode_getting_past_it(self):
+        two = {'episodes': [duel('Руслан: "Как тебе ночная Москва?"')['episodes'][0],
+                            {**duel('Алиса: "Пойдём."')['episodes'][0], 'episode_id': 2}]}
+        first, second = (plan_lint.episode_beat_issues(two, DUEL, n) for n in (0, 1))
+        self.assertIn('Ё‑маё', str(first))
+        self.assertNotIn('Ё‑маё', str(second))
+        self.assertIn('Отказ', str(second))
+
+    def test_the_editor_gets_the_lost_beats_and_its_fuller_rewrite_stands(self):
+        draft = duel('Руслан: "Как тебе ночная Москва?"', 'Алиса: "Пойдём."', panels=4)
+        fuller = duel('VO: Оплатил — получил. Утром такси.', 'VO: Нужен весь. С особняком.',
+                      'Руслан: "Как тебе ночная Москва?"', 'Алиса: "Пойдём."')['episodes'][0]
+        prompts = []
+
+        class LLM:
+            def make_json(self, prompt, schema):
+                prompts.append(prompt)
+                return {'issues': []} if 'SCRIPT REVIEW' in prompt and 'ISSUES:' not in prompt else {'episodes': [fuller]}
+
+        fixed, _ = review.review(draft, PROMPTS, CONFIG, LLM(), text=DUEL)
+        self.assertIn('no panel voices the thought «Ё‑маё', prompts[-1])
+        self.assertEqual(fixed['episodes'][0]['scenes'], fuller['scenes'])
+
+    def test_the_plan_prompt_asks_for_thoughts(self):
+        self.assertIn('NARRATIVE KEPT', _substitute('{{NARRATIVE_KEPT}}', {}))
+        for style in ('vertical_9_16_generic', 'vertical_9_16_microdrama', 'vertical_9_16_long_arc'):
+            text = (Path(__file__).resolve().parent.parent / 'lib/prompting' / style / 'screenplay_episodes.md').read_text()
+            self.assertIn('{{NARRATIVE_KEPT}}', text, style)
 
 
 REFS = {'Karlos': {'type': 'Character'}, 'English-Girl': {'type': 'Character'},

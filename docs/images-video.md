@@ -79,3 +79,5 @@ This is a report only: the next take is rebuilt from metadata.
 - The windows come from the cut: autocut's `cut/` clips, else `clips/`, laid end to end at their probed lengths.
 - The lower gain wins (`combine_gains`).
 - `--no-silence-windows` turns the silence windows off.
+- **Off-frame fixtures** (`room_blocking.off_frame_fixtures` → `state.off_frame_anchors`): furniture and openings the panel text names that the camera does not see (not what someone sits on) leave the video prompt's lock and are listed as outside the shot; the video model builds what the motion names.
+- **Restrained fear**: a CU/ECU of dread or shock is stillness; `ANIMATION_PROHIBITIONS` and the Pass 3 idle table forbid a trembling chin, a knotted jaw and deeply drawn brows, which video models play as crying.

@@ -370,12 +370,28 @@ class BibleTests(unittest.TestCase):
         self.assertTrue(any('PART 1 of' in p for p in prompts))
         self.assertTrue(any('merging partial versioned references' in p for p in prompts))
         self.assertEqual(bible['entities']['ivan-petrov']['variants'][0]['label'], 'brown-coat')
-        # only part 1 holds the first appearance: a later part's outfit is a variant, and the merge keeps part 1's
-        # base (Kerk's part 2 opened in the boarding spacesuit and made it his base look)
+        # only the base period's part holds the base: another part's outfit is a variant, and the merge keeps that
+        # part's base (Kerk's part 2 opened in the boarding spacesuit and made it his base look)
         parts = [p for p in prompts if 'PART ' in p and ' of ' in p and 'merging' not in p]
         self.assertGreater(len(parts), 1)
-        self.assertEqual([archivist._LATER_PART in p for p in parts], [False] + [True] * (len(parts) - 1))
-        self.assertTrue(all("the base look is PART 1's" in p for p in prompts if 'merging' in p))
+        self.assertEqual([archivist._OTHER_PART in p for p in parts], [False] + [True] * (len(parts) - 1))
+        self.assertTrue(all("the part's holding the BASE period (T01)" in p for p in prompts if 'merging' in p))
+
+    def test_character_base_period_is_its_first_grown_up_present_one(self):
+        """Learning to Be Me: childhood was a present period, and the hero of 28 was cast as a boy of six."""
+        refs = [{'period': p, 'fact': f} for p, f in (
+            ('T04', 'Is 30 years old in a dream.'), ('T01', 'Six years old when told about the jewel.'),
+            ('T01', 'Twenty-four years old when he marries.'), ('T02', 'Has a six-year-old son.'),
+            ('T03', 'Is 28 years old.'))]
+        self.assertEqual(archivist._base_period('Character', refs, {'T04'}), 'T02')  # his son's age is not his
+        self.assertEqual(archivist._base_period('Room', refs, {'T04'}), 'T01')
+        self.assertEqual(archivist._base_period('Character', refs[1:2] + refs[3:4], set()), 'T01')  # a child lead
+        self.assertEqual(archivist._base_period('Character', refs[:1], {'T04'}), 'T04')  # only a detour
+
+    def test_base_part_holds_the_base_period(self):
+        refs = [{'period': p} for p in ('T01', 'T02', 'T03')]
+        s = archivist.Subject('k', 'K', 'Character', '', {}, refs, first='T03', parts=[refs[:2], refs[2:]])
+        self.assertEqual(archivist._base_part(s), 1)
 
     def test_second_run_is_fully_cached_and_change_reruns_its_chunk(self):
         bible, _, _ = self.build()
@@ -1036,6 +1052,56 @@ class FlashbackTests(unittest.TestCase):
         _settings(ents, {'t-800': 'T01'}, periods)
         self.assertEqual(ents['t-800']['setting'], '')
         self.assertEqual([v['setting'] for v in ents['t-800']['variants']], ['Los Angeles, 2029: machine war', ''])
+
+    def test_setup_refs_take_their_entitys_only_period_in_the_chapter(self):
+        """Learning to Be Me: a note staging a flashback's room gave it the chapter's later period (T06 for T07)."""
+        ref = lambda key, ch, period, origin: {'key': key, 'chapter': ch, 'period': period, 'origin': origin}
+        refs = [ref('beach', 'e4', 'T07', 'story'), ref('beach', 'e4', 'T06', 'setup'),
+                ref('ward', 'e4', 'T06', 'story'), ref('ward', 'e4', 'T07', 'story'), ref('ward', 'e4', 'T06', 'setup'),
+                ref('desk', 'e4', 'T06', 'setup')]
+        archivist._setup_periods(refs)
+        self.assertEqual([r['period'] for r in refs if r['origin'] == 'setup'], ['T07', 'T06', 'T06'])
+
+    def test_a_feature_applies_no_later_than_first_stated(self):
+        refs = [{'id': 'a/1', 'period': 'T07', 'explicit': True, 'fact': 'scar', 'quote': 'scar'}]
+        rank = {'T07': 0, 'T06': 1}
+        out = archivist._check_enrich('M', {'visual_desc': '', 'features': [
+            {'id': 'scar', 'applies_from': 'T06', 'refs': ['a/1']}]}, refs, rank, 'T06', 'T06')
+        self.assertEqual(out['features'][0]['applies_from'], 'T07')
+
+    def test_aliases_hold_no_pronouns_crew_words_or_setup_forms(self):
+        """Learning to Be Me: Martin's aliases held 'he', 'him' and the setup note's 'актёра', 'отца'."""
+        story = archivist.Chunk('e1#001', 'e1', 0, 'Martin smiled; he saw Cathy. Him again, said the hero.')
+        note = archivist.Chunk('e1@setup#001', 'e1', 0, 'Кэти и отца играет актёра.', setup=True)
+        ent = lambda names: {'entities': [{'ref_name': 'Martin', 'type': 'Character', 'names': names, 'facts': []}]}
+        _, cands = archivist._references([story, note], {
+            story.id: ent(['Martin', 'he', 'Him', 'hero']), note.id: ent(['отца', 'актёра'])},
+            {story.id: 'T01', note.id: 'T01'})
+        self.assertEqual(cands['martin']['names'], {'Martin', 'hero'})
+
+    def test_a_short_quote_found_twice_has_no_offset(self):
+        """Learning to Be Me: the unswitched therapist's quote 'she' took the lecturer's offset 1540."""
+        text = 'The lecturer said she knew. The therapist frowned; she was unswitched.'
+        c = archivist.Chunk('e1#001', 'e1', 100, text)
+        facts = [{'fact': 'frowns', 'quote': 'she', 'explicit': True},
+                 {'fact': 'frowns', 'quote': 'The therapist frowned', 'explicit': True},
+                 {'fact': 'unswitched', 'quote': 'unswitched', 'explicit': True}]
+        refs, _ = archivist._references([c], {c.id: {'entities': [
+            {'ref_name': 'Therapist', 'type': 'Character', 'names': [], 'facts': facts}]}}, {c.id: 'T01'})
+        self.assertEqual([(r['offset'], r['explicit']) for r in refs],
+                         [(None, True), (100 + text.index('The therapist'), True), (100 + text.index('unswitched'), True)])
+
+    def test_a_setup_note_is_read_as_one_choice_in_the_story_world(self):
+        note = archivist.Chunk('e1@setup#001', 'e1', 0, 'Кровь: бутафорская. Сиденья вдоль или поперёк.', setup=True)
+        prompt = archivist._chunk_prompt(note)
+        self.assertIn('take the first, never both', prompt)
+        self.assertIn('prop blood is blood', prompt)
+        self.assertIn("never its neighbour's", prompt)
+        self.assertNotIn('prop blood is blood', archivist._chunk_prompt(archivist.Chunk('e1#001', 'e1', 0, 'x')))
+
+    def test_a_places_base_look_names_no_time_of_day(self):
+        """Learning to Be Me: the beach, at night in T01 and at blinding noon in T04, was 'seen at night' as base."""
+        self.assertIn("never a time of day or one scene's sky", archivist._ENRICH_RULES)
 
     def test_a_chapter_window_is_its_periods_not_the_range_between(self):
         self.assertEqual(chapter_window(self.bible, 's01e003'), frozenset({0, 2}))  # T03 and T02, not T01

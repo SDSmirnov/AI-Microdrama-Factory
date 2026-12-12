@@ -11,7 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from lib.studio.blocking import Camera, is_aerial
 from lib.studio.positions import resolve, solids
-from lib.studio.room_blocking import (_aim_drop, _over_solids, _unreachable, actor_lines, annotate, conflicts,
+from lib.studio.room_blocking import (_aim_drop, _over_solids, _wall_cut, _unreachable, actor_lines, annotate, conflicts,
                                       background_line, move_targets, panel_blocking)
 from lib.studio.room_geometry import level_check, raised_name, rebased, station_level_m
 from lib.studio.room_sketch import build_sketch_spec
@@ -121,6 +121,22 @@ class OverSolidTests(unittest.TestCase):
         camera, _, cut, _ = _over_solids(shot, (1.8, 0.0, 0.35), [self.PARAPET])
         self.assertEqual(camera.position[2], 0.3)
         self.assertGreater(cut, 0.6)
+
+    def test_a_solid_the_wall_cut_strikes_lifts_no_lens(self):
+        """Learning S1P1: a camera behind the wall rose to 2.15 m over the wardrobe the cut removes."""
+        wardrobe = ('bedroom-wardrobe', 3.525, 0.7, 0.275, 0.5, 1.95)  # against the right wall
+        camera = Camera((4.4, 1.0, 1.55), (1.3, 2.4, 0.83), 55, 33)
+        head = (0.9, 1.5, 1.2)
+        self.assertGreater(_over_solids((camera, None, 0.0, None), head, [wardrobe])[0].position[2], 2.0)  # uncut
+        shot = (camera, None, _wall_cut(camera, (3.8, 3.4)), None)
+        self.assertIs(_over_solids(shot, head, [wardrobe])[0], camera)
+
+    def test_the_wall_cut_runs_along_the_lens_axis(self):
+        square = Camera((4.4, 1.0, 1.5), (1.0, 1.0, 1.5), 55, 33)
+        slant = Camera((4.4, 1.0, 1.5), (1.3, 2.4, 1.0), 55, 33)
+        self.assertAlmostEqual(_wall_cut(square, (3.8, 3.4)), 0.65)
+        self.assertGreater(_wall_cut(slant, (3.8, 3.4)), 0.65)
+        self.assertEqual(_wall_cut(Camera((2.0, 1.0, 1.5), (1.0, 1.0, 1.5), 55, 33), (3.8, 3.4)), 0.0)
 
     def test_a_clear_line_changes_nothing(self):
         shot = (Camera((0.0, 0.0, 1.5), (3.0, 0.0, 1.5), 30, 17), None, 0.0, None)

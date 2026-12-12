@@ -43,6 +43,8 @@ RIGHT: `"Robert steps back 20cm and shakes his head while delivering the legal o
 
 {{REVEAL_REACTION}}
 
+{{MINOR_VIOLENCE}}
+
 ---
 
 ## CLIP LENGTH — the ceiling and how to spend it

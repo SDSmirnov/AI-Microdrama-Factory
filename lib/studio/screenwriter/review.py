@@ -39,10 +39,11 @@ def critique(episodes: list, i: int, prompts: dict, llm: BaseLLM, previously: st
 
 
 def review(screenplay: dict, prompts: dict, config: dict, llm: BaseLLM, character_info: dict | None = None,
-           workers: int = 4, scope: dict | None = None) -> tuple[dict, list[dict]]:
+           workers: int = 4, scope: dict | None = None, text: str = '') -> tuple[dict, list[dict]]:
     """→ (the screenplay with each faulted episode rewritten, [{episode_id, issues}]). The editor also gets the
-    draft's script errors (`plan_lint`). A rewrite that adds continuity issues (ledger) or script errors, or a spoken
-    line neither the draft nor the source has, is dropped and the draft episode kept."""
+    draft's script errors (`plan_lint`) and the lines and thoughts of the text (`text`, else the episodes'
+    raw_narrative) its panels lose. A rewrite that adds continuity issues (ledger) or script errors, voices less of
+    the text, or speaks a line neither the draft nor the source has, is dropped and the draft episode kept."""
     episodes = screenplay.get('episodes') or []
     if not episodes:
         return screenplay, []
@@ -55,12 +56,14 @@ def review(screenplay: dict, prompts: dict, config: dict, llm: BaseLLM, characte
     fixed = {'type': 'object', 'properties': {'episodes': {'type': 'array', 'items': item, 'maxItems': 1}},
              'required': ['episodes']}
 
-    source = '\n'.join(e.get('raw_narrative') or '' for e in episodes)
+    # a weak model copies the whole chapter into every episode's raw_narrative: once is the text
+    source = text or '\n'.join(dict.fromkeys(e.get('raw_narrative') or '' for e in episodes))
 
     def edit(i: int, issues: list[dict]) -> dict:
         draft = episodes[i]
-        errors = plan_lint.plan_issues({'episodes': [draft]}, source)
-        issues = issues + [{'problem': str(x), 'fix': 'as the error says'} for x in errors]
+        errors = plan_lint.form_issues({'episodes': [draft]}, source)
+        lost = plan_lint.episode_beat_issues(screenplay, source, i)
+        issues = issues + [{'problem': str(x), 'fix': 'as the error says'} for x in errors + lost]
         if not issues:
             return draft
         try:
@@ -79,11 +82,15 @@ def review(screenplay: dict, prompts: dict, config: dict, llm: BaseLLM, characte
         if added := plan_lint.added_lines(draft, got, source):
             logger.warning(f"  ⚠️  Episode {draft['episode_id']}: the rewrite invents {added}, the draft stands")
             return draft
-        if len(plan_lint.plan_issues({'episodes': [got]}, source)) > len(errors):
+        if len(plan_lint.form_issues({'episodes': [got]}, source)) > len(errors):
             logger.warning(f"  ⚠️  Episode {draft['episode_id']}: the rewrite adds script errors, the draft stands")
             return draft
-        trial = episodes[:i] + [got] + episodes[i + 1:]
-        if len(ledger.screenplay_issues({'episodes': trial}, character_info, detour_ids)) > \
+        trial = {'episodes': episodes[:i] + [got] + episodes[i + 1:]}
+        if plan_lint.voiced(trial, source) < plan_lint.voiced(screenplay, source) \
+                or plan_lint.reach(trial, source) < plan_lint.reach(screenplay, source):
+            logger.warning(f"  ⚠️  Episode {draft['episode_id']}: the rewrite voices less of the text, the draft stands")
+            return draft
+        if len(ledger.screenplay_issues(trial, character_info, detour_ids)) > \
                 len(ledger.screenplay_issues({'episodes': episodes}, character_info, detour_ids)):
             logger.warning(f"  ⚠️  Episode {draft['episode_id']}: the rewrite breaks continuity, the draft stands")
             return draft

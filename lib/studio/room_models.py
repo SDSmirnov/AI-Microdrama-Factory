@@ -39,7 +39,7 @@ _SLOPED = ('staircase', 'stairway', 'stair', 'step', 'ramp')
 # stairs stand mid-flight at half height, flat platforms and paving at their full height.
 WALKABLE_CATEGORIES = frozenset({'staircase', 'platform', 'curb', 'sidewalk'})
 # Long, directional objects: width/depth are the model's own axes, and facing_degrees_y turns the model.
-FACING_ALIGNED = frozenset({'staircase', 'ladder', 'bench', 'fence', 'gate', 'balustrade', 'parapet', 'pitched_roof',
+FACING_ALIGNED = frozenset({'bed', 'sofa', 'staircase', 'ladder', 'bench', 'fence', 'gate', 'balustrade', 'parapet', 'pitched_roof',
                             'wheelchair', 'quadruped'})
 
 # Swivel office seats: a pedestal chair whatever its head noun ('executive armchair' drew a two-seat sofa, Doppelganger).
@@ -414,6 +414,15 @@ def row_count(obj: dict) -> int:
     if _singular(noun) == noun or classify_object(obj) != 'chair':
         return 0
     return count_before(noun, ' '.join(str(obj.get(k) or '') for k in ('notes', 'description', 'label')))
+
+
+BACKLESS_WORDS = ('stool', 'ottoman', 'pouf', 'pouffe', 'hassock', 'footstool')
+
+
+def is_backless(obj: dict) -> bool:
+    """A seat with no back (a stool, an ottoman, a pouf): drawn as a padded block, and its sitter faces whom they look
+    at rather than the way the seat is set (Learning S3: Father on the ottoman faced the window, not Martin)."""
+    return classify_object(obj) == 'chair' and any(f' {w} ' in t for t in _texts(obj) for w in BACKLESS_WORDS)
 
 
 def is_swivel(obj: dict) -> bool:

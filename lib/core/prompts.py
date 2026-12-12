@@ -214,7 +214,21 @@ DIALOGUE_ADAPTATION = (
     "words. Never "
     "cut a sentence to a fragment whose subject, object or antecedent the viewer has not seen or heard, nor keep a "
     "joke without its setup. A question kept keeps its answer. A line that states the turn or the reveal (who owns "
-    "what, who someone is, what was lost) is never a minor beat. Invent no line the source lacks.")
+    "what, who someone is, what was lost) is never a minor beat. Invent no line the source lacks. Speech the source "
+    "reports ('my parents told me there was a jewel inside my skull', 'she ran in, shouting something in Spanish') "
+    "may be staged as the speaker's line, saying only what the report says ('There is a jewel inside your skull.'); "
+    "unsaid words a short cry with no new fact ('Carlos! No!'). Narration no one speaks in the story stays voiceover.")
+
+# Billionaire S1E1: a 1200-word chapter of two people's alternating thoughts condensed to 122 words, none of its 17
+# thoughts kept; one 9-panel scene matched that summary and every check against it passed (`plan_lint.beat_issues`).
+NARRATIVE_KEPT = (
+    "NARRATIVE KEPT: rewritten_condensed_narrative is the passage itself, tightened, never a summary of it: its kept "
+    "beats in their order, to the passage's last line. A thought that drives the story (a motive, a plan, a judgement "
+    "of the other, a reaction to a turn) is a beat like a spoken line: keep it as '<name> думает: «…»' in the source's "
+    "words, and give it a panel whose DIALOGUE SEED is a VO condensing it to its point in 4–5 words. When two people "
+    "think in turn, both are kept. Code counts the source's spoken lines and thoughts against the seeds: a plan "
+    "whose panels voice fewer than seven in ten is sent back, and too few panels for them means more scenes and "
+    "episodes, never a shorter narrative.")
 
 # A reveal shown on a body (Dahl's wife reaches for the key with a two-fingered hand) is spoiled or contradicted by any
 # earlier panel that shows that hand whole; the plan must hide it in every earlier panel, across episodes.
@@ -244,6 +258,14 @@ def captions_on(config: dict | None) -> bool:
 
 
 # Sniper S4 ended on the corpse, the hero's face never shown, nothing said it was his brother (panel_lint.reveal_*)
+# violence a child suffers is staged, not shown landing (Learning S2P7: a 6 s wide shot of a 12-year-old beaten
+# until he bled)
+MINOR_VIOLENCE = (
+    "VIOLENCE AGAINST A CHILD: when a minor is struck, beaten or hurt, keep the beat but stage it in short shots "
+    "around the blow: the threat before it (a raised fist, the circle closing), a reaction (a face, a flinch, a "
+    "witness looking away), sound off screen, and the aftermath (the child on the ground, blood on a sleeve). Never a "
+    "panel or a clip of a blow landing on a child, nor a held wide shot of the beating.")
+
 REVEAL_REACTION = (
     "REVEAL AND REACTION (checked): a `revelation` panel whose primary_target is a thing, or a person someone "
     "recognises, is followed by — or is itself — a CU, ECU or MCU whose primary_target is the person who recognises "
@@ -326,7 +348,9 @@ def _substitute(text: str, config: dict | None = None) -> str:
             .replace("{{JUST_BEFORE_QA}}", JUST_BEFORE_QA)
             .replace("{{REVEAL_REACTION}}", reveal_reaction(config))
             .replace("{{SECRET_KEPT}}", SECRET_KEPT)
+            .replace("{{MINOR_VIOLENCE}}", MINOR_VIOLENCE)
             .replace("{{IMPLIED_PEOPLE}}", IMPLIED_PEOPLE)
+            .replace("{{NARRATIVE_KEPT}}", NARRATIVE_KEPT)
             .replace("{{FILM_SCOPE}}", FILM_SCOPE[film_mode(config)])
             .replace("{{FILM_SHAPE}}", FILM_SHAPE[film_mode(config)]))
 

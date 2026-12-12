@@ -73,6 +73,13 @@ class PanelRenderConfig(unittest.TestCase):
         self.assertTrue((self.project.panels_dir / '001_01_static.png').exists())
         self.assertEqual(self.llm.calls[0]['image_size'], '4K')
 
+    def test_an_existing_panel_is_kept_unless_forced(self):
+        args = ({'location': 'Office'}, _panel(), 1, 'static', '9:16', self.project, self.llm, {}, self.config)
+        self.assertTrue(artist._render_single_panel(*args))
+        self.assertFalse(artist._render_single_panel(*args))
+        self.assertTrue(artist._render_single_panel(*args, force=True))
+        self.assertEqual(len(self.llm.calls), 2)
+
     def test_extra_panel_is_written_at_configured_size(self):
         out = self.tmp / 'extra' / '001_4_5_static.png'
         artist.render_extra_panel({'location': 'Office'}, _panel(), out, '9:16',

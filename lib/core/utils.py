@@ -3,6 +3,7 @@ Shared pipeline utilities.
 """
 import json
 import logging
+import math
 import os
 import re
 import tempfile
@@ -239,6 +240,23 @@ def grid_dims(panel_count: int, panel_ar: str = "9:16") -> tuple[int, int, str]:
             f"Unsupported panel_count={panel_count} for {panel_ar} panels. Allowed: {sorted(table)}"
         )
     return table[panel_count]
+
+
+_EMPTY_CELL = 0.1  # sheet_dims: one empty cell weighs as much as a sheet 10% off square
+
+
+def sheet_dims(panel_count: int, panel_ar: str = "9:16") -> tuple[int, int]:
+    """(cols, rows) to paste any number of panels into one sheet: the grid's layout where one exists, else the
+    sheet nearest to square, each empty cell counted as _EMPTY_CELL of log-aspect error (5 portrait panels: 3x2, not
+    4x2)."""
+    if has_grid(panel_count, panel_ar):
+        return grid_dims(panel_count, panel_ar)[:2]
+    try:
+        w, h = (float(x) for x in panel_ar.split(':'))
+    except (ValueError, AttributeError):
+        w, h = 9.0, 16.0
+    return min(((c, -(-panel_count // c)) for c in range(1, panel_count + 1)),
+               key=lambda cr: abs(math.log(cr[0] * w / (cr[1] * h))) + _EMPTY_CELL * (cr[0] * cr[1] - panel_count))
 
 
 def orientation(aspect_ratio: str) -> str:

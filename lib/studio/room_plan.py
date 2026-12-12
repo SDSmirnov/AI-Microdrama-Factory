@@ -31,6 +31,8 @@ REACH_M = 0.4         # a spot counts as reached from a free cell this close
 CELL_M = 0.1
 UNSIZED = ('patch', 'panel', 'artwork')  # surfaces and wall decor take their size from the room
 NOT_OBSTACLES = {'door', 'window', 'patch', 'panel', 'artwork'}
+BEDSIDE_GAP_M = 0.3  # a bedside table stands this close to its bed at most, beside the head half
+_BEDSIDE = re.compile(r'\b(?:bedside|night ?stand|night ?table)\b')
 SEAT_REACH_M = 0.5  # a seated person works at a desk or console no farther than this past the seat's front edge
 SEAT_FACES_M = 2.0  # a desk or console farther ahead than this is across the room, not the one the seat serves
 TUCK_M = 0.35  # how far a stool slides under a bar top's overhang; deeper, it stands inside the counter
@@ -291,6 +293,34 @@ def _out_of_reach(anchors: dict, w: float, d: float) -> list[str]:
     return issues
 
 
+def _bedside_issues(anchors: dict, spec: dict) -> list[str]:
+    """A bedside table off its bed (Learning: 1.5 m away by the door, so the father crossed the room to the lamp): it
+    stands against the bed, beside the half its headboard is at (the bed as drawn: its foot along its facing)."""
+    beds = [o for o in spec['objects'] if o['category'] == 'bed']
+    drawn = {o['id']: o for o in spec['objects']}
+    issues = []
+    for a in anchors.get('objects', []):
+        if not beds or a.get('id') not in drawn or not _BEDSIDE.search(
+                f"{a.get('id') or ''} {a.get('label') or ''}".lower().replace('-', ' ')):
+            continue
+        t = drawn[a['id']]
+        tx0, ty0, tx1, ty1 = _footprint(t)
+
+        def gap(bed: dict) -> float:
+            bx0, by0, bx1, by1 = _footprint(bed)
+            return math.hypot(max(0.0, bx0 - tx1, tx0 - bx1), max(0.0, by0 - ty1, ty0 - by1))
+
+        bed = min(beds, key=gap)
+        (bx, by, _), (tx, ty, _) = bed['center_m'], t['center_m']
+        rad = math.radians(bed.get('yaw_degrees') or 0)
+        foot = (tx - bx) * math.sin(rad) - (ty - by) * math.cos(rad)  # along the bed toward its foot
+        if (g := gap(bed)) > BEDSIDE_GAP_M or foot > 0:
+            where = f'{g:.1f} m from {bed["id"]}' if g > BEDSIDE_GAP_M else f'beside the foot of {bed["id"]}'
+            issues.append(f"{a['id']} stands {where}: a bedside table stands against the bed, beside its headboard "
+                          f"(within {BEDSIDE_GAP_M:g} m)")
+    return issues
+
+
 def validate_plan(anchors: dict, spec: dict, vocabulary: list[dict] | None = None) -> list[str]:
     """Plain-language problems a renderer cannot fix: clashes, blocked spots, openings off walls, missing ids."""
     w, d, _ = spec['room_m']
@@ -346,6 +376,7 @@ def validate_plan(anchors: dict, spec: dict, vocabulary: list[dict] | None = Non
                           f"({said[1]:g}); make them agree (0 = toward the entrance, 180 = toward the far wall)")
 
     issues += _out_of_reach(anchors, w, d)
+    issues += _bedside_issues(anchors, spec)
 
     obstacles = _obstacles(spec)
     for i, a in enumerate(obstacles):

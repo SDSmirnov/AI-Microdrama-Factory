@@ -45,6 +45,9 @@ def panel_blocking(panel: dict, scene: dict | None, lookup, aspect: str = '9:16'
     return b
 
 
+_EDGE_PX = 2  # half the frame band's edge line
+
+
 def _mark_frame(path: Path, frame_px: int) -> None:
     """Dim the widened sketch outside its central frame band."""
     with Image.open(path) as src:
@@ -55,7 +58,7 @@ def _mark_frame(path: Path, frame_px: int) -> None:
     out.paste(img.crop((x0, 0, x1, img.height)), (x0, 0))
     draw = ImageDraw.Draw(out)
     for x in (x0, x1 - 1):
-        draw.line([(x, 0), (x, img.height)], fill='black', width=4)
+        draw.line([(x, 0), (x, img.height)], fill='black', width=2 * _EDGE_PX)
     out.save(path)
 
 
@@ -102,11 +105,32 @@ def mannequin_layer(b, ref_dir: Path, blender_cmd: str = 'blender') -> Path | No
         return path if img.getchannel('A').getbbox() else None
 
 
-def block_text(b, with_sketch: bool = False, image: int = 1) -> str:
-    """image: the sketch's place among the render's images."""
+def block_text(b, with_sketch: bool = False, image: int = 1, band: bool = True) -> str:
+    """image: the sketch's place among the render's images; band: False when the sketch was cropped to its frame."""
     if isinstance(b, RoomBlocking):
-        return room_blocking.blocking_block(b, with_sketch, b.colors(), image)
-    return vehicle_geometry.blocking_block(b, with_sketch)
+        return room_blocking.blocking_block(b, with_sketch, b.colors(), image, band)
+    return vehicle_geometry.blocking_block(b, with_sketch, band)
+
+
+def frames_across(b) -> float:
+    """Sketch width over frame width (1: the sketch is the frame)."""
+    return room_blocking.sketch_width(b) if isinstance(b, RoomBlocking) else b.sketch_width
+
+
+def crop_mode() -> bool:
+    """AI_SKETCH_CROP=1 (A/B test): the render gets the sketch cropped to its frame band, not the whole widened
+    sketch: close shots rendered a step or more loose (Billionaire S1: CU and ECU drawn as MS), as if the model drew
+    the dimmed cabin around the frame too."""
+    return os.getenv('AI_SKETCH_CROP', '').strip() == '1'
+
+
+def frame_crop(img: Image.Image, across: float) -> Image.Image:
+    """The sketch's central frame band (`_mark_frame`), inside its black edge lines."""
+    if across <= 1:
+        return img
+    frame = round(img.width / across)
+    x0 = (img.width - frame) // 2
+    return img.crop((x0 + 2 * _EDGE_PX, 0, x0 + frame - 2 * _EDGE_PX, img.height))
 
 
 def label(b) -> str:

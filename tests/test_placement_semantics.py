@@ -119,6 +119,27 @@ class RelativeTests(unittest.TestCase):
                               actor('Bride', relation='in-front-of', target='Groom', distance=0.6)), HALL)
         self.assertGreater(poses['Bride'].y, poses['Groom'].y)
 
+    def test_seated_beside_someone_on_a_bed_sits_on_it(self):
+        """Learning S1P1: Mother 'right-of' Martin on the bed was pushed off its foot by settling, 1.2 m away."""
+        bedroom = {'room_m': [3.8, 3.4], 'objects': [
+            {'id': 'martin-bed', 'label': "Single child's bed", 'x': 0.23, 'y': 0.794, 'width_x': 0.461,
+             'depth_y': 0.265, 'height_m': 0.85, 'facing_degrees_y': 90}]}
+        poses = resolve(panel(actor('Martin', 'martin-bed', 'on', posture='seated'),
+                              actor('Mother', relation='right-of', target='Martin', distance=0.5, posture='seated'),
+                              ref='Bedroom-View-From-Entrance'), bedroom)
+        mother = metres(poses['Mother'], bedroom['room_m'])
+        self.assertEqual(poses['Mother'].anchor, 'martin-bed')
+        self.assertLess(mother[0], 0.461 * 3.8)  # on the mattress, short of its foot
+        self.assertLess(math.dist(mother, metres(poses['Martin'], bedroom['room_m'])), 0.8)
+
+    def test_seated_beside_someone_in_an_armchair_takes_no_share_of_it(self):
+        room = {'room_m': [5, 5], 'objects': [{'id': 'armchair', 'label': 'Armchair', 'x': 0.5, 'y': 0.5,
+                                               'width_x': 0.16, 'depth_y': 0.16, 'facing_degrees_y': 0}]}
+        poses = resolve(panel(actor('Host', 'armchair', 'on', posture='seated'),
+                              actor('Guest', relation='right-of', target='Host', distance=0.5, posture='seated'),
+                              ref='Den-View-From-Entrance'), room)
+        self.assertIsNone(poses['Guest'].anchor)
+
     def test_someone_in_front_of_a_raised_person_shares_their_floor(self):
         poses = resolve(panel(actor('Groom', 'portico-landing', 'on'),
                               actor('Bride', relation='in-front-of', target='Groom', distance=0.2)), PORTICO)

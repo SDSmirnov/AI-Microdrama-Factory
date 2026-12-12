@@ -212,6 +212,13 @@ def _locate(text: str, quote: str) -> int | None:
     return start
 
 
+QUOTE_WORDS = 3  # a shorter quote found twice in its chunk has no place: 'she' took another woman's offset
+
+
+def _ambiguous(text: str, quote: str, pos: int) -> bool:
+    return len(re.findall(r'\w+', quote)) < QUOTE_WORDS and _locate(text[pos + 1:], quote) is not None
+
+
 # ── chunks ──────────────────────────────────────────────────────────────────────
 
 @dataclass(frozen=True)
@@ -271,10 +278,10 @@ X, Y, Z, W, A, B stand for whatever the fragment names: rules 2-3 show the form 
 
 _RULES += f"\n10. type: {AGENTS}"
 
-_SETUP_NOTE = """This fragment is NOT story text: it is the production consultant's setup note for chapter {chapter} — room sizes, distances, required objects and their places, the state of things before a scene. Extract its facts the same way (explicit=false: they are planned, not narrated); leave every time field empty. Its staging (who stands, sits, walks or does what) is no fact: only things, sizes, places and what someone wears or carries."""
+_SETUP_NOTE = """This fragment is NOT story text: it is the production consultant's setup note for chapter {chapter} — room sizes, distances, required objects and their places, the state of things before a scene. Extract its facts the same way (explicit=false: they are planned, not narrated); leave every time field empty. Its staging (who stands, sits, walks or does what) is no fact: only things, sizes, places and what someone wears or carries. Of alternatives ("A or B", "optional") take the first, never both. Production words are the thing itself in the story's world: prop blood is blood, makeup or a prosthetic is the wound or scar it makes, an actor is the character; a fact about filming is no fact."""
 
 
-_SETUP_CAST = """Attach every fact to one of the chapter's story entities below, under its exact ref_name; a role word (the hero, the son, the father, the teacher) means the named character it stands for. Leave out whatever is none of them: the note may fill in the story, never add to it.
+_SETUP_CAST = """Attach every fact to one of the chapter's story entities below, under its exact ref_name; a role word (the hero, the son, the father, the teacher) means the named character it stands for. Leave out whatever is none of them: the note may fill in the story, never add to it. A place is one closed room with one size: a fact of a room the list lacks (the corridor beside a ward, the bedroom next to an office) is none of them, never its neighbour's.
 STORY ENTITIES:
 {known}"""
 
@@ -679,8 +686,11 @@ def _references(chunks: list[Chunk], extracted: dict, assign: dict) -> tuple[lis
             cand = cands.setdefault(key, {'ref_name': e['ref_name'], 'types': {}, 'names': set(), 'roles': [],
                                           'refs': []})
             cand['types'][e.get('type')] = cand['types'].get(e.get('type'), 0) + 1
-            # a name the fragment does not contain is made up: 'Ivamoto-Mother', 'Фудзимото +3'
-            cand['names'].update(nm for nm in e.get('names') or [] if (s := _stem(nm)) and f" {s} " in said)
+            # a name the fragment does not contain is made up: 'Ivamoto-Mother', 'Фудзимото +3'; a setup note's
+            # are its own Russian case forms and crew words ('отца', 'актёра'), never the text's
+            if not c.setup:
+                cand['names'].update(nm for nm in e.get('names') or []
+                                     if (s := _stem(nm)) and f" {s} " in said and not _not_name(nm))
             if e.get('role') and e['role'] not in cand['roles']:
                 cand['roles'].append(e['role'])
             for f in e.get('facts') or []:
@@ -693,6 +703,8 @@ def _references(chunks: list[Chunk], extracted: dict, assign: dict) -> tuple[lis
                 pos = None if c.setup else _locate(c.text, f.get('quote', ''))
                 explicit = bool(f.get('explicit')) and pos is not None
                 demoted += bool(f.get('explicit')) and pos is None and not c.setup
+                if pos is not None and _ambiguous(c.text, f['quote'], pos):
+                    pos = None  # read, but no place: no excerpt, no detour, the chunk's period
                 n += 1
                 ref = {'id': f'{c.id}/{n}', 'key': key, 'chunk': c.id, 'chapter': c.chapter,
                        'period': next((assign[sid] for sid, s, e, _ in spans if pos is not None and s <= pos < e),
@@ -704,7 +716,20 @@ def _references(chunks: list[Chunk], extracted: dict, assign: dict) -> tuple[lis
                 cand['refs'].append(ref['id'])
         if demoted:
             logger.warning(f"  ⚠️  {c.id}: {demoted} quote(s) not found in the text → deduced")
+    _setup_periods(refs)
     return refs, cands
+
+
+def _setup_periods(refs: list[dict]) -> None:
+    """A setup reference takes the period of its entity's story references in its chapter when they share one: a
+    note is timeless, and one staging a flashback's room gave it the chapter's later period."""
+    seen: dict[tuple[str, str], set[str]] = {}
+    for r in refs:
+        if r['origin'] == 'story':
+            seen.setdefault((r['key'], r['chapter']), set()).add(r['period'])
+    for r in refs:
+        if r['origin'] == 'setup' and len(only := seen.get((r['key'], r['chapter']), ())) == 1:
+            r['period'] = next(iter(only))
 
 
 def _type_of(cand: dict) -> str:
@@ -717,6 +742,16 @@ _ENDING = re.compile(r'(ами|ями|ого|его|ому|ему|ой|ей|ий
 def _stem(name: str) -> str:
     """A name without Russian case endings: «дознавателя» and «Дознаватель» meet."""
     return ' '.join(_ENDING.sub('', w) if len(w) > 4 else w for w in re.findall(r'\w+', name.casefold().replace('ё', 'е')))
+
+
+_PRONOUNS = frozenset('he him his she her hers it its they them their theirs он она оно они его её ее ему ей им ими '
+                      'него неё нее нему ней них ним нём нем'.split())
+_CREW = frozenset(map(_stem, 'актёр персонаж герой героя actor character'.split()))  # 'главного героя', 'актёра'
+
+
+def _not_name(name: str) -> bool:
+    """A pronoun or a crew word: 'he' in Martin's aliases named every man of his scenes."""
+    return name.strip().casefold() in _PRONOUNS or any(w in _CREW for w in _stem(name).split())
 
 
 def _shared_names(keys: list[str], cands: dict[str, dict]) -> dict[str, list[str]]:
@@ -892,9 +927,9 @@ def _batches(refs: list[dict]) -> list[list[dict]]:
 
 _ENRICH_RULES = """RULES
 1. features: one per permanent physical thing — architecture, fixtures, built-in and heavy furniture, a car's body and paint, a face, scars, build — merged across references, with material, colour and where it is (which wall, side, next to what). Not a feature: the place as a whole, its size, light or atmosphere (they go in visual_desc), or something the text says is absent. It is drawn from the entity's BASE period ({first}) unless a reference says it was added, built, bought or damaged later: applies_from = that base period, even when the text first names it much later; a thing only a detour shows applies from that detour's period. until = the period from which it is gone, empty when never. Ids kebab-case.
-2. variants: a look is what an image model must draw differently and what stays that way across shots — an outfit, a hairstyle or makeup, a wound or bandage, dirt, blood or soaked clothes, age; a room redecorated or after a fire; a car after a crash. Looks change with circumstance as well as with time: what someone wears for a job, an activity or a place is a look, also within one period — full tactical armour on a raid, the uniform at the desk typing a report, a tracksuit at home next morning; a spacesuit outside the ship, the same suit with the helmet off once inside. Putting on or taking off a worn item (a helmet, a coat, a mask, a hat), or being bound (chains, ropes, a gag), changes the look: an image model cannot take a cap off or chain a man from the base image and keep him the same, so each such state the story shows is its own variant (Fortunato; Fortunato without the jester's cap; Fortunato chained in the niche). An object or place built, filled, broken or destroyed in stages the story shows has one variant per stage (a wall laid course by course: knee-high, chest-high, sealed). NOT a look: expression, emotion, mood, pose, gesture, action, where the entity is or who watches it (a place is no look; what is worn there is), lighting or time of day, a door or window open or closed, a hand-held item picked up, put down or thrown, how a movable object is mounted or used. The look at the entity's first appearance in its base period ({first}) is the base (visual_desc), never a variant; an entity that keeps one look has NO variants. A look the text puts on later (dresses, suits up, changes into) is never the base, even when nothing is said of the clothes before: then the base names no clothing. A period of another setting (its setting column: another era or world) is another look whenever the entity is drawn differently there — a T-800 as bare metal in 2029 and in human skin in 1984, a house in 1792 and in 1992. One variant per other look — later, earlier (a flashback: younger, another outfit), in another setting, or for another circumstance; a look that recurs (the armour on every raid) is one variant: label (kebab-case), variance (what differs from the base description), time_context (from/to period ids: the first and last period it is worn in; one period for both when it comes and goes within one), context (the circumstance it is worn in — job, activity or place — and what puts it on and takes it off), description (full standalone description for an image model). Clothing and movable things persist until a reference changes them; a colour or detail stated later applies back to the nearest earlier period where the item is worn with no change stated in between (source of the matching feature = inferred, reason names the references).
+2. variants: a look is what an image model must draw differently and what stays that way across shots — an outfit, a hairstyle or makeup, a wound or bandage, dirt, blood or soaked clothes, age; a room redecorated or after a fire; a car after a crash. Looks change with circumstance as well as with time: what someone wears for a job, an activity or a place is a look, also within one period — full tactical armour on a raid, the uniform at the desk typing a report, a tracksuit at home next morning; a spacesuit outside the ship, the same suit with the helmet off once inside. Putting on or taking off a worn item (a helmet, a coat, a mask, a hat), or being bound (chains, ropes, a gag), changes the look: an image model cannot take a cap off or chain a man from the base image and keep him the same, so each such state the story shows is its own variant (Fortunato; Fortunato without the jester's cap; Fortunato chained in the niche). An object or place built, filled, broken or destroyed in stages the story shows has one variant per stage (a wall laid course by course: knee-high, chest-high, sealed). NOT a look: expression, emotion, mood, pose, gesture, action, where the entity is or who watches it (a place is no look; what is worn there is), lighting or time of day, a door or window open or closed, a hand-held item picked up, put down or thrown, how a movable object is mounted or used. The look at the entity's first appearance in its base period ({first}) is the base (visual_desc), never a variant; a character shown at several ages has as base the age the base period shows (the story guide's primary look when it names one), and every younger or older age is a variant, also in a period with no detour; an entity that keeps one look has NO variants. A look the text puts on later (dresses, suits up, changes into) is never the base, even when nothing is said of the clothes before: then the base names no clothing. A period of another setting (its setting column: another era or world) is another look whenever the entity is drawn differently there — a T-800 as bare metal in 2029 and in human skin in 1984, a house in 1792 and in 1992. One variant per other look — later, earlier (a flashback: younger, another outfit), in another setting, or for another circumstance; a look that recurs (the armour on every raid) is one variant: label (kebab-case), variance (what differs from the base description), time_context (from/to period ids: the first and last period it is worn in; one period for both when it comes and goes within one), context (the circumstance it is worn in — job, activity or place — and what puts it on and takes it off), description (full standalone description for an image model). Clothing and movable things persist until a reference changes them; a colour or detail stated later applies back to the nearest earlier period where the item is worn with no change stated in between (source of the matching feature = inferred, reason names the references).
 3. conflicts: references that cannot both be true (blue eyes in one period, brown in another). Keep the earlier in features, list the clash with both ids, never average. Only a permanent feature or a look can conflict: a passing state (expression, pallor, tears, fatigue, a limp, mood, what a hand holds at one moment) never does, nor does a thing replaced or changed later (that is a variant). Two references to one scene, or two spellings or names of one thing, are not a conflict; no clash, no conflicts entry.
-4. visual_desc: the full English base description at the base period: every permanent feature, and for a character the clothing of the base look and what is worn or carried on the body throughout it (a watch, a bag, a holstered gun). A thing taken out, used and put away is a prop, not part of the look. Only what is known: never write that something is not described, not specified or none — leave it out.
+4. visual_desc: the full English base description at the base period: every permanent feature, and for a character the clothing of the base look and what is worn or carried on the body throughout it (a watch, a bag, a holstered gun). A thing taken out, used and put away is a prop, not part of the look. A place's visual_desc names its light sources, never a time of day or one scene's sky (at night, under the noon sun): it is drawn at every hour the story shows it, each period's light comes from the period. Only what is known: never write that something is not described, not specified or none — leave it out.
 5. refs: cite the reference ids (s01e002#003/7) each item rests on; only ids listed here. Nothing beyond these references and what follows from them.
 6. "setup" references come from the production consultant's notes, not the novel: they fill what the story leaves open (room sizes, distances, where things stand). A stated or deduced story reference wins over a setup one; a clash with a setup reference is never a conflict — drop the setup fact."""
 
@@ -924,7 +959,7 @@ Story periods (id | label | detour | setting), in story order:
 
 {body}
 
-Merge into one: a physical thing described in several parts is one feature (earliest applies_from, union of refs); the base look is PART 1's, and a later part's look that differs from it is a variant; a look that continues or recurs across parts is one variant with the widened time_context; a part that contradicts another is a conflict. Keep every ref id.
+Merge into one: a physical thing described in several parts is one feature (earliest applies_from, union of refs); the base look is the part's holding the BASE period ({first}), and another part's look that differs from it is a variant; a look that continues or recurs across parts is one variant with the widened time_context; a part that contradicts another is a conflict. Keep every ref id.
 {_world_block(world, _WORLD_DESCRIBE)}{_guide_block(guide)}
 {_ENRICH_RULES.format(first=first)}"""
 
@@ -1042,6 +1077,7 @@ def _check_enrich(name: str, result: dict, refs: list[dict], rank: dict[str, int
         f['applies_from'] = period(f.get('applies_from', ''), first)
         f['until'] = period(f.get('until', ''), '') if f.get('until') else ''
         f['first_stated'] = min((by_id[i]['period'] for i in f['refs']), key=rank.get, default=f['applies_from'])
+        f['applies_from'] = min(f['applies_from'], f['first_stated'], key=rank.get)  # seen in a flashback: there then
         if not any(by_id[i]['explicit'] for i in f['refs']):  # setup notes and deductions are not the text's word
             f['source'] = 'inferred'
     for v in result.get('variants') or []:
@@ -1095,7 +1131,7 @@ class Subject:
     role: str
     base: dict                # the entity's bible entry without the description
     refs: list[dict]          # story order
-    first: str = ''           # base period: the first present one (a detour look is a variant)
+    first: str = ''           # base period: a present one (a detour look is a variant); _base_period
     last: str = ''
     legend: str = ''          # its periods first..last, "id | label | detour | setting" rows
     span: tuple = ()          # those period ids: cache keys follow ids, not the model's wording of the labels
@@ -1107,6 +1143,39 @@ class Subject:
 
 def _legend_row(p: dict) -> str:
     return f"  {p['id']} | {p['label']} | {detour(p) or 'present'} | {p.get('setting') or 'book setting'}"
+
+
+_NUM_WORDS = {w: i for i, w in enumerate(
+    'zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen '
+    'eighteen nineteen'.split())} | {w: 10 * i for i, w in enumerate('_ _ twenty thirty forty fifty sixty seventy eighty ninety'.split()) if i > 1}
+_AGE = re.compile(r"\b(\d{1,2}|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[- ](?:one|two|three|four|five|six|seven|eight|nine))?"
+                  r"|(?:ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|one|two|three|four|five|six|seven|eight|nine))"
+                  r"[- ]years?[- ]old\b", re.I)
+
+
+def stated_age(text: str) -> int | None:
+    """The first 'N years old' the text states, digits or words ('thirty-four years old' → 34)."""
+    if not (m := _AGE.search(text or '')):
+        return None
+    word = m[1].lower()
+    if word.isdigit():
+        return int(word)
+    return sum(_NUM_WORDS.get(part, 0) for part in re.split(r'[- ]', word))
+
+
+ADULT = 18
+# an age the fact gives its own entity ("Is 6 years old", "Six-year-old boy"), not "has a six-year-old son"
+_OWN_AGE = re.compile(rf"\W*(?:(?:he|she|they|is|was|are|aged?)\s+)*{_AGE.pattern}", re.I)
+
+
+def _base_period(etype: str, refs: list[dict], away: set[str]) -> str:
+    """The first present period; for a character the story shows grown up, its first present one where no fact
+    states it a child: a memoir's childhood can be a present period, and Learning to Be Me cast its 28-year-old hero
+    as a boy of six. A child lead (Reyden, 15 throughout) keeps the first."""
+    present = [r for r in refs if r['period'] not in away] or refs
+    ages = [(r['period'], stated_age(m[0])) for r in present if (m := _OWN_AGE.match(r['fact']))]
+    child = {p for p, age in ages if age < ADULT} if etype == 'Character' and any(a >= ADULT for _, a in ages) else ()
+    return next((r['period'] for r in present if r['period'] not in child), present[0]['period'])
 
 
 def _subject(key: str, group: dict, cands: dict, all_refs: list[dict], periods: list[dict]) -> Subject:
@@ -1126,7 +1195,7 @@ def _subject(key: str, group: dict, cands: dict, all_refs: list[dict], periods: 
     s = Subject(key, name, etype, ' / '.join(roles[:3]), base, refs)
     if refs:
         away = {p['id'] for p in periods if detour(p)}
-        s.first = next((r['period'] for r in refs if r['period'] not in away), refs[0]['period'])
+        s.first = _base_period(etype, refs, away)
         s.last = refs[-1]['period']
         span = periods[rank[refs[0]['period']]:rank[s.last] + 1]
         s.legend = "\n".join(map(_legend_row, span))
@@ -1136,9 +1205,13 @@ def _subject(key: str, group: dict, cands: dict, all_refs: list[dict], periods: 
     return s
 
 
-_LATER_PART = ("The entity first appears before these references, so its base look is not here: visual_desc holds only "
+_OTHER_PART = ("The entity's base period is not in these references, so its base look is not here: visual_desc holds only "
                "permanent features (face, build, hair), and every outfit or worn item these references show is a "
                "variant, even one worn throughout them.\n")
+
+
+def _base_part(s: Subject) -> int:
+    return next((i for i, refs in enumerate(s.parts) if any(r['period'] == s.first for r in refs)), 0)
 
 
 def _part(s: Subject, i: int, texts: dict, cache: Path) -> tuple[Path, str, str]:
@@ -1148,7 +1221,7 @@ def _part(s: Subject, i: int, texts: dict, cache: Path) -> tuple[Path, str, str]
     excerpts = _excerpts(refs, texts)
     part = '' if len(s.parts) == 1 else (
         f"PART {i + 1} of {len(s.parts)}: periods {refs[0]['period']}–{refs[-1]['period']}; "
-        "describe only what these references show.\n" + ('' if i == 0 else _LATER_PART))
+        "describe only what these references show.\n" + ('' if i == _base_part(s) else _OTHER_PART))
     return (cache / 'entities' / s.key / f'part-{i:03d}.json',
             _hash(_ENRICH_RULES, s.name, s.etype, s.span, s.worlds, s.first, refs, excerpts, part, s.world, s.guide),
             _enrich_prompt(s.name, s.etype, s.role, s.legend, s.first, refs, excerpts, part, s.world, s.guide))
