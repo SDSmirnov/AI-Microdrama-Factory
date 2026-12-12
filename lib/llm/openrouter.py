@@ -10,6 +10,7 @@ import json
 import logging
 import mimetypes
 import os
+import subprocess
 import time
 import wave
 from io import BytesIO
@@ -27,6 +28,9 @@ from lib.llm.seeds import SeedCounter
 logger = logging.getLogger(__name__)
 
 OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
+OPENROUTER_SPEECH_URL = "https://openrouter.ai/api/v1/audio/speech"
+TTS_MODEL = "google/gemini-3.8-flash-tts"
+SPEECH_RATE = 24_000  # Hz of the bare 16-bit mono PCM gpt-audio streams and Gemini TTS speaks
 # OpenRouter reserves the price of max_tokens; DeepSeek spends ~1 token per Cyrillic letter, so a Russian episode split
 # (~44k tokens elsewhere) runs past 64k there; Gemini caps output at 65,536 whatever is asked
 REPLY_TOKENS = 164_000
@@ -38,6 +42,26 @@ def _raise_with_body(resp) -> None:
         resp.raise_for_status()
     except requests.HTTPError as e:
         raise requests.HTTPError(f"{e} — {resp.text[:300]}", response=resp) from e
+
+
+def _save_speech(audio: bytes, out: Path) -> None:
+    """Write speech to `out`: WAV bytes as they are, bare PCM wrapped at SPEECH_RATE; a non-.wav suffix
+    is transcoded by ffmpeg."""
+    if audio[:4] != b"RIFF":
+        buf = BytesIO()
+        with wave.open(buf, "wb") as wav:
+            wav.setnchannels(1)
+            wav.setsampwidth(2)
+            wav.setframerate(SPEECH_RATE)
+            wav.writeframes(audio)
+        audio = buf.getvalue()
+    if out.suffix.lower() == ".wav":
+        out.write_bytes(audio)
+        return
+    done = subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "wav", "-i", "pipe:0", str(out)],
+                          input=audio, capture_output=True)
+    if done.returncode:
+        raise RuntimeError(f"ffmpeg → {out.suffix}: {done.stderr.decode(errors='replace').strip()[:300]}")
 
 
 def _post_json(url: str, payload: dict, headers: dict, timeout: int) -> dict:
@@ -191,7 +215,7 @@ class OpenRouterLLM(BaseLLM):
         api_key: str,
         text_model: str,
         image_model: str,
-        tts_model: str = "openai/gpt-audio",
+        tts_model: str = "",
         video_model: str = None,
         text_rpm: int = 20,
         image_rpm: int = 10,
@@ -201,7 +225,7 @@ class OpenRouterLLM(BaseLLM):
         self.api_key = api_key
         self.text_model = text_model
         self.image_model = image_model
-        self.tts_model = tts_model
+        self.tts_model = tts_model or os.getenv("AI_TTS_MODEL") or TTS_MODEL
         self.video_model = video_model or _default_video_model()
         self.system_prompt = system_prompt
         self.text_limiter = RateLimiter(text_rpm)
@@ -674,7 +698,7 @@ class OpenRouterLLM(BaseLLM):
         return _call()
 
     # ------------------------------------------------------------------
-    # TTS via openai/gpt-audio (SSE streaming)
+    # TTS: the Speech API (Gemini TTS and other audio/speech models); openai/gpt-audio* over chat SSE
     # ------------------------------------------------------------------
 
     # Voices supported by openai/gpt-audio
@@ -684,90 +708,88 @@ class OpenRouterLLM(BaseLLM):
     })
 
     def make_speech(self, text: str, voice: str, output_path: "Path", tone: str = "neutral") -> bool:
-        """
-        Generate TTS via OpenRouter (openai/gpt-audio) and write audio to output_path.
+        """Speak `text` in `voice` with `tone` into output_path (.wav as is, any other suffix through ffmpeg).
 
-        text:  plain text to synthesize (gpt-audio reads it literally; tone is ignored).
-        voice: OpenAI voice name (alloy, ash, ballad, coral, echo, fable,
-               onyx, nova, sage, shimmer, verse). Falls back to "alloy" if unknown.
+        openai/gpt-audio* models go through chat completions; every other tts_model through the Speech API.
         Returns True on success.
         """
+        try:
+            audio = (self._chat_speech(text, voice, tone) if self.tts_model.startswith("openai/gpt-audio")
+                     else self._api_speech(text, voice, tone))
+            _save_speech(audio, Path(output_path))
+            return True
+        except Exception as e:
+            logger.error(f"❌ OpenRouter TTS error: {e}")
+            return False
+
+    @retry_on_errors()
+    def _api_speech(self, text: str, voice: str, tone: str) -> bytes:
+        """POST /audio/speech; the tone rides as a leading [tag], the delivery markup Gemini TTS reads.
+        Returns WAV bytes (or bare PCM, should the provider ignore response_format)."""
+        payload = {
+            "model": self.tts_model,
+            "input": f"[{tone}] {text}" if tone and tone != "neutral" else text,
+            "voice": voice,
+            "response_format": "wav",
+        }
+        self.text_limiter.acquire()
+        rid = trace.request(OPENROUTER_SPEECH_URL, payload)
+        resp = None
+        try:
+            resp = requests.post(OPENROUTER_SPEECH_URL, json=payload, headers=self._headers(), timeout=120)
+            _raise_with_body(resp)
+            if not resp.content:
+                raise RuntimeError("empty audio")
+        except Exception as e:
+            trace.response(rid, getattr(resp, "status_code", None), error=str(e))
+            raise
+        trace.response(rid, resp.status_code, {"content_type": resp.headers.get("Content-Type"),
+                                               "bytes": len(resp.content),
+                                               "generation_id": resp.headers.get("X-Generation-Id")})
+        return resp.content
+
+    def _chat_speech(self, text: str, voice: str, tone: str) -> bytes:
+        """openai/gpt-audio over chat SSE (OpenRouter requires stream=True for audio, streaming requires pcm16).
+        Returns mono 16-bit PCM at SPEECH_RATE."""
         if voice not in self._OPENAI_VOICES:
             voice = "alloy"
-
         tone_clause = f" with a {tone} tone" if tone and tone != "neutral" else ""
-        prompt = (
-            f"Read the following text aloud exactly as written{tone_clause}, "
-            f"without adding any commentary:\n\n{text}"
-        )
-
-        # OpenRouter requires stream=True for audio; streaming requires pcm16 format.
         payload = {
             "model": self.tts_model,
             "modalities": ["text", "audio"],
             "audio": {"voice": voice, "format": "pcm16"},
             "messages": [
-                 {
-                     "role": "system",
-                     "content": (
-                         f"You are a voice assistant. Speak in {TARGET_LANGUAGE} at a natural, "
-                         "quick conversational pace (~150 words per minute). "
-                         "Do NOT pause between sentences. Read fluently and continuously, "
-                         "as if reading a news broadcast. Minimize silence gaps."
+                {
+                    "role": "system",
+                    "content": (
+                        f"You are a voice assistant. Speak in {TARGET_LANGUAGE} at a natural, "
+                        "quick conversational pace (~150 words per minute). "
+                        "Do NOT pause between sentences. Read fluently and continuously, "
+                        "as if reading a news broadcast. Minimize silence gaps."
                     )
                 },
-                {"role": "user", "content": prompt}],
+                {"role": "user", "content": (f"Read the following text aloud exactly as written{tone_clause}, "
+                                             f"without adding any commentary:\n\n{text}")}],
             "stream": True,
         }
-
-        try:
-            resp = requests.post(
-                OPENROUTER_URL,
-                json=payload,
-                headers=self._headers(),
-                stream=True,
-                timeout=120,
-            )
-            resp.raise_for_status()
-
-            audio_chunks: list[str] = []
-            for raw_line in resp.iter_lines():
-                if not raw_line:
-                    continue
-                line = raw_line if isinstance(raw_line, bytes) else raw_line.encode()
-                if not line.startswith(b"data: "):
-                    continue
-                data = line[6:]
-                if data == b"[DONE]":
-                    break
-                try:
-                    chunk = json.loads(data)
-                    delta = chunk["choices"][0].get("delta", {})
-                    audio_b64 = (delta.get("audio") or {}).get("data")
-                    if audio_b64:
-                        audio_chunks.append(audio_b64)
-                except (KeyError, IndexError, json.JSONDecodeError):
-                    continue
-
-            if not audio_chunks:
-                logger.error("❌ OpenRouter TTS: no audio data in response")
-                return False
-
-            pcm_bytes = base64.b64decode("".join(audio_chunks))
-            out = Path(output_path)
-            if out.suffix.lower() == ".wav":
-                with wave.open(str(out), "wb") as wav:
-                    wav.setnchannels(1)
-                    wav.setsampwidth(2)
-                    wav.setframerate(24000)
-                    wav.writeframes(pcm_bytes)
-            else:
-                out.write_bytes(pcm_bytes)
-            return True
-
-        except Exception as e:
-            logger.error(f"❌ OpenRouter TTS error: {e}")
-            return False
+        resp = requests.post(OPENROUTER_URL, json=payload, headers=self._headers(), stream=True, timeout=120)
+        _raise_with_body(resp)
+        audio_chunks: list[str] = []
+        for line in resp.iter_lines():
+            if not line or not line.startswith(b"data: "):
+                continue
+            data = line[6:]
+            if data == b"[DONE]":
+                break
+            try:
+                audio_b64 = (json.loads(data)["choices"][0].get("delta", {}).get("audio") or {}).get("data")
+            except (KeyError, IndexError, json.JSONDecodeError):
+                continue
+            if audio_b64:
+                audio_chunks.append(audio_b64)
+        if not audio_chunks:
+            raise RuntimeError("no audio data in response")
+        return base64.b64decode("".join(audio_chunks))
 
     def analyze_video(self, video, prompt: str, refs=None, schema: dict = None) -> dict:
         """

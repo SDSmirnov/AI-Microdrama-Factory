@@ -56,5 +56,6 @@ Defaults in parentheses. `AI_*` make variables are exported to the CLI.
 
 ## Audio and video
 
+- `AI_TTS_MODEL` (`google/gemini-3.8-flash-tts`): `tts speech` / `voiceover` under `--llm openrouter`, through OpenRouter's Speech API (`/audio/speech`) with the Gemini voices of `tts.VOICE_MAP`; an `openai/gpt-audio*` model goes over chat SSE with `tts.OPENROUTER_VOICE_MAP` (`tts.voice_map_for`). Tone is sent as a leading `[tag]`; a non-`.wav` output is transcoded by ffmpeg.
 - `AI_WHISPER_MODEL` (`medium`), `AI_WHISPER_DEVICE` (`cpu`), `AI_WHISPER_COMPUTE` (`int8`): `dub`, `dynamic-subtitles`.
 - `AI_VIDEO_MODEL` (`x-ai/grok-imagine-video-1.5`), `AI_VIDEO_TIMEOUT` (600 s Veo polling), `AI_VIDEO_ASPECT` (style), `AI_VIDEO_RESOLUTION` (`720p`), `AI_VIDEO_MAX_REFS` (8), `AI_ERA_LOCK` (e.g. `1990s`: an era-drift guard line).

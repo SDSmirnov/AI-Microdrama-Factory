@@ -1,7 +1,7 @@
 """
 lib/audio/tts.py — Speech and SFX generation.
 
-Speech: via BaseLLM.make_speech (default: GeminiLLM with Gemini TTS)
+Speech: via BaseLLM.make_speech (default: GeminiLLM with Gemini TTS; OpenRouter: its Speech API, AI_TTS_MODEL)
 SFX:    ElevenLabs  (ELEVEN_API_KEY)
 """
 
@@ -21,7 +21,7 @@ try:
 except ImportError:
     HAS_ELEVEN = False
 
-# Voice name → Gemini built-in voice
+# Voice name → Gemini built-in voice (Gemini TTS, direct or through OpenRouter)
 VOICE_MAP: dict[str, str] = {
     "narrator_drama": "Fenrir",
     "narrator_soft":  "Vindemiatrix",
@@ -44,7 +44,7 @@ VOICE_MAP: dict[str, str] = {
 }
 
 
-# Voice name → OpenAI voice (for use with OpenRouterLLM / openai/gpt-audio)
+# Voice name → OpenAI voice (OpenRouterLLM with an openai/* tts_model)
 OPENROUTER_VOICE_MAP: dict[str, str] = {
     "narrator_drama": "fable",
     "narrator_soft":  "shimmer",
@@ -65,6 +65,11 @@ OPENROUTER_VOICE_MAP: dict[str, str] = {
     "child":          "nova",
     "robot":          "alloy",
 }
+
+
+def voice_map_for(llm) -> dict[str, str]:
+    """The voice map the backend's TTS model speaks: OpenAI voices for openai/*, Gemini voices otherwise."""
+    return OPENROUTER_VOICE_MAP if str(getattr(llm, "tts_model", "")).startswith("openai/") else VOICE_MAP
 
 
 def _default_llm(api_key: str | None = None):
@@ -119,8 +124,7 @@ def generate_speech(
 ) -> bool:
     """Generate speech via BaseLLM.make_speech. Returns True on success.
 
-    voice_map: override the default VOICE_MAP (e.g. pass OPENROUTER_VOICE_MAP
-               when using OpenRouterLLM).  If None, VOICE_MAP is used.
+    voice_map: override the backend's map (`voice_map_for`).
     Written laughter and stage marks ('Ha! ha! ha!', '(смеётся)') are read aloud as words: they leave the text
     and join the tone (`utils.delivery`); a line of nothing else has no words to speak and returns False.
     """
@@ -133,7 +137,7 @@ def generate_speech(
     if llm is None:
         llm = _default_llm(api_key)
 
-    vmap = voice_map if voice_map is not None else VOICE_MAP
+    vmap = voice_map if voice_map is not None else voice_map_for(llm)
     voice = vmap.get(voice_key, next(iter(vmap.values())))
     return llm.make_speech(text, voice, output_path, tone=tone)
 

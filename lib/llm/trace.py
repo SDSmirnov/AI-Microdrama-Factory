@@ -39,8 +39,8 @@ def _strip_media(value):
 
 
 def _schema(payload: dict):
-    fmt = payload.get("response_format") or {}
-    return (fmt.get("json_schema") or {}).get("schema")
+    fmt = payload.get("response_format")  # a dict in chat JSON mode, an audio format string in the Speech API
+    return (fmt.get("json_schema") or {}).get("schema") if isinstance(fmt, dict) else None
 
 
 def _write(event: dict) -> None:

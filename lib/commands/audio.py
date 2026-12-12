@@ -9,7 +9,7 @@ from pathlib import Path
 
 from lib.audio.dubbing import run_dubbing
 from lib.audio.ducking import run_ducking
-from lib.audio.tts import OPENROUTER_VOICE_MAP, generate_sfx, generate_speech, parse_speech_input
+from lib.audio.tts import generate_sfx, generate_speech, parse_speech_input
 from lib.commands.common import _make_llm
 from lib.core.project import Project
 from lib.studio.artist.catalog import load_character_refs
@@ -25,8 +25,7 @@ def cmd_tts(args):
         logger.info(f"Generating speech: [{voice}] [{tone}] {text[:60]}...")
         project = Project()
         llm = _make_llm(args.llm, project)
-        vmap = OPENROUTER_VOICE_MAP if args.llm == "openrouter" else None
-        ok = generate_speech(text, voice, tone, output, llm=llm, voice_map=vmap)
+        ok = generate_speech(text, voice, tone, output, llm=llm)
     else:  # sfx
         logger.info(f"Generating SFX: {args.prompt} ({args.duration}s)...")
         ok = generate_sfx(args.prompt, args.duration, output)
