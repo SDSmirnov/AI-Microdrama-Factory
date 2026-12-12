@@ -165,6 +165,17 @@ class CameraTests(unittest.TestCase):
         p['state']['must_hide'] = ['Max']
         self.assertIsNone(panel_blocking(p, None, REFS.get))
 
+    def test_camera_position_naming_a_bystander_keeps_them_drawn(self):
+        """Pari S6P1: camera_position listed who the WS holds; every name in it was taken for a POV and left out."""
+        sofa = {'anchor': 'long-sofa', 'relation': 'on', 'target': '', 'distance_m': 0, 'posture': 'seated'}
+        beside = {'anchor': '', 'relation': 'beside', 'target': 'Max', 'distance_m': 0.6, 'posture': 'standing'}
+        p = panel(actor('Max', '', placement=sofa), actor('Lena', '', in_frame=False, placement=beside),
+                  camera_position='near entrance-door, the long-sofa with Max seated and Lena beside him')
+        p['state']['must_show'] = ['Max']
+        self.assertIn('Lena', panel_blocking(copy.deepcopy(p), None, REFS.get).framed)
+        p['camera_position'] = "near entrance-door, Lena's POV onto Max on the long-sofa"
+        self.assertNotIn('Lena', panel_blocking(p, None, REFS.get).framed)
+
     def test_wide_shot_steps_past_someone_at_the_lens(self):
         door = {'anchor': 'entrance-door', 'relation': 'in-front-of', 'target': '', 'distance_m': 0.6, 'posture': 'standing'}
         p = panel(actor('Max', '', placement=door), camera_x=0.5, camera_y=0.075)  # camera 0.3 m into the room

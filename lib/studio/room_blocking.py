@@ -1284,9 +1284,18 @@ def _derived_framing(panel: dict, shot: tuple, poses: dict[str, Pose], room_m, s
     if is_aerial(panel):
         return intent
     shown = {n for n in poses if _shown(shot, poses, [n], room_m)}
-    named = (panel.get('camera_position') or '').lower()
+    text = (panel.get('camera_position') or '').lower()
     return frozenset(((intent & shown) or intent)
-                     | {n for n in shown - intent if n != shot[3] and n.lower() not in named}) - hide
+                     | {n for n in shown - intent if n != shot[3] and not _pov_of(n, text)}) - hide
+
+
+def _pov_of(name: str, text: str) -> bool:
+    """camera_position puts the lens in this person's eyes ("Karlos's POV", "POV of Karlos", "through Karlos's
+    eyes"). A bare mention lists who the frame holds: Pass 2's 'the writing-desk with American-Boy seated at it and
+    Karlos beside him' took Karlos and English-Girl out of a WS they stood in (Pari S6P1)."""
+    who = _name_ref(name)
+    return bool(re.search(rf"{who}['’]s?\s+(?:pov|point\s+of\s+view|viewpoint|eyes?)\b"
+                          rf"|\b(?:pov|point\s+of\s+view)\s+(?:of|from)\s+(?:the\s+)?{who}", text))
 
 
 def panel_blocking(panel: dict, scene: dict | None, lookup, aspect: str = '9:16') -> RoomBlocking | None:
