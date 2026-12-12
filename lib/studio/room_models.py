@@ -22,7 +22,7 @@ _LEAFLESS = ('doorway', 'archway', 'arch', 'opening', 'portal')  # an upright op
 SKIP_CATEGORY = 'skip'
 PROP_MAX_HEIGHT_M, PROP_MAX_SPAN_M = 0.3, 0.5  # below both: a prop, not furniture
 # Surfaces and wall fittings are thin by nature: a stated low height is not a prop.
-THIN = frozenset({'patch', 'batten', 'pipe', 'tray', 'panel', 'artwork', 'curb', 'sidewalk'})
+THIN = frozenset({'patch', 'batten', 'pipe', 'tray', 'panel', 'artwork', 'curb', 'sidewalk', 'pool'})
 
 # Shelving and props match anywhere; otherwise the keyword ending last (the head noun) wins, on a tie the earlier rule. Matched against the id first and the
 # label only when the id matches nothing: labels are prose ("Light wood work
@@ -108,15 +108,22 @@ CATEGORY_RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ('table', ('table', 'desk', 'island', 'workbench', 'console', 'terminal', 'workstation')),
     ('shelf', ('rack',)),
     ('cabinet', ('cabinet', 'cupboard', 'locker', 'wardrobe', 'drawer', 'filing')),
+    # a flower bed is planting, not furniture ('azalea-flowerbed' drew a bed, Dahl)
+    ('hedge', ('flowerbed', 'flower bed')),
     ('bed', ('bed', 'mattress', 'cot', 'hammock')),
     ('sofa', ('sofa', 'couch', 'armchair', 'booth', 'loveseat')),
     ('tree', ('tree', 'palm', 'oak', 'willow', 'birch', 'pine', 'fir', 'cypress')),
+    # outdoor furniture drawn open: a parasol is a pole and a canopy, a pool is water at ground level, never a block
+    ('parasol', ('parasol', 'umbrella', 'sunshade')),
+    ('pool', ('pool', 'swimming pool', 'pond')),
+    # a building is the generic block whatever it houses ('bar-pavilion-facade' drew a bar counter, Dahl)
+    (DEFAULT_CATEGORY, ('facade', 'building', 'pavilion')),
     ('hedge', ('hedge', 'shrubbery', 'topiary')),
     ('plant', ('plant', 'houseplant', 'bush', 'fern', 'flower')),
     ('patch', ('floor', 'deck', 'patch', 'stain', 'mark', 'debris', 'rubble',
                'threshold', 'graffiti', 'rug', 'carpet', 'doormat', 'mat')),
     ('curb', ('curb', 'kerb', 'gutter')),
-    ('sidewalk', ('sidewalk', 'pavement', 'footpath', 'walkway', 'promenade')),
+    ('sidewalk', ('sidewalk', 'pavement', 'footpath', 'walkway', 'promenade', 'path')),
     # A sloped roof is a gable, not a slab: Opposite-Rooftop's pitched roof stood as a 2.5 m block behind the station.
     ('pitched_roof', tuple(f'{w} {m}roof' for w in ('pitched', 'gable', 'gabled', 'sloping', 'sloped', 'hipped')
                            for m in ('', 'slate ', 'tile ', 'tiled '))),
@@ -227,6 +234,8 @@ DEFAULT_HEIGHT_M: dict[str, float] = {
     'pitched_roof': 2.5,
     'balcony': 1.10,
     'tree': 5.00,
+    'parasol': 2.40,
+    'pool': 0.10,
     'hedge': 1.20,
     'lamppost': 4.00,
     'bench': 0.90,
@@ -252,7 +261,7 @@ DEFAULT_FOOTPRINT_M: dict[str, tuple[float, float]] = {
     'plant': (0.5, 0.5), 'artwork': (1.2, 0.06), 'patch': (2.0, 1.4),
     'panel': (1.0, 0.1), 'staircase': (1.4, 3.0), 'platform': (1.6, 1.2), 'ladder': (0.5, 0.18),
     'balustrade': (2.0, 0.16), 'parapet': (3.0, 0.3), 'pitched_roof': (8.0, 6.0), 'balcony': (2.4, 1.2), 'tree': (1.6, 1.6),
-    'hedge': (2.0, 0.5), 'lamppost': (0.3, 0.3), 'bench': (1.6, 0.6),
+    'parasol': (2.2, 2.2), 'pool': (4.0, 8.0), 'hedge': (2.0, 0.5), 'lamppost': (0.3, 0.3), 'bench': (1.6, 0.6),
     'fence': (3.0, 0.16), 'gate': (1.2, 0.16), 'wheelchair': (0.7, 1.1),
     'curb': (4.0, 0.4), 'sidewalk': (4.0, 1.6), 'quadruped': (0.35, 0.9),
     'crowd_cluster': (2.5, 2.5), DEFAULT_CATEGORY: (0.4, 0.4),
@@ -269,7 +278,7 @@ WALL_MOUNTED = frozenset({'door', 'window', 'artwork', 'panel', 'monitor', 'shel
 FLOOR_STANDING = frozenset({
     'vehicle', 'crate', 'chair', 'table', 'counter', 'shelf', 'cabinet', 'bed', 'sofa',
     'plant', 'column', 'spool', 'door', 'staircase', 'platform', 'ladder', 'balustrade', 'parapet',
-    'tree', 'hedge', 'lamppost', 'bench', 'fence', 'gate', 'wheelchair', 'curb',
+    'tree', 'parasol', 'pool', 'hedge', 'lamppost', 'bench', 'fence', 'gate', 'wheelchair', 'curb',
     'sidewalk', 'quadruped', 'crowd_cluster',
 })
 
@@ -306,6 +315,8 @@ CATEGORY_HEX: dict[str, str] = {
     'pitched_roof': '#6e7680',
     'balcony': '#a68a64',
     'tree': '#2f7d32',
+    'parasol': '#d4a017',
+    'pool': '#4fa3c7',
     'hedge': '#4f8a3d',
     'lamppost': '#4a4a4a',
     'bench': '#8b5a2b',
@@ -324,7 +335,7 @@ _PLURAL_ES = ('ches', 'shes', 'sses', 'xes')
 # "to" is not a link: "floor-to-ceiling window", "archway-to-living-room". "and" is: a group is
 # named after its first member ("table-and-chairs" is a table).
 _LINKS = frozenset({'on', 'over', 'above', 'under', 'below', 'near', 'by', 'beside',
-                    'behind', 'with', 'and'})
+                    'behind', 'beyond', 'with', 'and'})
 # Where a thing is, unless it is the thing itself: "wall-crucifix" hangs on a wall, "back-wall" is one.
 _PLACE_WORDS = frozenset({'wall', 'ceiling', 'floor'})
 
@@ -354,6 +365,14 @@ def _match(text: str, keyword: str) -> bool:
 
 # Standing places named by their last word ("barman-behind-counter-spot") are zones, never furniture.
 SPOT_WORDS = frozenset({'spot', 'stance', 'position', 'zone', 'area'})
+
+
+# An outdoor edge camera stands in a facade, cut away as a room's wall (room_sketch._edge_cut)
+FACADE = re.compile(r'\b(facades?|façades?|buildings?|storefronts?|shopfronts?)\b')
+
+
+def is_facade(obj: dict) -> bool:
+    return bool(FACADE.search(f"{obj.get('id', '')} {obj.get('label', '')}".lower()))
 
 
 def is_spot(obj: dict) -> bool:

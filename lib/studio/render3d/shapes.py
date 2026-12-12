@@ -1296,20 +1296,24 @@ def _balcony(obj, mats):
                          z0 + sz / 2, post_w, post_w, sz, bevel=0.008)
 
 
+TRUNK_MAX_R_M = 0.25
+
+
 def _tree(obj, mats):
-    """A trunk with a multi-lobed canopy, sized by the anchor's height and spread."""
+    """A trunk up into a multi-lobed canopy, sized by the anchor's height and spread. A tall tree on a narrow footprint
+    (a palm's anchor is its trunk) gets a crown for its height: a 9 m palm drew a 0.3 m ball floating 4 m over a stump."""
     sx, sy, sz = obj['size_m']
     z0 = -sz / 2
-    trunk_h = sz * 0.48
-    trunk_r = max(0.03, min(sx, sy) * 0.06)
+    trunk_r = min(TRUNK_MAX_R_M, max(0.03, min(sx, sy) * 0.06))  # a grove's footprint is no trunk
+    canopy_r = min(sz / 3, max(0.12, min(sx, sy) * 0.30, sz * 0.12))
+    canopy_z = sz / 2 - canopy_r
+    trunk_h = canopy_z - z0
 
     _cyl(obj, 'trunk', mats, 'dark', 0, 0, z0 + trunk_h / 2, trunk_r, trunk_h)
     flare_h = min(0.18, sz * 0.12)
     _cone(obj, 'root-flare', mats, 'dark', 0, 0, z0 + flare_h / 2,
           trunk_r * 1.8, trunk_r, flare_h)
 
-    canopy_r = max(0.12, min(sx, sy) * 0.30)
-    canopy_z = sz / 2 - canopy_r
     _sphere(obj, 'canopy', mats, 'base', 0, 0, canopy_z, canopy_r, subdivisions=1)
     tufts = (
         (0.46, 0.16, 0.10, 0.55, 'light'),
@@ -1322,6 +1326,30 @@ def _tree(obj, mats):
         r = canopy_r * spread
         _sphere(obj, f'canopy-{idx}', mats, mat, canopy_r * ox, canopy_r * oy,
                 min(sz / 2 - r, canopy_z + canopy_r * oz), r, subdivisions=1)
+
+
+POOL_DEPTH_SHOWN_M = 0.06  # water a little below its coping: a pool is read from above, never as a block
+COPING_M = 0.3
+
+
+def _pool(obj, mats):
+    """A pool at ground level whatever height its anchor states: coping round a sunken water sheet."""
+    sx, sy, sz = obj['size_m']
+    z0, c = -sz / 2, min(COPING_M, sx / 4, sy / 4)
+    _box(obj, 'water', mats, 'base', 0, 0, z0 + 0.01, sx - 2 * c, sy - 2 * c, 0.02)
+    for name, x, y, w, d in (('coping-n', 0, sy / 2 - c / 2, sx, c), ('coping-s', 0, -sy / 2 + c / 2, sx, c),
+                             ('coping-e', sx / 2 - c / 2, 0, c, sy - 2 * c), ('coping-w', -sx / 2 + c / 2, 0, c, sy - 2 * c)):
+        _box(obj, name, mats, 'light', x, y, z0 + POOL_DEPTH_SHOWN_M / 2, w, d, POOL_DEPTH_SHOWN_M)
+
+
+def _parasol(obj, mats):
+    """A parasol: weighted base, pole, and a shallow canopy at the anchor's height; open beneath."""
+    sx, sy, sz = obj['size_m']
+    z0, r = -sz / 2, max(0.5, min(sx, sy, 3.0) / 2)
+    canopy_h = min(0.5, sz * 0.2)
+    _cyl(obj, 'base', mats, 'dark', 0, 0, z0 + 0.04, 0.22, 0.08)
+    _cyl(obj, 'pole', mats, 'dark', 0, 0, z0 + (sz - canopy_h) / 2, 0.025, sz - canopy_h)
+    _cone(obj, 'canopy', mats, 'base', 0, 0, sz / 2 - canopy_h / 2, r, 0.05, canopy_h)
 
 
 def _hedge(obj, mats):
@@ -1594,6 +1622,8 @@ BUILDERS = {
     'pitched_roof': _pitched_roof,
     'balcony': _balcony,
     'tree': _tree,
+    'parasol': _parasol,
+    'pool': _pool,
     'hedge': _hedge,
     'lamppost': _lamppost,
     'bench': _bench,

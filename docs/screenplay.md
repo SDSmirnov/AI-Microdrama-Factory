@@ -9,7 +9,8 @@
   - It exits 2 before any call when a room VFE or outdoor View-Primary has no `anchor_points`. `--allow-missing-anchors` writes those scenes without blocking; `positions --write` places them later.
   - An episode that lost a scene is written but not checkpointed, and the command exits 2.
   - Each finished scene of an unfinished episode is kept in `animation_episode_scenes_NNN.partial.json`; `--resume` reuses a scene whose spec and entry state are unchanged (`scenes.analyze_scenes_for_episode`).
-  - **Script review** (`review.review`), between the episode breakdown and the scenes: a critic per episode (`script_critic.md`, `SCRIPT_CRITIQUE_SCHEMA`) reports at most 5 `{problem, fix}` issues judged as drama, never as source coverage; an editor rewrites only the faulted episodes under the breakdown's own rules (`episodes.episodes_brief`). A rewrite that adds continuity issues is dropped. The draft and the report are kept as `animation_episodes.draft.json` and `.critique.json`. `--no-review` (`NO_REVIEW=1`) skips it.
+  - **Script review** (`review.review`), between the episode breakdown and the scenes: a critic per episode (`script_critic.md`, `SCRIPT_CRITIQUE_SCHEMA`) reports at most 5 `{problem, fix}` issues judged as drama, never as source coverage; an editor rewrites only the faulted episodes, and those with script errors (`plan_lint`), under the breakdown's own rules (`episodes.episodes_brief`). A rewrite that adds continuity issues or script errors, or a spoken line neither the draft nor the source has (`plan_lint.added_lines`), is dropped. The draft and the report are kept as `animation_episodes.draft.json` and `.critique.json`. `--no-review` (`NO_REVIEW=1`) skips it.
+  - **A film in several chapters** (config `film`): `mode` is `single` (default: the whole source is one film) or `multi-episode` (one chapter of a longer film); the style fills `{{FILM_SCOPE}}` and `{{FILM_SHAPE}}` from it (`prompts.FILM_SCOPE`, `FILM_SHAPE`). `prev_summary_doc` names the `summary` of the chapter before, given as PREVIOUS CHAPTER to the episode plan (`cast.story_block`) and to the first episode's critic (`previously.load`). The summary carries its `source_sha256`; one that is not the bible's previous chapter, or none for a later chapter in `multi-episode` mode, exits 2. Run `make summary NOVEL=<previous chapter>` after its screenplay.
   - OpenRouter JSON replies default to `openrouter.REPLY_TOKENS` (64k): OpenRouter holds that price before answering. Reasoning stays uncapped.
 - **`scenes`** does the same for chosen episodes (`SCENE` is the episode id) and upserts them. It continues from how the previous episode ends.
 - **`positions`** resolves positions and cameras and reports conflicts. An actor without a Pass 1B placement is placed from their Pass 1A `position` (`positions.legacy_placement`). `--write` saves the result.
@@ -70,7 +71,7 @@
   - a place: its views, truth first;
   - a thing: base + variations.
 
-  Each unit lists its ref name, bible name, aliases and role.
+  Each unit lists its ref name, bible name, aliases, role and `look`: its `video_visual_desc`, not `visual_desc`, the image prompt its card renders from (`cast.look`). The episode plan sees only this block, and its anchor points as names (`episodes.plan_anchors`: size, object ids, labels and notes, zone ids); the scene passes keep the full anchors, and Pass 2 every ref's full description (`cast.baseline`).
 - **Scope**:
   - Prompts show the novel's bible chapter; scene passes show the scene.
   - Contract units, mentioned units (Russian inflections too) and units carried over from the previous scene outrank the chapter.
@@ -79,6 +80,10 @@
 - **Casting requests** (`cast.requested_casting`, `screenplay._cast_gate`): a plan scene lists in `cast_requests` who and what it features with no ref; those, and every place with no ref, get a blank card in `ref_thriller/.requested/` (outside `ref_jsons`, so no stage loads it) and `screenplay` exits 3 after the checkpointed plan. A name the bible lacks keeps the plan's `source_quote` and `chapter`.
 - Place descriptions lose their empty-plate sentences (`cast.baseline`, `cast.EMPTY_PLATES`).
 - **Name rewriting**: code rewrites people, props, `references` and `location_references` to ref names; extras keep their names. Scene `location` stays free text.
+- **Implied people** (`prompts.IMPLIED_PEOPLE`, episode plan and Pass 1A): an act done with someone the text does not name shows them as a role-word extra (`visual_ref` ''), in `entry_state` and the panels of the act; a public place in use has its staff. Place views are rendered empty, so nobody else puts them there.
+- **A vehicle seen from outside** (`cast.seen_from`): a vehicle prop or reference in a panel not set in it is its `Exterior`; a vehicle unit's head is an interior view. The panel's place decides (`ledger.panel_place`; Pass 1A's `state.place`, filled before refs are named), not the other places of its environment.
+- **Looks**: a contract `visual_ref` that is another person's look becomes the character's base ref (`episodes.canonical_people`).
+- **Captions off** (`captions.enabled: false`): Pass 3 is told so and code blanks every `caption`.
 
 ## Continuity enforcement
 
@@ -97,6 +102,10 @@ A pass is retried once, keeping the better answer, on any of the checks below.
   - an outdoor scene whose people are inside a vehicle (`ledger._rider_issue`).
 
   A scene is set in the innermost place that holds its people.
+
+  Script errors (`plan_lint.plan_issues`) share that retry: a scene whose `P<n> [` blocks are not its `panel_count`; a line `rewritten_condensed_narrative` gives a speaker (`X: «…»`) that, for most of its sentences, no DIALOGUE SEED speaks; a spoken seed that is the start of a longer source sentence (attributions cut, `plan_lint.source_sentences`; a cut before a relative or joined clause, and voiceover, are exempt).
+
+  A plan whose episodes' `raw_narrative` stops before the end of the text (more than a tenth of it left after the last long paragraph they hold: `plan_lint.uncovered`) is asked for the rest, up to `episodes.CONTINUATIONS` times: only the remaining text, numbered on from the last episode and continuing from its exit; a continuation that gets no further is dropped, and what is still left is logged as an error.
 - **Scene contract**:
   - Every scene declares `transition_in` (`continuous` | `time_skip` | `new_location`) plus entry and exit states.
   - A `new_location` into the previous present scene's place is an error.

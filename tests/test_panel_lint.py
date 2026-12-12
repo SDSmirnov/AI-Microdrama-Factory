@@ -171,6 +171,9 @@ class DialogueWordsTests(unittest.TestCase):
         prompts, config = load_prompts('action_movie_16_9_wide')
         self.assertIn("≤14 words per line", prompts['screenplay'])
         self.assertIn("DIALOGUE ADAPTATION", prompts['screenplay_episodes'])
+        self.assertIn("split at its sentence ends", prompts['screenplay_episodes'])  # a long speech is not merged
+        for name in ('screenplay_episodes', 'pass1a_state'):  # Dahl: a beer bought at a bar with nobody behind it
+            self.assertIn("IMPLIED PEOPLE", prompts[name])
         self.assertIn("HELD REACTION", prompts['pass3_motion_audio'])
         self.assertFalse([k for k, v in prompts.items() if '{{DIALOGUE' in v])
 

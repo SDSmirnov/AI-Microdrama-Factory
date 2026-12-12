@@ -31,6 +31,8 @@ DO:
 * **1:1 Density:** No condensed summaries. Every named action the film keeps gets screen time. Every spoken line `rewritten_condensed_narrative` keeps appears in dialogue.
 * **Bullet Dialogue:** Lines ≤{{DIALOGUE_WORDS}} words. Character-specific, subtext-laden.
 * **Spoken lines come from the source:** a DIALOGUE SEED is a line `rewritten_condensed_narrative` keeps, whole, never a cut fragment of it. No line in the source: `— silence —` or `VO: [inner monologue]`.
+* **Secrets:** {{SECRET_KEPT}}
+* **People:** {{IMPLIED_PEOPLE}}
 * **Source Coverage:** Your response MUST cover the FULL story from beginning to end. Every scene and every event in the source text must appear in at least one episode. No omissions.
 
 ## EPISODE STRUCTURE

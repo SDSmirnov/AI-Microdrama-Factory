@@ -12,7 +12,7 @@ from lib.core.state import ProjectState
 from lib.core.utils import REQUESTED_DIR, atomic_write, ref_jsons, safe_name
 from lib.studio.archivist import load_bible
 from lib.studio.artist import export_image_prompt, load_character_refs
-from lib.studio.screenwriter import cast
+from lib.studio.screenwriter import cast, previously
 from lib.studio.room_qa import places_without_anchors
 from lib.studio.screenwriter import analyze_scenes_master, merge_scenes, run_scenes_pipeline
 from lib.studio.screenwriter.episodes import _extract_episode_exit
@@ -97,6 +97,12 @@ def cmd_screenplay(args):
     bible = load_bible(project.bible_dir)
     chapter = cast.chapter_of(bible, Path(args.novel).stem, sha)
     cast.annotate(project.character_info, bible, chapter)
+    try:
+        scope = cast.story_scope(bible, chapter, project.character_info) | {
+            'previously': previously.load(config, bible, chapter, sha)}
+    except ValueError as e:
+        logger.error(f"❌ {e}")
+        sys.exit(2)
     state = ProjectState.load(project.state_path())
     state.bind_source(sha)
     data = analyze_scenes_master(
@@ -107,7 +113,7 @@ def cmd_screenplay(args):
         resume=resume,
         episodes_only=episodes_only,
         review_script=not getattr(args, 'no_review', False),
-        scope=cast.story_scope(bible, chapter, project.character_info),
+        scope=scope,
         gate=_cast_gate(project, bible),
     )
     if episodes_only:
@@ -184,11 +190,15 @@ def cmd_summary(args):
     llm = _make_llm(args.llm, project)
 
     novel_text = Path(args.novel).read_text(encoding='utf-8')
+    sha = hashlib.sha256(novel_text.encode('utf-8')).hexdigest()
 
     meta_path = project.output_dir / "animation_metadata.json"
     scenes_block = ""
     cliffhanger_info = ""
-    if meta_path.exists():
+    produced = ProjectState.load(project.state_path()).source_sha256()
+    if meta_path.exists() and produced not in (None, sha):
+        logger.warning(f"⚠️  {meta_path} was made from another source: summarising {args.novel} from its text alone")
+    elif meta_path.exists():
         metadata = json.loads(meta_path.read_text(encoding='utf-8'))
         scenes = metadata.get('scenes', [])
         scene_summaries = []
@@ -290,6 +300,7 @@ RETURN JSON, CONTENTS IN RUSSIAN:
         logger.error("❌ LLM returned empty summary")
         sys.exit(1)
 
+    result |= {'source': Path(args.novel).name, 'source_sha256': sha}  # checked by previously.load
     out_path = Path(args.output)
     out_path.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding='utf-8')
     logger.info(f"✅ Summary written to {out_path}")

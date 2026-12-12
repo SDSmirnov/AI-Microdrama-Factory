@@ -135,3 +135,49 @@ class RemakeTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+# Dahl's hotel grounds: a pool garden and a driveway beside a deep annex.
+GROUNDS = {'room_m': [18, 16], 'station': [0.52, 0.2], 'objects': [
+    {'id': 'annex-facade', 'label': 'Hotel annex facade', 'x': 0.82, 'y': 0.58, 'width_x': 0.35, 'depth_y': 0.7,
+     'height_m': 7.5},
+    {'id': 'pergola', 'label': 'Pergola', 'x': 0.06, 'y': 0.5, 'width_x': 0.1, 'depth_y': 0.1, 'height_m': 2.7},
+    {'id': 'swimming-pool', 'label': 'Swimming pool edge and green water', 'x': 0.5, 'y': 0.65,
+     'width_x': 0.3, 'depth_y': 0.3, 'height_m': 1.6},
+    {'id': 'palm-beyond-wall', 'label': 'Tall coconut palm beyond garden arch', 'x': 0.5, 'y': 0.96,
+     'width_x': 0.06, 'depth_y': 0.06, 'height_m': 9.0},
+], 'zones': []}
+
+
+class GroundsTests(unittest.TestCase):
+    def test_outdoor_things_get_their_own_models(self):
+        from lib.studio.room_models import classify_object
+        kinds = {o['id']: classify_object(o) for o in [
+            {'id': 'palm-beyond-wall'}, {'id': 'azalea-flowerbed', 'label': 'Curved azalea bed'},
+            {'id': 'yellow-parasol-lounge', 'label': 'Yellow canvas parasol and loungers'},
+            {'id': 'swimming-pool', 'label': 'Swimming pool edge and green water'},
+            {'id': 'bar-pavilion-facade'}, {'id': 'flagstone-path', 'label': 'Flagstone walkway to annex door'}]}
+        self.assertEqual(kinds, {'palm-beyond-wall': 'tree', 'azalea-flowerbed': 'hedge',
+                                 'yellow-parasol-lounge': 'parasol', 'swimming-pool': 'pool',
+                                 'bar-pavilion-facade': 'generic', 'flagstone-path': 'sidewalk'})
+
+    def test_a_camera_steps_out_of_a_solid_and_back_from_a_pool(self):
+        self.assertGreater(view_camera('View-Ortho-Primary', GROUNDS)[0], 0.11)  # out of the pergola, forward
+        self.assertGreater(view_camera('View-Opposite', GROUNDS)[1], 0.8)  # behind the pool, seeing across it
+        self.assertEqual(view_camera('View-Ortho-Opposite', GROUNDS)[:2], (1.0, 0.5))  # in the facade: cut instead
+
+    def test_a_facade_short_of_the_edge_still_holds_the_edge_camera(self):  # the annex ended 9 cm short
+        spec = build_sketch_spec(GROUNDS, ['Grounds-View-Ortho-Opposite'], {})
+        self.assertIn('annex-facade', spec['views'][0]['culled_ids'])
+
+    def test_a_pool_lies_flat_and_a_palm_trunk_reaches_its_crown(self):
+        from lib.studio.render3d.shapes import room_scenes
+        spec = build_sketch_spec(GROUNDS, ['Grounds-View-Opposite'], {})
+        pool = next(o for o in spec['objects'] if o['id'] == 'swimming-pool')
+        self.assertLess(pool['size_m'][2], 0.2)
+        meshes = room_scenes({**spec, 'outdoor': True})[0].meshes
+        palm = [m for m in meshes if m.group == 'palm-beyond-wall']
+        top = max(v[2] for m in palm if m.name.endswith('trunk') for v in m.verts)
+        crown = min(v[2] for m in palm if 'canopy' in m.name for v in m.verts)
+        self.assertGreaterEqual(top, crown)
+        self.assertGreater(max(v[2] for m in palm for v in m.verts) - crown, 0.8)  # a crown, not a ball

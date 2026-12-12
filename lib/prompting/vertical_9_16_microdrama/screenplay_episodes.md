@@ -144,6 +144,8 @@ Record chosen type in hook_type: cliffhanger/response_freeze, cliffhanger/revela
 * **Show, Don't Tell:** Instead of "he got angry," write: "Gelsen grips the glass so hard his knuckles turn white. A crack creeps across the glass."
 * **Bullet Dialogue:** ≤{{DIALOGUE_WORDS}} words per line. Staccato. Subtext-laden. Cut before resolution.
 * **Spoken lines come from the source:** a DIALOGUE SEED is a line `rewritten_condensed_narrative` keeps, whole, never a cut fragment of it. No line in the source: `— silence —` or `VO: [inner monologue]`.
+* **Secrets:** {{SECRET_KEPT}}
+* **People:** {{IMPLIED_PEOPLE}}
 * **Dialogue Exchange Rule — confrontation zones (confrontation_build through cliffhanger):**
   When the source contains a multi-turn exchange (A: challenge → B: response → A: counter), the DIALOGUE SEED must capture BOTH sides of each turn, not just the initiating line. A seed that shows only one side produces a panel where the question hangs unanswered on screen — broken dialogue the viewer reads as a production error.
   Format for exchange seeds: `A: "line" / B: "line"` — the scene generator will assign the right face CU for each.

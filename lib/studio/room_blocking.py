@@ -1093,12 +1093,14 @@ _RESTING = re.compile(r'\b(?:lies|lying|rests?|resting|scattered|spread|fallen|d
 
 
 def resting_props(state: dict, anchors: dict) -> tuple:
-    """Props lying at an anchor (its zone first): renders drop what the panel text forgets, so the block names them."""
+    """Props lying at an anchor (its zone first): renders drop what the panel text forgets, so the block names them.
+    The resting verb may be in the position or the parallel_action ('parked stationary on the gravel')."""
     out, zones = [], {z.get('id') for z in anchors.get('zones', [])}
     for prop in state.get('props') or []:
         name, text = prop.get('name'), prop.get('position') or ''
+        verbs = f"{text} {prop.get('parallel_action') or ''}"
         # the verb, not an anchor id: '[fallen-green-dress-zone]' is no 'fallen'
-        if not name or not _RESTING.search(re.sub(r'\[[a-z0-9-]+\]', '[', text)) or prop_holder(state, name) \
+        if not name or not _RESTING.search(re.sub(r'\[[a-z0-9-]+\]', '[', verbs)) or prop_holder(state, name) \
                 or prop_holder(state, name, 'prop_change'):
             continue
         ids = re.findall(r'\[([a-z0-9-]+)\]', text)

@@ -202,12 +202,36 @@ DIALOGUE_WORDS = 8
 # How the screenplay turns the source's speech into the film's: one rule for the episode pass, Pass 1 and Pass 3.
 # Every line kept verbatim under a word cap left one move, cutting words, and Poe's lines lost their subjects
 # ('And I must satisfy them', the doubts cut: Amontillado); select whole beats, then keep each line whole.
+# Dahl's wife: a 25-word, three-sentence speech merged into one 16-word sentence («Это ужасно, я сама виновата: …»,
+# «По правде, давно, я сама у него все выиграла…») — condensing was allowed for any line, so a weak model merged
+# whole speeches; now only a single sentence over the cap is condensed.
 DIALOGUE_ADAPTATION = (
     "DIALOGUE ADAPTATION: the film runs minutes, not the book's length. Keep the beats the story needs and drop a "
     "minor beat whole (a digression, a repeated joke, a pun) rather than trimming every line of it. A kept line is "
-    "the source's own: quote it, or condense it into one complete sentence in the speaker's voice and words. Never "
+    "the source's own words, quoted. A speech longer than a panel's word cap is split at its sentence ends over "
+    "consecutive panels, each sentence whole, or loses a minor sentence whole; never merge its sentences into one. "
+    "Only a single sentence itself over the cap is condensed, into one complete sentence in the speaker's voice and "
+    "words. Never "
     "cut a sentence to a fragment whose subject, object or antecedent the viewer has not seen or heard, nor keep a "
-    "joke without its setup. Invent no line the source lacks.")
+    "joke without its setup. A question kept keeps its answer. A line that states the turn or the reveal (who owns "
+    "what, who someone is, what was lost) is never a minor beat. Invent no line the source lacks.")
+
+# A reveal shown on a body (Dahl's wife reaches for the key with a two-fingered hand) is spoiled or contradicted by any
+# earlier panel that shows that hand whole; the plan must hide it in every earlier panel, across episodes.
+# Dahl's narrator «купил пива» at an empty bar: the text names no seller, the place's views are rendered empty, so a
+# weak model showed a man paying an empty till.
+IMPLIED_PEOPLE = (
+    "IMPLIED PEOPLE: an act done with someone the text does not name (buying, paying, being served, a ticket checked, "
+    "a door held, a car parked by a valet) shows that someone: an extra named by a role word ('Bartender', "
+    "'Doorman'), visual_ref '', in the scene's entry_state and in state.actors of every panel the act happens in. A "
+    "public place in use (a bar, a hotel desk, a shop at opening hours) has its staff at their posts unless the text "
+    "says it is empty.")
+
+SECRET_KEPT = (
+    "SECRET KEPT UNTIL ITS REVEAL: what a reveal shows on a body or in a hand (a maimed hand, a wound, a hidden weapon, "
+    "a face) stays out of sight in every earlier panel its bearer appears in, in every episode: each such panel says "
+    "how (behind the back, in a pocket, turned away, out of frame) and gives the action to the other hand. Only the "
+    "reveal panel shows it.")
 
 
 def dialogue_words(config: dict | None) -> int:
@@ -230,6 +254,47 @@ REVEAL_LINE = (" With no captions, the revelation panel or that reaction panel c
 
 def reveal_reaction(config: dict | None) -> str:
     return REVEAL_REACTION + ('' if captions_on(config) else REVEAL_LINE)
+
+
+# config `film.mode`: `single` films the whole source as one film; `multi-episode` films one chapter of a book told in
+# several runs, where a "complete film" frame makes the screenwriter invent an opening and an ending for each chapter.
+FILM_MODES = ('single', 'multi-episode')
+FILM_SCOPE = {
+    'single': "ONE FILM: a complete short film with a beginning, a middle and an ending. Episodes and scenes are "
+              "production units, not dramatic resets.",
+    'multi-episode': "ONE PART OF A FILM: the source is one chapter of a longer film; the viewer has seen the chapters "
+                     "before it. Episodes and scenes are production units, not dramatic resets.",
+}
+_FILM_UNITS = ("A short-story-length source yields roughly 3–5 scenes (3–5 minutes of screen time); a longer source "
+               "yields more. Each episode holds 1–3 scenes; write as many episodes as the text needs. Episodes are "
+               "production units only — there are no hooks, recaps or cliffhangers at their boundaries.")
+FILM_SHAPE = {
+    'single': (f"**One short film.** The whole source becomes a single film with a beginning, a middle and an ending. "
+               f"{_FILM_UNITS}\n\n**Shape.** Map the source onto setup → confrontation → resolution without adding or "
+               "reordering events. The opening scene establishes place, people and the threat inside the first "
+               "panels. The film ends where the source ends; its last panel is a closing image, not a hook for a next "
+               "part."),
+    'multi-episode': (f"**One part of a film.** The source is one chapter of a film told in several parts; PREVIOUS "
+                      f"CHAPTER, when given, is what the viewer has already seen. {_FILM_UNITS}\n\n**Shape.** Follow "
+                      "the source's own course without adding or reordering events. The part opens where the source "
+                      "opens, on the state the previous chapter left: people, places, stakes and terms it established "
+                      "are known, so they are neither re-introduced nor restated in invented lines. The part ends "
+                      "where the source ends, on its last event, even mid-conflict: no invented resolution, no "
+                      "invented hook."),
+}
+
+
+# Muse Ember planned one episode of a nine-thousand-character chapter and stopped; said after the text, the rule names
+# the text's own last sentence, so "the end" is something the model can check its last episode against.
+FULL_TEXT = ("THE SCREENPLAY MUST COVER THE FULL CHAPTER TEXT: its episodes adapt the text above from its first line to "
+             "its last, «{last}» — an episode plan that stops before that line loses the rest of the story.")
+
+
+def film_mode(config: dict | None) -> str:
+    mode = ((config or {}).get('film') or {}).get('mode', 'single')
+    if mode not in FILM_MODES:
+        raise ValueError(f"config film.mode {mode!r}: expected one of {', '.join(FILM_MODES)}")
+    return mode
 
 
 # The first frame is the instant before the motion: Pass 2 writes it, Pass 3 starts its motion from it, the panel
@@ -259,7 +324,11 @@ def _substitute(text: str, config: dict | None = None) -> str:
             .replace("{{JUST_BEFORE}}", JUST_BEFORE)
             .replace("{{AGENTS}}", AGENTS)
             .replace("{{JUST_BEFORE_QA}}", JUST_BEFORE_QA)
-            .replace("{{REVEAL_REACTION}}", reveal_reaction(config)))
+            .replace("{{REVEAL_REACTION}}", reveal_reaction(config))
+            .replace("{{SECRET_KEPT}}", SECRET_KEPT)
+            .replace("{{IMPLIED_PEOPLE}}", IMPLIED_PEOPLE)
+            .replace("{{FILM_SCOPE}}", FILM_SCOPE[film_mode(config)])
+            .replace("{{FILM_SHAPE}}", FILM_SHAPE[film_mode(config)]))
 
 
 def _deep_merge(base: dict, override: dict) -> dict:

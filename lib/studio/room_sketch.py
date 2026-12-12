@@ -7,7 +7,6 @@ and renders the scenes; this module builds the spec and commits the PNGs.
 import json
 import logging
 import math
-import re
 import tempfile
 from pathlib import Path
 
@@ -16,7 +15,7 @@ from lib.studio.blocking import Camera, basis
 from lib.studio.render3d.factory import commit_sidecar, get_engine
 from lib.studio.render3d.shapes import blocks_lens, lens_blockers, room_scenes
 from lib.studio.artist import _ROOM_VIEWS, _VIEW_CAMERA, _is_wall_camera, _view_aspect_ratio, _view_rig
-from lib.studio.artist.view_geometry import rooftop_rig, view_camera
+from lib.studio.artist.view_geometry import CLEAR_M, rooftop_rig, view_camera
 from lib.studio.artist.view_catalog import _OUTDOOR_VIEW_SUFFIXES, _STREET_VIEW_SUFFIXES, outdoor_views, rooftop
 from lib.studio.room_geometry import (CAMERA_HEIGHT_M, STEP_REACH_M, WALL_INSET_M, entrance_floor_m, flight_base_m, flight_facing,
                                      on_level, rebased, resolve_room_height_m, station_mass, underfoot_m)
@@ -32,16 +31,17 @@ from lib.studio.room_models import (
     SKIP_CATEGORY,
     THIN,
     WALL_MOUNTED,
-    ZERO_FOOTPRINT,
     WALL_TOL_M,
+    ZERO_FOOTPRINT,
     classify_object,
     door_opens,
+    is_facade,
     is_swivel,
-    partition_pieces,
-    walkable_floor_m,
-    row_count,
     keyword_dims_m,
+    partition_pieces,
+    row_count,
     srgb_hex_to_linear,
+    walkable_floor_m,
 )
 
 logger = logging.getLogger(__name__)
@@ -122,18 +122,18 @@ def _cut(objects: list[dict], position: list[float], forward: tuple[float, float
     return {'culled_ids': culled, 'clip_start_m': clip if clip > 0 else None}
 
 
-_FACADE = re.compile(r'\b(facades?|façades?|buildings?|storefronts?|shopfronts?)\b')
 
 
 def _edge_cut(objects: list[dict], facades: set[str], position: list[float], forward: tuple[float, float]) -> float:
     """Cut depth for an outdoor edge camera standing in its facade: WALL_INSET_M past the street face of the facades
     it stands in, as a room's cut lies past its wall's inner face, so their doors, shutters and sconces go with them
-    (Carnival-Street: a 0.61 m facade, its arched door 0.7 m out, in front of the lens)."""
+    (Carnival-Street: a 0.61 m facade, its arched door 0.7 m out, in front of the lens). A facade whose back stops
+    short of the edge still holds the camera, up to CLEAR_M (Dahl's annex ended 9 cm short: the view was its inside)."""
     def span(o):
         depth = sum((c - p) * f for c, p, f in zip(o['center_m'], position, forward))
         half = (o['size_m'][0] if forward[0] else o['size_m'][1]) / 2
         return depth - half, depth + half
-    return max((far for o in objects if o['id'] in facades for near, far in [span(o)] if near <= 0.05),
+    return max((far for o in objects if o['id'] in facades for near, far in [span(o)] if near <= CLEAR_M),
                default=0.0) + WALL_INSET_M
 OUTDOOR_HEIGHT_M = 18.0  # a five-storey street front; anchors' room_height_m wins
 
@@ -194,10 +194,12 @@ def build_sketch_spec(anchor_points: dict, view_names: list[str], config: dict,
         if (not has_explicit_h and category in ('panel', 'window')
                 and _fraction(obj.get('z')) >= 0.85):
             height_m = min(height_m, 0.25)
+        if category == 'pool':  # water at ground level, whatever depth the anchor states: a 1.6 m box struck the lens
+            height_m = DEFAULT_HEIGHT_M['pool']
 
         full_height_wall = not has_explicit_h and (
             _is_full_height_wall(obj, category)
-            or outdoor and bool(_FACADE.search(f"{obj.get('id', '')} {obj.get('label', '')}".lower())))
+            or outdoor and is_facade(obj))
         local_footprint = False
 
         # Floor-standing furniture stands on the floor, or on the stairs, landing or stage under it that its stated
@@ -349,7 +351,7 @@ def build_sketch_spec(anchor_points: dict, view_names: list[str], config: dict,
 
     views = []
     facades = {o.get('id') for o in anchor_points.get('objects', [])
-               if outdoor and _FACADE.search(f"{o.get('id', '')} {o.get('label', '')}".lower())}
+               if outdoor and is_facade(o)}
     for name in view_names:
         suffix = next((s for s in sorted(_VIEW_CAMERA, key=len, reverse=True) if name.endswith(f'-{s}')), None)
         if suffix is None:

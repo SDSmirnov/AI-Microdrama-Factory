@@ -90,11 +90,10 @@ def generate_scene_4pass(
     logger.info(f"      ✅ Pass 1 done ({len(p1.get('panels', []))} panel stubs)")
 
     def run_1a(correction=''):
-        p1a = canonical_refs(_pass1a_state(scene_spec, p1, prompts, config, llm, scene_cast, location_anchors,
-                                           episode_context=episode_context, prev_episode_exit=prev_episode_exit,
-                                           correction=correction), character_info)
-        fill_places(p1a, scene_spec)
-        return p1a
+        p1a = _pass1a_state(scene_spec, p1, prompts, config, llm, scene_cast, location_anchors,
+                            episode_context=episode_context, prev_episode_exit=prev_episode_exit, correction=correction)
+        fill_places(p1a, scene_spec)  # first: a vehicle prop is seen from the panel's place
+        return canonical_refs(p1a, character_info, ledger.scene_places(scene_spec))
 
     p1a = _enforce_lint(run_1a(), run_1a, lambda r: unknown_ref_issues(r, character_info)
                          + panel_lint.state_issues(r, scene_id) + panel_lint.place_issues(r, scene_spec, scene_id)

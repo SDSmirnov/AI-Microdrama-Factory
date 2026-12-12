@@ -87,7 +87,10 @@ A rule that the render, critique and QA prompts must all agree on is one constan
 | `prompts.MANNEQUIN_LEGEND` | the mannequin's face and hair cap mark direction only; its pose is neutral, and actions come from the text |
 | `prompts.POSTURE_CLASSES` | a posture is a base class (a runner is standing) |
 | `prompts.JUST_BEFORE` / `JUST_BEFORE_QA` | `visual_start` is the moment before the motion (the fist raised, not the punch landed); Pass 3 performs it; QA accepts the anticipation pose |
-| `prompts.DIALOGUE_ADAPTATION` | drop a minor beat whole, keep each kept line whole, never a fragment |
+| `prompts.DIALOGUE_ADAPTATION` | drop a minor beat whole, keep each kept line whole, never a fragment; a speech over the word cap splits at sentence ends over panels, only a single over-cap sentence is condensed; a question keeps its answer; a reveal's line is never minor |
+| `prompts.FULL_TEXT` | said after the chapter text: the plan covers it to its last line, which it quotes; a plan that stops short is asked for the rest (`plan_lint.uncovered`) |
+| `prompts.IMPLIED_PEOPLE` | an act done with an unnamed someone (buying, being served) shows them as a role-word extra; a public place in use has its staff |
+| `prompts.SECRET_KEPT` | what a reveal shows on a body stays hidden in every earlier panel of its bearer, across episodes |
 | `prompts.CAR_SEATED` | car seat posture: body square, only the head turns |
 | `prompts.REVEAL_REACTION` | a revelation is followed by the face that recognises it |
 | `blocking.BLOCKING_OVERRIDES` | the blocking block wins over any lens, shot-size or side wording |
@@ -169,7 +172,8 @@ docs/            # detailed rules (see top)
   - format, panel counts, aspect, resolution, captions, transitions and `episodes_count`;
   - `dialogue.max_words_per_line` (default 8);
   - `qa.drama_floor` (default 5);
-  - `blocking.scale_frame_m.{portrait,landscape}` (`load_project` → `blocking.configure`).
+  - `blocking.scale_frame_m.{portrait,landscape}` (`load_project` → `blocking.configure`);
+  - `film.mode` (`single` | `multi-episode`) and `film.prev_summary_doc`: one film, or one chapter of a longer one ([docs/screenplay.md](docs/screenplay.md)).
 - **Inheritance**: `"extends": "<parent>"`; prompts resolve from the root ancestor down (`prompts.resolve_style_file`). A child's `name.md` replaces the parent's file. A `name.patch.md` edits it: `<!-- replace: ## Exact Heading -->` replaces that section (an empty body deletes it), `<!-- append -->` appends. Bad patches raise at load. An `episode_type_<type>.md` is the type block of episodes of that type; action styles add `format.framing_note` and `animation_prohibitions.md`. **Renaming a heading in a parent breaks its children's patches**; run `tests/test_style_extends.py`.
 
 ## Outputs

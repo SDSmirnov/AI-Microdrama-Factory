@@ -175,7 +175,45 @@ def view_camera(view_suffix: str, anchor_points: dict | None = None) -> tuple[fl
         station = None
     if view_suffix == 'View-Primary' or (station and anchors.get('station_level_m')):
         return (*map(float, station or (cx, cy)), fdx, fdy)
-    return cx, cy, fdx, fdy
+    return (*_out_of_solids(cx, cy, fdx, fdy, anchors), fdx, fdy)
+
+
+# Drawn open or low: a camera may stand among them. Anything else taller than the eye is a solid.
+_SEE_THROUGH = frozenset({'tree', 'parasol', 'pool', 'door', 'gate', 'fence', 'patch', 'sidewalk', 'curb', 'plant',
+                          'hedge', 'lamppost', 'platform', 'skip'})
+CLEAR_M = 0.5  # in front of the solid's face
+
+
+def _out_of_solids(cx: float, cy: float, fdx: float, fdy: float, anchors: dict) -> tuple[float, float]:
+    """An outdoor camera inside a solid, or closer than CLEAR_M to its face, steps forward until clear of every one
+    (Dahl's pool garden: its left camera stood in a pergola); out of a pool it steps back, to see across it (the
+    garden's Opposite stood in the water). A facade holds the camera and is cut away instead (room_sketch._edge_cut)."""
+    from lib.studio.room_models import classify_object, is_facade
+    room = anchors.get('room_m')
+    if not (isinstance(room, (list, tuple)) and len(room) >= 2
+            and all(isinstance(v, (int, float)) and v > 0 for v in room[:2])):
+        return cx, cy
+    mx, my = CLEAR_M / float(room[0]), CLEAR_M / float(room[1])
+    boxes = []
+    for o in anchors.get('objects') or []:
+        try:
+            x, y, ow, od, h = (float(o.get(k) or 0) for k in ('x', 'y', 'width_x', 'depth_y', 'height_m'))
+        except (TypeError, ValueError):
+            continue
+        kind = classify_object(o)
+        if kind == 'pool' or h >= CAMERA_HEIGHT_M and not is_facade(o) and kind not in _SEE_THROUGH:  # a facade: cut
+            boxes.append((x - ow / 2 - mx, x + ow / 2 + mx, y - od / 2 - my, y + od / 2 + my, kind == 'pool'))
+    for _ in range(len(boxes)):  # a step out of one may land against the next
+        hit = next((b for b in boxes if b[0] <= cx <= b[1] and b[2] <= cy <= b[3]), None)
+        if not hit:
+            break
+        x0, x1, y0, y1, seen_across = hit
+        behind = (x0 if fdx > 0 else x1) if fdx else (y0 if fdy > 0 else y1)
+        way = -1 if seen_across and 0 <= behind <= 1 else 1  # a pool is seen across: step back behind it
+        sx, sy = way * fdx, way * fdy
+        cx = min(1.0, max(0.0, x1 if sx > 0 else x0)) if sx else cx
+        cy = min(1.0, max(0.0, y1 if sy > 0 else y0)) if sy else cy
+    return cx, cy
 
 
 def _is_wall_camera(cx: float, cy: float) -> bool:

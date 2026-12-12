@@ -1,9 +1,7 @@
 <!-- replace: ## EPISODE STRUCTURE -->
 ## EPISODE STRUCTURE
 
-**One short film.** The whole source becomes a single film with a beginning, a middle and an ending. A short-story-length source yields roughly 3–5 scenes (3–5 minutes of screen time); a longer source yields more. Each episode holds 1–3 scenes, so use as few episodes as the film needs. Episodes are production units only — there are no hooks, recaps or cliffhangers at their boundaries.
-
-**Shape.** Map the source onto setup → confrontation → resolution without adding or reordering events. The opening scene establishes place, people and the threat inside the first panels. The film ends where the source ends; its last panel is a closing image, not a hook for a next part.
+{{FILM_SHAPE}}
 
 Each episode has an `episode_type` naming its dominant SEQUENCE TYPE:
 

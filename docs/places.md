@@ -9,7 +9,8 @@ A place is several refs, one per camera, all rendered empty.
 - **Outdoor place**, 4 views:
   - `View-Primary` stands at the anchors' *station* (`anchor_points.station`, about a quarter in), looking ahead.
   - `View-Opposite` stands three quarters along, looking back.
-  - `View-Ortho-Primary` (right) and `View-Ortho-Opposite` (left) stand at the side edges at mid-depth, in the facade; the sketch cuts the facade 0.5 m past its street face (`view_geometry.view_camera`, `room_sketch._edge_cut`).
+  - `View-Ortho-Primary` (right) and `View-Ortho-Opposite` (left) stand at the side edges at mid-depth, in the facade; the sketch cuts the facade 0.5 m past its street face (`view_geometry.view_camera`, `room_sketch._edge_cut`). A facade whose back stops up to `CLEAR_M` short of the edge still holds the camera.
+  - A non-Primary camera inside any other solid taller than the eye, or within `CLEAR_M` of its face, steps forward until clear; one standing in a pool steps back behind it, to see across it (`view_geometry._out_of_solids`). Facades are `room_models.is_facade`.
   - A raised station's views all turn in place on its deck.
 - **Rooftop** (`utils.rooftop`: an Outdoor place whose name says roof), 9 views laid out on `room_geometry.roof_box_m`, not on the place's box (which spans the street). The roof box is the decks under the station plus the building's own roof surfaces within 0.5 m of them (never one named adjacent or neighbouring).
   - `View-Primary`: high oblique aerial from behind the rear edge, as high as it stands back (1.5 × the roof's longer side, ≥ 10 m). Rendered from the anchors' sketch when they exist; judged as an aerial (`critic.analyze_outdoor_description(rooftop=True)`).
@@ -80,6 +81,7 @@ Shape rules (`render3d/shapes.py`, `room_models.py`):
 - A door, archway or portal off every wall indoors is an interior doorway inside a built partition; an opening with no `opens` has no leaf (`room_models.partition_pieces`, `door_opens`).
 - Parapet / breastwork: solid low wall under a coping. Pitched, gabled, sloping or hipped roof: a gable. Balustrade: balusters, only when railed.
 - Glazed walls are windows; glass is translucent (`shapes.GLASS_OPACITY`) and hides no line.
+- Outdoors: a tree's trunk reaches its crown, sized for its height (a palm's anchor is its trunk), the trunk at most `shapes.TRUNK_MAX_R_M`; a parasol is a pole and canopy; a pool is coping round water at ground level whatever height its anchor states; a flower bed is a low hedge; a facade, building or pavilion is the generic block whatever it houses. Text after `beyond` is a place, not the head noun ('palm-beyond-wall' is a palm).
 
 ## Complex
 

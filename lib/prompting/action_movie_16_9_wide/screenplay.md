@@ -1,5 +1,5 @@
 # CONTEXT: We produce a WIDESCREEN ACTION SHORT FILM (16:9).
-# ONE FILM: a complete short film with a beginning, a middle and an ending. Episodes and scenes are production units, not dramatic resets.
+# {{FILM_SCOPE}}
 # FAITHFUL ADAPTATION: The source text is the script. Translate it faithfully into visual panels.
 # Each panel is animated as one clip of up to {{VIDEO_MAX_SECONDS}} s. Every panel must carry narrative weight — no filler.
 # Violence and hard dramatic content allowed (fictional source).

@@ -3,7 +3,8 @@ import copy
 import json
 import logging
 
-from lib.core.prompts import CAR_SEATED, DIALOGUE_ADAPTATION, TARGET_LANGUAGE, place_physics, scene_arc, scene_setting
+from lib.core.prompts import (CAR_SEATED, DIALOGUE_ADAPTATION, TARGET_LANGUAGE, captions_on, place_physics, scene_arc,
+                              scene_setting)
 from lib.core.schemas import (
     PASS1_SCHEMA,
     PASS1A_SCHEMA,
@@ -705,6 +706,7 @@ def _pass3_motion_audio(
 SCENE: {scene_spec.get('location', '')}
 PANEL COUNT: {panel_count} panels — produce EXACTLY {panel_count} motion/audio entries.
 All dialogue, voiceover, and caption text MUST be in {TARGET_LANGUAGE}.
+{'' if captions_on(config) else 'CAPTIONS ARE OFF: write every `caption` as an empty string.'}
 
 PANEL SKELETONS from Pass 1 (motion_intent + dialogue_seed):
 {skeletons_json}
@@ -723,6 +725,9 @@ PANEL VISUALS from Pass 2 (visual_start + visual_end — your motion must connec
     if not result or not result.get('panels'):
         logger.error(f"  ❌ Pass 3 failed for scene {scene_id}")
         return None
+    if not captions_on(config):  # a caption nobody shows still reaches `summary`, and may tell the twist
+        for panel in result['panels']:
+            panel['caption'] = ''
     return result
 
 

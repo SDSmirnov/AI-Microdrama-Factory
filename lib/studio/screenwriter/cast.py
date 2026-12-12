@@ -130,8 +130,8 @@ def requested_casting(episodes: dict, bible: dict | None, refs: dict) -> dict[st
 
 
 def story_block(scope: dict) -> str:
-    """The plan's EPISODICS and BIBLE DETOURS blocks, '' without a scope."""
-    out = []
+    """The plan's PREVIOUS CHAPTER (`previously.load`), EPISODICS and BIBLE DETOURS blocks, '' without a scope."""
+    out = [scope['previously']] if scope.get('previously') else []
     if scope.get('episodics'):
         out.append("EPISODICS — people, places and things of this chapter with NO reference card. One may be seen in "
                    "the background (a role word in name fields, never its ref_name). Only a scene built on a bible "
@@ -151,15 +151,24 @@ def visible(refs: dict) -> dict:
     return {n: i for n, i in refs.items() if i.get('in_chapter') is not False}
 
 
-def baseline(info: dict) -> str:
-    """A ref's description for the screenwriter: a place's without its empty-plate sentences."""
-    desc = info.get('visual_desc') or info.get('video_visual_desc', '')
+def _plate(info: dict, desc: str) -> str:
     return _EMPTY_PLATE.sub(' ', desc).strip() if kind(info) == 'place' else desc
+
+
+def baseline(info: dict) -> str:
+    """A ref's full description for the scene passes: a place's without its empty-plate sentences."""
+    return _plate(info, info.get('visual_desc') or info.get('video_visual_desc', ''))
+
+
+def look(info: dict) -> str:
+    """A ref's look in the REFS roster: its short description, not visual_desc, the image prompt its card renders
+    from (backdrop, camera, product lighting: 58k of a 135k-character plan prompt)."""
+    return _plate(info, info.get('video_visual_desc') or info.get('visual_desc', ''))
 
 
 def _common(info: dict) -> dict:
     return {'name': info.get('display_name', ''), 'aliases': (info.get('aliases') or [])[:ALIASES],
-            'who': info.get('role') or info.get('logline_subject_info', '')}
+            'who': info.get('role') or info.get('logline_subject_info', ''), 'look': look(info)}
 
 
 def _variations(refs: dict, members: list[str]) -> list[dict]:
@@ -200,6 +209,7 @@ def block(refs: dict, behaviour: bool = False) -> str:
 - A ref with a `setting` belongs to that world (era, technology, dress): a scene in it uses those refs, a scene in the book's own setting the refs without one. Anyone else: the name the text gives them, else a role word ('Waiter', 'Guard-2'); visual_ref '' — never an invented name.
 - Places: a scene's location names its place; location_references are that place's views, copied exactly. A listed place is never renamed or re-invented.
 - Things: a prop or reference with a card is its ref_name, copied exactly — in a state one of its variations shows (its `when` says which), that variation's ref_name; any other object is a short noun.
+- `look` is a hint of how it appears; its reference image shows the rest, so what you write describes only what differs from it. {EMPTY_PLATES}
 - Dialogue, voiceover and captions call people by `name` in {TARGET_LANGUAGE}.
 {json.dumps(roster, ensure_ascii=False, indent=1)}"""
 
@@ -240,6 +250,16 @@ def resolve(name: str, refs: dict) -> str | None:
         return None
     return next((members[0] for u, members in units(refs).items()
                  if key in {ref_key(a) for a in _names(u, refs[members[0]])}), None)
+
+
+def seen_from(name: str, refs: dict, places: list[str]) -> str | None:
+    """The ref `name` means in a scene set in `places`: a vehicle the scene is not set in is seen from outside, its
+    Exterior, not its unit's head, an interior view."""
+    hit = resolve(name, refs)
+    if not hit or (refs[hit].get('type') or '').lower() != 'vehicle' \
+            or (u := unit(hit, refs[hit])) in {area_of(p) for p in places}:
+        return hit
+    return next((m for m in units(refs).get(u, []) if m.endswith('-Exterior')), hit)
 
 
 def person(name: str, refs: dict) -> str | None:

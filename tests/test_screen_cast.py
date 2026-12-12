@@ -12,7 +12,7 @@ from lib.studio.screenwriter import cast
 from lib.studio.screenwriter.enforce import (
     _apply_placements, canonical_contract, canonical_focus, canonical_panel_refs, canonical_refs,
 )
-from lib.studio.screenwriter.episodes import canonical_people
+from lib.studio.screenwriter.episodes import canonical_people, episodes_brief, plan_anchors
 
 
 def entity(key, ref_name, etype, aliases, chapters, role=''):
@@ -224,6 +224,37 @@ class BaselineTests(unittest.TestCase):
     def test_person_keeps_its_text(self):
         man = {'type': 'Character', 'visual_desc': 'A man in motley. Empty background, no people behind him.'}
         self.assertEqual(cast.baseline(man), man['visual_desc'])
+
+    def test_the_screenwriter_gets_the_short_look_not_the_image_prompt(self):  # Dahl: 58k of a 135k plan prompt
+        desk = {'type': 'Object', 'visual_desc': 'Photorealistic 8K object reference, BLANK BACKGROUND, strong wind.',
+                'video_visual_desc': 'Plain hotel writing desk, dry wood.', 'logline_subject_info': 'the desk'}
+        self.assertEqual(cast.look(desk), 'Plain hotel writing desk, dry wood.')
+        block = cast.block({'Writing-Desk': desk})
+        self.assertIn('"look": "Plain hotel writing desk, dry wood."', block)
+        self.assertNotIn('Photorealistic', block)
+
+    def test_the_plan_lists_each_ref_once_with_its_look(self):
+        refs = {'Hall-View-From-Entrance': {'type': 'Room', 'visual_desc': 'Render prompt of the hall.',
+                                            'video_visual_desc': 'A long hall.'},
+                'Hall-View-To-Entrance': {'type': 'Room', 'visual_desc': 'Render prompt of the door wall.'},
+                'Ann': {'type': 'Character', 'visual_desc': 'Render prompt of Ann.', 'video_visual_desc': 'Tall woman.'}}
+        brief, _ = episodes_brief({}, {'format': {}}, refs)
+        self.assertNotIn('Render prompt', brief)
+        self.assertEqual(brief.count('Tall woman.'), 1)
+        self.assertIn('A long hall.', brief)
+
+    def test_the_plan_names_anchors_the_scene_passes_place_on(self):
+        anchors = {'axes': 'X = width …', 'room_m': [6, 5], 'objects': [
+            {'id': 'desk', 'label': 'Desk', 'x': 0.8, 'y': 0.5, 'notes': 'by the right wall'}],
+            'zones': [{'id': 'centre-zone', 'label': 'Centre', 'x': 0.5, 'visual_disposition_hint': 'long text'}]}
+        self.assertEqual(plan_anchors({'Hall-View-From-Entrance': anchors}), {'Hall-View-From-Entrance': {
+            'size_m': [6, 5], 'objects': [{'id': 'desk', 'label': 'Desk', 'notes': 'by the right wall'}],
+            'zones': [{'id': 'centre-zone', 'label': 'Centre'}]}})
+
+    def test_pass2_keeps_the_full_description(self):
+        hall = {'type': 'Room', 'visual_desc': 'Full hall description.', 'video_visual_desc': 'A long hall.'}
+        self.assertEqual(cast.baseline(hall), 'Full hall description.')
+        self.assertEqual(cast.look(hall), 'A long hall.')
 
 
 if __name__ == '__main__':

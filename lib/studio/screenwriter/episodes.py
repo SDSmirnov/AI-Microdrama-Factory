@@ -4,14 +4,14 @@ import json
 import logging
 import re
 
-from lib.core.prompts import TARGET_LANGUAGE
+from lib.core.prompts import FULL_TEXT, TARGET_LANGUAGE
 from lib.core.schemas import (
     SCREENPLAY_SCHEMA,
 )
 from lib.core.utils import DETOUR_PANEL_COUNTS, PANEL_COUNT_OPTIONS, detour
 from lib.llm.base import BaseLLM
 from lib.studio import ledger
-from lib.studio.screenwriter import cast
+from lib.studio.screenwriter import cast, plan_lint
 
 logger = logging.getLogger(__name__)
 
@@ -167,6 +167,15 @@ def _get_location_anchors(character_info: dict) -> dict:
     return result or fallback
 
 
+def plan_anchors(anchors: dict) -> dict:
+    """A place's anchors as the episode plan names them: size, objects with what they are, zones. Coordinates, axes
+    and view projections are for the scene passes and code (8k a place, a quarter of the plan prompt)."""
+    return {place: {'size_m': a.get('room_m'),
+                    'objects': [{k: o[k] for k in ('id', 'label', 'notes') if o.get(k)} for o in a.get('objects') or []],
+                    'zones': [{k: z[k] for k in ('id', 'label') if z.get(k)} for z in a.get('zones') or []]}
+            for place, a in anchors.items()}
+
+
 _LOCATION_TYPES = frozenset({'room', 'vehicle', 'outdoor', 'location'})
 # Words too generic to tell one location ref from another.
 _LOCATION_STOPWORDS = frozenset({'room', 'interior', 'exterior', 'the', 'and'})
@@ -209,7 +218,8 @@ def _scope_refs_to_scene(character_info: dict, scene_text: str) -> dict:
 # ---------------------------------------------------------------------------
 def canonical_people(screenplay: dict | None, refs: dict) -> dict | None:
     """The screenplay's characters, pov_character and scene contracts named by base ref, as the scene passes
-    expect; extras keep their names."""
+    expect; extras keep their names. A contract visual_ref that is another person's look becomes the character's
+    base ref."""
     if not screenplay:
         return screenplay
     def who(name: str) -> str:
@@ -222,6 +232,11 @@ def canonical_people(screenplay: dict | None, refs: dict) -> dict | None:
         for scene in ep.get('scenes') or []:
             for item in (scene.get('entry_state') or []) + (scene.get('exit_state') or []):
                 item['character'] = who(item.get('character', ''))
+                look = cast.person(item.get('visual_ref') or '', refs)
+                if look and item['character'] in refs and look != item['character']:  # never another person's look
+                    logger.warning(f"  ⚠️  Episode {ep.get('episode_id')} scene {scene.get('scene_local_id')}: "
+                                   f"{item['character']} wore {item['visual_ref']} → {item['character']}")
+                    item['visual_ref'] = item['character']
     return screenplay
 
 
@@ -274,26 +289,14 @@ def episodes_brief(prompts: dict, config: dict, character_info: dict = None, sco
     char_refs_block = ""
     anchors_block = ""
     if character_info:
-        lines = []
-        heads = {m[0] for m in cast.units(cast.visible(character_info)).values()}
-        for name, info in cast.visible(character_info).items():
-            if cast.kind(info) == 'place' and name not in heads:  # one description per place: its truth view
-                continue
-
-            desc = cast.baseline(info)
-            lines.append(f"- {name}: {desc}" if desc else f"- {name}")
-        char_refs_block = cast.block(character_info) + (
-            "\n\nCHARACTER/LOCATION REFERENCES — for screenplay planning and visual_continuity_rules only "
-            "(use exact descriptions to prevent hallucination). Panel visual_start/visual_end must describe "
-            f"only scene-specific deviations, not repeat these baselines. {cast.EMPTY_PLATES}\n" + "\n".join(lines)
-        )
+        char_refs_block = cast.block(character_info)  # each ref with its look: the cards' image prompts stay out
         location_anchors = _get_location_anchors(cast.visible(character_info))
         if location_anchors:
             anchors_block = (
-                "LOCATION ANCHOR POINTS — authoritative room geometry.\n"
+                "LOCATION ANCHOR POINTS — each place's named landmarks and zones; code places people and cameras on them.\n"
                 "Use ONLY these named landmarks when writing scene_instructions and initial_disposition.\n"
-                "FORBIDDEN: compass directions not derived from these axes, invented doorway/wall names.\n"
-                + json.dumps(location_anchors, ensure_ascii=False, indent=2)
+                "FORBIDDEN: compass directions, invented doorway/wall names.\n"
+                + json.dumps(plan_anchors(location_anchors), ensure_ascii=False, indent=1)
             )
 
     story_block = cast.story_block(scope or {})
@@ -303,26 +306,62 @@ def episodes_brief(prompts: dict, config: dict, character_info: dict = None, sco
             + (f"{anchors_block}\n\n" if anchors_block else "")), schema
 
 
+CONTINUATIONS = 4  # asks for the rest of a text whose plan stopped short
+CONTINUE = ("CONTINUATION: the episodes written so far adapt the text up to «{last}». Adapt ONLY the rest of the text "
+            "below, to its end, numbering its episodes from episode_id {first}. Its first scene continues from where "
+            "the last episode ended:\n{exit}\nKeep the title, logline and character names.")
+
+
 def analyze_episodes_master(text: str, prompts: dict, config: dict, llm: BaseLLM, character_info: dict = None,
                             scope: dict | None = None) -> dict:
+    """The episode plan, retried once on its continuity and script errors; a plan that stops before the end of the
+    text (`plan_lint.uncovered`) is asked for the rest, up to CONTINUATIONS times, and the episodes appended."""
     logger.info("\n🎥 MASTER SCREENWRITER: Preparing screenplay...")
     panel_count_options = config['format'].get('panel_count_options', PANEL_COUNT_OPTIONS)
     brief, schema = episodes_brief(prompts, config, character_info, scope)
     detour_ids = detour_ids_of(scope)
-    prompt = f"{brief}Respond in specified JSON format.\n\nTEXT TO ADAPT:\n<STORY>{text}</STORY>"
-    screenplay = canonical_people(_clamp_panel_counts(llm.make_json(prompt, schema), panel_count_options),
-                                  character_info or {})
-    issues = ledger.screenplay_issues(screenplay or {}, character_info, detour_ids)
-    if not issues:
+
+    def plan(story: str, note: str = '') -> dict | None:
+        prompt = (f"{brief}{note}Respond in specified JSON format.\n\nTEXT TO ADAPT:\n<STORY>{story}</STORY>\n\n"
+                  + FULL_TEXT.format(last=plan_lint.last_line(story)))
+        screenplay = canonical_people(_clamp_panel_counts(llm.make_json(prompt, schema), panel_count_options),
+                                      character_info or {})
+        issues = ledger.screenplay_issues(screenplay or {}, character_info, detour_ids)
+        script = plan_lint.plan_issues(screenplay, story)
+        if not issues and not script:
+            return screenplay
+        for issue in issues:
+            logger.warning(f"  ⚠️  Continuity: {issue}")
+        for issue in script:
+            logger.warning(f"  ⚠️  Script: {issue}")
+        blocks = '\n\n'.join(filter(None, (issues and ledger.issues_block(issues), plan_lint.block(script))))
+        retry = llm.make_json(f"{prompt}\n\n{blocks}", schema)
+        retry = retry and canonical_people(_clamp_panel_counts(retry, panel_count_options), character_info or {})
+        left = len(ledger.screenplay_issues(retry or {}, character_info, detour_ids)) + len(plan_lint.plan_issues(retry, story))
+        # fewer errors by adapting less of the text is no fix: the retry must get as far as the first answer
+        if retry and left < len(issues) + len(script) and plan_lint.reach(retry, story) >= plan_lint.reach(screenplay, story):
+            logger.info(f"  🔁 Screenplay retry: {len(issues) + len(script)} → {left} issue(s)")
+            return retry
         return screenplay
-    for issue in issues:
-        logger.warning(f"  ⚠️  Continuity: {issue}")
-    retry = llm.make_json(f"{prompt}\n\n{ledger.issues_block(issues)}", schema)
-    retry = retry and canonical_people(_clamp_panel_counts(retry, panel_count_options), character_info or {})
-    left = ledger.screenplay_issues(retry or {}, character_info, detour_ids)
-    if retry and len(left) < len(issues):
-        logger.info(f"  🔁 Screenplay retry: {len(issues)} → {len(left)} continuity issue(s)")
-        return retry
+
+    screenplay = plan(text)
+    for _ in range(CONTINUATIONS):
+        if not (screenplay or {}).get('episodes') or not (rest := plan_lint.uncovered(screenplay, text)):
+            break
+        last, n = screenplay['episodes'][-1], len(screenplay['episodes'])
+        logger.warning(f"  ⚠️  The plan stops at episode {last.get('episode_id')} with {len(rest)} characters of the "
+                       "text left: asking for the rest")
+        more = plan(rest, CONTINUE.format(last=plan_lint.last_told(screenplay, text), first=n + 1,
+                                          exit=last.get('visual_continuity_rules') or last.get('rewritten_condensed_narrative', ''))
+                    + '\n\n') or {}
+        grown = {**screenplay, 'episodes': [*screenplay['episodes'],
+                                            *({**e, 'episode_id': i} for i, e in enumerate(more.get('episodes') or [], n + 1))],
+                 'characters': list(dict.fromkeys([*(screenplay.get('characters') or []), *(more.get('characters') or [])]))}
+        if plan_lint.uncovered(grown, text) == rest:  # it got no further
+            break
+        screenplay = grown
+    if screenplay and (left := plan_lint.uncovered(screenplay, text)):
+        logger.error(f"  ❌ The plan leaves {len(left)} characters of the text unadapted, from «{left[:80]}…»")
     return screenplay
 
 

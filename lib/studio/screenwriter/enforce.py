@@ -7,7 +7,7 @@ import re
 from lib.studio import ledger, panel_lint, room_blocking
 from lib.studio.blocking import below_frame_props
 from lib.studio.positions import match_anchor, prop_holder
-from lib.studio.screenwriter.cast import name_people, person, resolve, thing, unit
+from lib.studio.screenwriter.cast import name_people, person, resolve, seen_from, thing, unit
 
 logger = logging.getLogger(__name__)
 
@@ -71,11 +71,13 @@ def _enforce_lint(result: dict | None, rerun, lint, label: str, patch: bool = Tr
     return result
 
 
-def canonical_refs(p1a: dict | None, refs: dict) -> dict | None:
+def canonical_refs(p1a: dict | None, refs: dict, places: list[str] = ()) -> dict | None:
     """Each actor's visual_ref (or, when empty, name) rewritten to the ref it spells: renders find refs by
     exact name, so 'Kennō', 'Bodyguard-2' or the text's 'Кэнно' would silently lose the 'Kenno' / 'Bodyguard' card.
     A person's name (in actors, must_show and must_hide) becomes their base ref: the ledger and blocking key people by name, so 'Рэйден' in one panel
-    and 'Toryumon-Reyden' in the next would be two people. Extras keep their names."""
+    and 'Toryumon-Reyden' in the next would be two people. Extras keep their names. A vehicle prop the panel is not
+    set in (its state.place, else the scene's location: `places[0]`) is its Exterior (`cast.seen_from`); the other
+    places of its environment do not count (Dahl: an area of the driveway and 'Cadillac' drew the car's interior)."""
     for panel in (p1a or {}).get('panels', []):
         for actor in panel.get('state', {}).get('actors', []):
             if (actor.get('visual_ref') or '').lower() == 'none':
@@ -85,8 +87,10 @@ def canonical_refs(p1a: dict | None, refs: dict) -> dict | None:
             actor['name'] = person(actor.get('name', ''), refs) or actor.get('name', '')
             if actor.get('gaze_target'):
                 actor['gaze_target'] = name_people(actor['gaze_target'], refs)
+        here = [(panel.get('state') or {}).get('place') or next(iter(places), '')]
         for prop in panel.get('state', {}).get('props', []):
-            prop['name'] = thing(prop.get('name', ''), refs) or prop.get('name', '')
+            name = prop.get('name', '')
+            prop['name'] = thing(name, refs) or seen_from(name, refs, here) or name
         for key in ('must_show', 'must_hide'):
             if key in panel.get('state', {}):
                 panel['state'][key] = [person(n, refs) or n for n in panel['state'][key]]
@@ -153,10 +157,13 @@ def canonical_panel_refs(merged: dict, refs: dict) -> None:
     """Each panel's references rewritten to ref names (a bible name or alias too: a place's gives its truth view);
     names of props without a ref are kept. Every in-frame actor's visual_ref is in them and no other look of theirs
     (the end frame's would be drawn too); a prop resting below a close shot's bottom edge is not
-    (blocking.below_frame_props)."""
+    (blocking.below_frame_props). A vehicle the panel is not in (`ledger.panel_place`) is referenced by its Exterior
+    (`cast.seen_from`)."""
     for panel in merged.get('panels', []):
-        for key in ('references', 'location_references'):
-            panel[key] = list(dict.fromkeys(resolve(n, refs) or n for n in panel.get(key) or []))
+        here = [ledger.panel_place(panel, merged)]
+        panel['references'] = list(dict.fromkeys(seen_from(n, refs, here) or n for n in panel.get('references') or []))
+        panel['location_references'] = list(dict.fromkeys(resolve(n, refs) or n
+                                                          for n in panel.get('location_references') or []))
         framed = [v for a in panel.get('state', {}).get('actors', []) if a.get('in_frame') and (v := a.get('visual_ref')) in refs]
         low = set(below_frame_props(panel))
         looks = {unit(v, refs[v]): v for v in framed}

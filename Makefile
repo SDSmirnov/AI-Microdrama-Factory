@@ -176,7 +176,7 @@ dynamic-subtitles-overlay:  ## Transparent subtitle overlay: INPUT=x.mp4 OUTPUT=
 	python cli.py dynamic-subtitles $(INPUT) $(OUTPUT) --srt $(SRT) --overlay-only
 
 summary:  ## Generate chapter_summary.txt context for the next chapter
-	python cli.py --llm $(LLM) summary $(NOVEL) --output chapter_summary.txt
+	python cli.py --llm $(LLM) --style $(STYLE) summary $(NOVEL) --output chapter_summary.txt
 
 suno-prompt:  ## Generate Suno instrumental prompt from animation_episodes.json → suno_prompt.txt
 	python cli.py --llm $(LLM) suno-prompt
