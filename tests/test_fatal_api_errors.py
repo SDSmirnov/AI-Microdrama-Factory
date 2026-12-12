@@ -74,6 +74,13 @@ class StatusCodeTests(unittest.TestCase):
         self.assertEqual(len(calls), 3)
         self.assertEqual([c.args[0] for c in sleep.call_args_list], [2, 4])
 
+    def test_status_504_is_retried(self):
+        with mock.patch.object(base_mod.time, 'sleep'), mock.patch.object(base_mod.random, 'uniform', return_value=0):
+            call, calls = self._calls(_http_error(504, 'Gateway Timeout'))
+            with self.assertRaises(Exception):
+                call()
+        self.assertEqual(len(calls), 3)
+
     def test_min_backoff_env_floors_the_factor(self):
         with mock.patch.dict(base_mod.os.environ, {'AI_MIN_BACKOFF': '5'}), \
                 mock.patch.object(base_mod.time, 'sleep') as sleep, \

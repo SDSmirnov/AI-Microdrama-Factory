@@ -50,6 +50,22 @@ def clip_path_for_panel(start_path: Path, out_dir: Path) -> Path:
     return out_dir / f"clip_{legacy}.mp4"
 
 
+def qa_failed(panel_path: Path, force: bool = False) -> bool:
+    """A panel whose .qa.json says it failed QA is not animated (a clip of a broken frame is paid for twice);
+    force animates it. No record or an unreadable one: animated, as before panel QA existed."""
+    record = panel_path.with_suffix('.qa.json')
+    if force or not record.exists():
+        return False
+    try:
+        failed = json.loads(record.read_text(encoding='utf-8')).get('status') == 'failed'
+    except (OSError, ValueError) as e:
+        logger.warning(f"⚠️  {record.name} unreadable ({e}): animating {panel_path.name}")
+        return False
+    if failed:
+        logger.warning(f"⚠️  {panel_path.name} failed QA: not animated (--force animates it)")
+    return failed
+
+
 def save_prompt(out_path: Path, prompt: str) -> None:
     """The exact prompt of the clip's latest take, beside it: clip_01_001.prompt.txt (written before submitting)."""
     out_path.parent.mkdir(parents=True, exist_ok=True)

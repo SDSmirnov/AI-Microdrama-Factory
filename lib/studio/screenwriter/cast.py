@@ -81,6 +81,71 @@ def annotate(refs: dict, bible: dict | None, chapter: str | None = None) -> None
                     f"{len(out)} of other chapters left out")
 
 
+def story_scope(bible: dict | None, chapter: str | None, refs: dict) -> dict:
+    """What a plan may stage beyond its refs. episodics: the chapter's bible entities with no ref (below the casting
+    threshold: background, unless a detour scene features one); detours: the chapter's bible detours, the only ones a
+    scene may show — None for a bible built before detours were listed (no check then)."""
+    if not bible:
+        return {}
+    entities = bible.get('entities', {})
+    carded = {e['key'] for name, info in refs.items()
+              if (e := entities.get(info.get('bible_key') or '') or find_entity(bible, name))}
+    detours = None if 'detours' not in bible else [
+        d for d in bible['detours'] if chapter is None or d.get('chapter') == chapter]
+
+    def names(keys: list[str]) -> list[str]:
+        return [entities[k]['ref_name'] for k in keys if k in entities]
+
+    episodics = [{'ref_name': e['ref_name'], 'kind': kind(e), 'aliases': e.get('aliases', [])[:ALIASES],
+                  'role': e.get('role', ''),
+                  'detours': [d['id'] for d in detours or [] if e['key'] in (*d['where'], *d['who'])]}
+                 for e in entities.values()
+                 if e['key'] not in carded and (chapter is None or chapter in e.get('chapters', []))]
+    return {'episodics': episodics,
+            'detours': None if detours is None else [{'id': d['id'], 'what': d['what'], 'where': names(d['where']),
+                                                      'who': names(d['who'])} for d in detours]}
+
+
+def requested_casting(episodes: dict, bible: dict | None, refs: dict) -> dict[str, dict]:
+    """The blank cards a plan needs before its scenes can be written: each scene's cast_requests and each place it
+    is set in, when no ref resolves the name. A name the bible knows takes its entity's ref_name, type and key; one it
+    does not keeps the plan's type and source quote. → {ref_name: card}."""
+    cards = {}
+    for ep in episodes.get('episodes', []):
+        for scene in ep.get('scenes', []):
+            at = f"ep{ep.get('episode_id')}/s{scene.get('scene_local_id')}"
+            places = [{'name': p} for p in [scene.get('location'), *(scene.get('environment') or {}).get('places', [])]]
+            for req in [*scene.get('cast_requests', []), *places]:
+                name = (req.get('name') or '').strip()
+                if not name or resolve(name, refs) or resolve(area_of(name), refs):
+                    continue
+                e = find_entity(bible, name)
+                card = cards.setdefault(e['ref_name'] if e else name, {
+                    'name': e['ref_name'] if e else name, 'type': e['type'] if e else req.get('type', ''),
+                    'bible_key': e['key'] if e else '', 'needs_cast': True, 'requested_by': []})
+                if not e and req.get('quote') and 'source_quote' not in card:
+                    card |= {'source_quote': req['quote'], 'chapter': ep.get('chapter_id', '')}
+                card['requested_by'] += [at] if at not in card['requested_by'] else []
+    return cards
+
+
+def story_block(scope: dict) -> str:
+    """The plan's EPISODICS and BIBLE DETOURS blocks, '' without a scope."""
+    out = []
+    if scope.get('episodics'):
+        out.append("EPISODICS — people, places and things of this chapter with NO reference card. One may be seen in "
+                   "the background (a role word in name fields, never its ref_name). Only a scene built on a bible "
+                   "detour may feature one: set in its place, or with its person acting. List every one a scene "
+                   "features in its cast_requests: the screenplay stops for them to be cast.\n"
+                   + json.dumps(scope['episodics'], ensure_ascii=False, indent=1))
+    if scope.get('detours') is not None:
+        out.append("BIBLE DETOURS — the only flashbacks, foresights and visions a scene may show. A detour scene "
+                   "names its detour's id in detour_id, is set in its `where` and shows its `who`; a memory the "
+                   "list lacks stays in the present scene, as voiceover.\n"
+                   + json.dumps(scope['detours'], ensure_ascii=False, indent=1))
+    return '\n\n'.join(out)
+
+
 def visible(refs: dict) -> dict:
     """The refs in the chapter's scope."""
     return {n: i for n, i in refs.items() if i.get('in_chapter') is not False}

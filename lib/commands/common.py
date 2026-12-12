@@ -6,6 +6,7 @@ from lib.llm.debug import LogDebugLLM
 from lib.llm.gemini import GeminiLLM
 from lib.llm.manual import ManualLLM
 from lib.llm.openrouter import OpenRouterLLM
+from lib.llm.text_models import sees_images
 from lib.llm.text_only import make_text_llm
 
 logger = logging.getLogger(__name__)
@@ -45,6 +46,15 @@ def _make_backend(llm_type: str, project, system_prompt: str = ""):
             image_model=project.image_model,
             system_prompt=system_prompt,
         )
+
+
+def _make_anchor_llm(llm_type: str, project, vision_llm, system_prompt: str = ""):
+    """Anchors are read from the truth images: by the text model, unless OpenRouter lists it without image input;
+    then by the vision judge."""
+    if llm_type in ("gemini", "debug", "manual") or sees_images(project.text_model):
+        return _make_llm(llm_type, project, system_prompt=system_prompt)
+    logger.info(f"  👁️  {project.text_model} takes no images: anchors are read by {vision_llm.text_model}")
+    return vision_llm
 
 
 def _make_vision_llm(llm_type: str, project, system_prompt: str = "", model: str = "",

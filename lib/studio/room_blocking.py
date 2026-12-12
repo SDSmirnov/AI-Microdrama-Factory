@@ -24,8 +24,9 @@ from lib.studio.positions import (
     IN_VEHICLE, Pose, _footprint, location_anchors, match_anchor, panel_place, terrain, names_person, prop_holder, resolve, holder_of, screen_viewer, solids, worn_by,
     BODY_WORDS, _name_ref,
 )
-from lib.studio.room_geometry import (CAMERA_HEIGHT_M, LEVEL_M, WALL_INSET_M, WALL_NAMES, camera_z_scale_m,
-                                     entrance_floor_m, resolve_room_height_m, underfoot_m, up_a_level)
+from lib.studio.room_geometry import (CAMERA_HEIGHT_M, LANDMARK_GAP_M, LEVEL_M, WALL_INSET_M, WALL_NAMES,
+                                     camera_z_scale_m, entrance_floor_m, nearest_landmark, resolve_room_height_m,
+                                     underfoot_m, up_a_level)
 from lib.studio.room_models import (FLOOR_STANDING, WALKABLE_CATEGORIES, classify_object, is_sloped, srgb_hex_to_linear,
                                     walkable_floor_m)
 from lib.studio.room_sketch import _cut, build_sketch_spec
@@ -119,6 +120,7 @@ class RoomBlocking:
     asked: str = ''  # the requested view `turned` left: the panel's stored view is already the turned one
     insert: str = ''  # what `screen` is: '' a screen device, 'prop' an object insert, 'worn' an object on the body
     pov: str = ''  # a point of view past the subject's shoulder: what the lens looks at beyond them
+    carried: tuple = ()  # ((prop, zone id, label), ...) lost-and-found props on a zone: boxes in the sketch
 
     def __hash__(self):
         return hash((self.location, self.suffix, self.camera, tuple(self.poses.items()), self.aspect, self.hidden,
@@ -1084,7 +1086,9 @@ def with_doors(anchors: dict, states: dict[str, str]) -> dict:
                                    for o in anchors.get('objects') or []]}
 
 
-_RESTING = re.compile(r'\b(?:lies|lying|rests?|resting|scattered|spread|fallen|dropped|heaped|pooled|flat on|on(?:to)? \[)',
+# parked, abandoned, wrecked: a car or bike left at a place (lost_found carries it on)
+_RESTING = re.compile(r'\b(?:lies|lying|rests?|resting|scattered|spread|fallen|dropped|heaped|pooled|flat on|parked|'
+                      r'abandoned|wrecked|overturned|crashed|on(?:to)? \[)',
                       re.I)
 
 
@@ -1109,21 +1113,95 @@ def _floor_point(b: 'RoomBlocking', anchor: str) -> tuple[float, float, float]:
     return float(item.get('x', 0.5)) * w, float(item.get('y', 0.5)) * d, 0.0
 
 
-def _far(b: 'RoomBlocking', anchor: str) -> bool:
+def _far(b: 'RoomBlocking', anchor: str, point: tuple | None = None) -> bool:
     """A close shot cannot show what rests past _DEPTH_BANDS' far edge from its lens (Amontillado S4P7/P8: the bottle
     15 m back in a CU's bokeh, referenced, was drawn at Montresor's face)."""
-    return b.scale in ('CU', 'ECU', 'MCU') and math.dist(b.camera.position, _floor_point(b, anchor)) > _DEPTH_BANDS[1]
+    return b.scale in ('CU', 'ECU', 'MCU') and math.dist(b.camera.position,
+                                                         point or _floor_point(b, anchor)) > _DEPTH_BANDS[1]
+
+
+CARRIED = 'lost_and_found'  # marks a state prop or actor lost_found.dress put into the panel
+PINNED = 'pinned'  # an actor's fixed spot from lost_found.dress: {x, y, facing_deg, face_down}
+SPOT = 'spot'  # a carried prop's sketch spot from lost_found.dress, {x, y, yaw}: one for all its panels
+_CLEAR_M = {'lying': 1.1}  # a person's clearance from a carried thing's box; a lying body is long
+_CLEAR_UPRIGHT_M = 0.5
+_SPOT_STEP_M, _SPOT_REACH_M, _SPOT_BEARINGS = 0.5, 15.0, 16
+
+
+def carried_label(name: str, lookup) -> str:
+    """A carried thing's sketch label: the sketch sizes it by kind (a Vehicle ref: a car's box)."""
+    return name.replace('-', ' ') + (' vehicle' if (lookup(name) or {}).get('type') == 'Vehicle' else '')
+
+
+def _carried(panel: dict, anchors: dict, lookup) -> tuple:
+    """((prop, zone, label, spot | None), ...): the lost-and-found props lying on a zone. One on furniture would sit
+    inside its box: the block's line alone places it."""
+    zones = {z.get('id') for z in anchors.get('zones', [])}
+    marked = {p['name']: p.get(SPOT) for p in (panel.get('state') or {}).get('props') or [] if p.get(CARRIED)}
+    return tuple((n, a, carried_label(n, lookup), marked[n])
+                 for n, a in resting_props(panel.get('state') or {}, anchors) if n in marked and a in zones)
+
+
+def carried_box(label: str) -> tuple[float, float] | None:
+    """(width, depth) in metres the sketch gives a thing of this label; None when it draws none (a bottle)."""
+    probe = {'id': 'probe', 'label': label, 'x': 0.5, 'y': 0.5, 'z': 0.0, 'width_x': 0, 'depth_y': 0}
+    objects = build_sketch_spec({'room_m': [100, 100], 'objects': [probe], 'zones': []}, [], {})['objects']
+    return tuple(objects[0]['size_m'][:2]) if objects else None
+
+
+def clear_spot(anchors: dict, zone: str, label: str, crowds: list[dict[str, Pose]]) -> dict | None:
+    """{x, y, yaw} nearest the zone where the thing's box, unturned or turned 90°, clears everyone the crowds place
+    (each of the panels it lies in: one spot, or it would jump between shots) and fits the place. Sniper S4P4: the
+    armoured car carried to the barber corner was drawn over the body and the man kneeling at it. None: no box, or no
+    room for one."""
+    if not (box := carried_box(label)) or not (item := next((z for z in anchors.get('zones', []) if z.get('id') == zone),
+                                                             None)):
+        return None
+    w, d = anchors['room_m']
+    zx, zy = float(item.get('x', 0.5)) * w, float(item.get('y', 0.5)) * d
+    people = [(p.x * w, p.y * d, _CLEAR_M.get(p.posture, _CLEAR_UPRIGHT_M)) for poses in crowds for p in poses.values()]
+    for step in range(int(_SPOT_REACH_M / _SPOT_STEP_M) + 1):
+        r = step * _SPOT_STEP_M
+        for k in range(_SPOT_BEARINGS if r else 1):
+            cx, cy = zx + r * math.cos(2 * math.pi * k / _SPOT_BEARINGS), zy + r * math.sin(2 * math.pi * k / _SPOT_BEARINGS)
+            for yaw, (hw, hd) in ((0, (box[0] / 2, box[1] / 2)), (90, (box[1] / 2, box[0] / 2))):
+                if (hw <= cx <= w - hw and hd <= cy <= d - hd and all(
+                        math.hypot(max(abs(px - cx) - hw, 0), max(abs(py - cy) - hd, 0)) > reach for px, py, reach in people)):
+                    return {'x': round(cx / w, 4), 'y': round(cy / d, 4), 'yaw': yaw}
+    return None
+
+
+def prop_seen(b: 'RoomBlocking', anchor: str, spot: dict | None = None) -> float | None:
+    """The frame u of a prop lying at this anchor (or its carried spot), or None when the shot cannot show it."""
+    point = (spot['x'] * b.room_m[0], spot['y'] * b.room_m[1], 0.0) if spot else _floor_point(b, anchor)
+    u, v, z = project(b.camera, point)
+    return u if z > 0 and 0 <= u <= 1 and 0 <= v <= 1 and not _far(b, anchor, point) else None
+
+
+def landmark_clause(b: 'RoomBlocking', x_m: float, y_m: float, anchor: str | None = None) -> str:
+    """Outdoors, the visible landmark a spot is told by (a zone is open ground): ', 3 m from [barber-pole]'."""
+    if b.suffix not in _OUTDOOR_VIEW_SUFFIXES or not (near := nearest_landmark(b.anchors, x_m, y_m, b.room_m)):
+        return ''
+    mark, gap = near
+    return '' if mark == anchor or gap > LANDMARK_GAP_M else f', by [{mark}]' if gap < 1 else f', {gap:.0f} m from [{mark}]'
+
+
+def _anchor_m(b: 'RoomBlocking', anchor: str) -> tuple[float, float] | None:
+    a = next((a for k in ('objects', 'zones') for a in b.anchors.get(k, []) if a.get('id') == anchor), None)
+    return (float(a.get('x', 0.5)) * b.room_m[0], float(a.get('y', 0.5)) * b.room_m[1]) if a else None
 
 
 def prop_lines(b: 'RoomBlocking') -> list[str]:
-    lines, acts = [], dict(b.prop_actions)
+    lines, acts, spots = [], dict(b.prop_actions), {n: s for n, _, _, s in b.carried if s}
     for name, anchor in b.props:
         if name in b.low_props:  # dropped from the refs too: one instruction, not both
             continue
-        u, v, z = project(b.camera, _floor_point(b, anchor))
-        if z > 0 and 0 <= u <= 1 and 0 <= v <= 1 and not _far(b, anchor):
+        if (u := prop_seen(b, anchor, spots.get(name))) is not None:
             doing = f'; meanwhile: {act}' if (act := acts.pop(name, None)) else ''
-            lines.append(f"- {name}: lies at [{anchor}], {'frame-left' if u < 0.5 else 'frame-right'}, in frame: "
+            at = f"by [{anchor}], clear of everyone there" if name in spots else f"at [{anchor}]"
+            spot = (spots[name]['x'] * b.room_m[0], spots[name]['y'] * b.room_m[1]) if name in spots else _anchor_m(b, anchor)
+            at += landmark_clause(b, *spot, anchor) if spot else ''
+            lines.append(f"- {name}: lies {at}, {'frame-left' if u < 0.5 else 'frame-right'}, in frame: "
                          f"draw it{doing}.")
     return lines + [f"- {name}: rests below this {b.scale}'s bottom edge: do not draw it, and do not raise it into the "
                     "frame." for name in b.low_props] + [f'- {name}, in frame, meanwhile: {act}.' for name, act in acts.items()]
@@ -1221,7 +1299,9 @@ def panel_blocking(panel: dict, scene: dict | None, lookup, aspect: str = '9:16'
         return None
     anchors = with_doors(anchors, doors := door_states(panel, anchors))
     actors = panel.get('state', {}).get('actors', [])
-    poses = resolve(panel, anchors)
+    poses = resolve(panel, anchors) | {  # a body lies where it fell (lost_found.dress), not beside whom the text names
+        a['name']: Pose(p['x'], p['y'], p['facing_deg'], 'lying', None, 'pinned', face_down=p.get('face_down', False))
+        for a in panel.get('state', {}).get('actors', []) if (p := a.get(PINNED))}
     unplaced = tuple(a['name'] for a in actors if a.get('name') in poses
                      and outsized(lookup(a.get('visual_ref') or '') or lookup(a['name'])))
     poses = {n: p for n, p in poses.items() if n not in unplaced}
@@ -1340,7 +1420,7 @@ def panel_blocking(panel: dict, scene: dict | None, lookup, aspect: str = '9:16'
                                       for a in p.get('state', {}).get('actors', []) if (n := a.get('name'))} | set(poses))),
                         framed=drawn, unseen=hide, asked=own, insert=_insert_kind(panel, *screen) if screen else '',
                         pov=f"{who} → {pov[1]}" if pov and _pov_camera(shot[0], poses[who], pov, room_m) else '',
-                        **_parallel_actions(panel, camera, poses, drawn, anchors, room_h))
+                        carried=_carried(panel, anchors, lookup), **_parallel_actions(panel, camera, poses, drawn, anchors, room_h))
 
 
 def _parallel_actions(panel: dict, camera: Camera, poses: dict[str, Pose], drawn: frozenset, anchors: dict,
@@ -1490,7 +1570,8 @@ def actor_lines(b: RoomBlocking, with_sketch: bool = False, colors: dict[str, st
     for name, pose in b.poses.items():
         feet = b.scale == 'FEET'
         text, visible, head_on, head = _framing(b, pose)
-        where = f"{_stance(pose)}{f', at [{pose.anchor}]' if pose.anchor else ''}"
+        where = (f"{_stance(pose)}{f', at [{pose.anchor}]' if pose.anchor else ''}"
+                 f"{landmark_clause(b, *pose.metres(b.room_m), pose.anchor)}")
         if name in b.hidden:
             lines.append(f'- {name} ({where}): out of frame in this shot — do not draw this person.')
             continue
@@ -1868,7 +1949,7 @@ def world_disposition(b: RoomBlocking, actors: list[dict]) -> str:
         else:
             near = min(((math.hypot(px - x, py - y), i) for i, px, py in places), default=None)
             where = f' near [{near[1]}]' if near else ''
-        clauses = [f'{name} {_stance(pose)}{where}']
+        clauses = [f'{name} {_stance(pose)}{where}{landmark_clause(b, x, y, pose.anchor)}']
         gazed = gaze_target(name, b.poses, b.room_m) if pose.looks_at is not None else None
         person = next(((math.hypot(px - x, py - y), n) for n, px, py in others if n == gazed), None) or (
             None if pose.looks_at == '' else ahead(others))  # whom they look at; a stated gaze at no one: no one
@@ -2003,7 +2084,14 @@ def sketch_width(b: RoomBlocking) -> float:
 
 def sketch_spec(b: RoomBlocking, max_px: int = 1024) -> dict:
     """One-view sketch spec (render3d.shapes.room_scenes): the room's objects, this panel's camera and a mannequin per actor."""
-    spec = build_sketch_spec(b.anchors, [], {}, outdoor=b.suffix in _OUTDOOR_VIEW_SUFFIXES)
+    zones = {z.get('id'): z for z in b.anchors.get('zones', [])}
+    lost = [{'id': f"lost-{re.sub(r'[^a-z0-9]+', '-', name.lower())}", 'label': label, 'z': 0.0, 'width_x': 0,
+             'depth_y': 0,  # sized by its kind
+             **({'x': spot['x'], 'y': spot['y'], 'facing_degrees_y': spot['yaw']} if spot
+                else {'x': zones[zone].get('x', 0.5), 'y': zones[zone].get('y', 0.5)})}
+            for name, zone, label, spot in b.carried]
+    spec = build_sketch_spec({**b.anchors, 'objects': [*b.anchors.get('objects', []), *lost]} if lost else b.anchors,
+                             [], {}, outdoor=b.suffix in _OUTDOOR_VIEW_SUFFIXES)
     cam = b.camera
     fx, fy = cam.target[0] - cam.position[0], cam.target[1] - cam.position[1]
     n = math.hypot(fx, fy) or 1.0

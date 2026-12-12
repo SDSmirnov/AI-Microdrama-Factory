@@ -9,7 +9,7 @@ from lib.commands.common import _make_llm
 from lib.core.project import load_project
 from lib.core.prompts import resolve_style_file
 from lib.core.state import ProjectState
-from lib.core.utils import atomic_write, ref_jsons
+from lib.core.utils import REQUESTED_DIR, atomic_write, ref_jsons, safe_name
 from lib.studio.archivist import load_bible
 from lib.studio.artist import export_image_prompt, load_character_refs
 from lib.studio.screenwriter import cast
@@ -32,6 +32,24 @@ def _require_anchors(project, args) -> None:
         logger.error(f"❌ No anchor_points for {missing}. Run room-views, "
                      "or pass --allow-missing-anchors to write those scenes without blocking.")
         sys.exit(2)
+
+
+NEEDS_CASTING = 3  # an exit code of its own: make runs cast-requested, then resumes the screenplay
+
+
+def _cast_gate(project, bible):
+    """After the plan: a blank card in ref_thriller/.requested/ for each person or place it features with no ref, then
+    exit NEEDS_CASTING. A resumed run reads the same plan; a name cast since then no longer stops it."""
+    def gate(episodes: dict) -> None:
+        if not (cards := cast.requested_casting(episodes, bible, project.character_info)):
+            return
+        folder = project.ref_dir / REQUESTED_DIR
+        folder.mkdir(parents=True, exist_ok=True)
+        for name, card in cards.items():
+            atomic_write(folder / f"{safe_name(name)}.json", json.dumps(card, indent=2, ensure_ascii=False))
+        logger.error(f"❌ Needs casting: {', '.join(cards)}. Run `make cast-requested`, then `screenplay RESUME=1`.")
+        sys.exit(NEEDS_CASTING)
+    return gate
 
 
 def _read_metadata(meta_path: Path) -> dict:
@@ -77,7 +95,8 @@ def cmd_screenplay(args):
     text = Path(args.novel).read_text(encoding='utf-8')
     sha = hashlib.sha256(text.encode('utf-8')).hexdigest()
     bible = load_bible(project.bible_dir)
-    cast.annotate(project.character_info, bible, cast.chapter_of(bible, Path(args.novel).stem, sha))
+    chapter = cast.chapter_of(bible, Path(args.novel).stem, sha)
+    cast.annotate(project.character_info, bible, chapter)
     state = ProjectState.load(project.state_path())
     state.bind_source(sha)
     data = analyze_scenes_master(
@@ -88,6 +107,8 @@ def cmd_screenplay(args):
         resume=resume,
         episodes_only=episodes_only,
         review_script=not getattr(args, 'no_review', False),
+        scope=cast.story_scope(bible, chapter, project.character_info),
+        gate=_cast_gate(project, bible),
     )
     if episodes_only:
         return
@@ -337,16 +358,27 @@ def cmd_split_book(args):
 
 
 def cmd_positions(args):
+    from lib.studio import lost_found
     from lib.studio.artist.render_utils import _load_scenes
     from lib.studio.room_blocking import annotate, outsized
 
     project, _, config = load_project(style=args.style)
     load_character_refs(project)
-    scenes = _load_scenes(project)
+    story = scenes = _load_scenes(project)
     if args.scene != 'all':
         scenes = [s for s in scenes if str(s.get('scene_id')) == args.scene]
     stats = annotate(scenes, project.character_info.get, config['image_generation'].get('aspect_ratio', '9:16'),
                      project.character_info)
+    # after annotate: a body's spot is its fresh pos. The whole story: a scene filter cuts no record
+    found = lost_found.collect(story, project.character_info.get)
+    lost_found.write(project.ref_dir, found)  # a side file renders read, not the metadata: written without --write
+    logger.info(f"🧳 Lost and found: {sum(map(len, found.values()))} record(s) at {len(found)} place(s) in "
+                f"{project.ref_dir / lost_found.FOLDER}")
+    for place, recs in found.items():
+        for r in recs:
+            at = f"[{r['anchor']}]" if r['kind'] == 'prop' else f"({r['x']}, {r['y']})"
+            logger.info(f"  🧳 {place}: {r['kind']} {r['ref']} at {at} from {lost_found.label(r['dropped_at'])} "
+                        f"to {lost_found.label(r['picked_at'])}")
     for scene in scenes:
         for panel in scene.get('panels', []):
             for a in panel.get('state', {}).get('actors', []):
@@ -375,6 +407,7 @@ def cmd_positions(args):
         path.with_name('animation_metadata_before_positions.json').write_text(path.read_text(encoding='utf-8'), encoding='utf-8')
         atomic_write(path, json.dumps(data, ensure_ascii=False, indent=2))
         logger.info(f"💾 Positions and cameras written to {path} (backup: animation_metadata_before_positions.json)")
+
 
 
 def register(sub):

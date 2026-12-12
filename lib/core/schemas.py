@@ -105,6 +105,24 @@ SCREENPLAY_SCHEMA = {
                                     "enum": ["none", *DETOURS],
                                     "description": "none for the story's present. flashback (an earlier time), foresight (a future: premonition, prophecy, plan played out) or vision (dream, fantasy, hallucination) for a scene that leaves it, in its own place and looks. The scene after a detour continues from the last present scene."
                                 },
+                                "detour_id": {
+                                    "type": "string",
+                                    "description": "A detour scene: the id of the BIBLE DETOURS entry it shows. '' for the story's present."
+                                },
+                                "cast_requests": {
+                                    "type": "array",
+                                    "description": "Who and what this scene features that has no reference card: an EPISODICS entry it is set in or that acts in it, or one the text names that neither list has. Empty when everything it features has a card.",
+                                    "items": {
+                                        "type": "object",
+                                        "properties": {
+                                            "name": {"type": "string", "description": "The EPISODICS ref_name; for one not listed, a kebab-case name in Latin letters ('Okinawa-Coast')."},
+                                            "type": {"type": "string", "enum": ["Character", "Room", "Outdoor", "Vehicle", "Object"]},
+                                            "quote": {"type": "string", "description": "The source sentence that shows it, verbatim."}
+                                        },
+                                        "required": ["name", "type", "quote"],
+                                        "additionalProperties": False
+                                    }
+                                },
                                 "setting": {
                                     "type": "string",
                                     "description": "This scene's world when it differs from the book's setting: era or year, place, technology, dress, rules of reality (e.g. 'Scottish Highlands, 1792: swords and flintlocks, plaid, no electric light'). '' for the book's own setting."

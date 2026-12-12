@@ -82,7 +82,7 @@ class TextOnlyLLM(BaseLLM):
         for attempt in range(1, JSON_ATTEMPTS + 1):
             reply = self._ask(prompt + feedback, self.system_prompt, schema, json_mode=True)
             try:
-                result = parse_json(reply)
+                result = parse_json(reply, schema)
             except json.JSONDecodeError:
                 if attempt == JSON_ATTEMPTS:
                     raise

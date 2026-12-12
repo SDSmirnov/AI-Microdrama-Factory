@@ -14,7 +14,7 @@ from typing import Optional
 import requests
 import xai_sdk
 
-from lib.animation.base import BaseAnimator, clip_path_for_panel, log_take, save_prompt
+from lib.animation.base import BaseAnimator, clip_path_for_panel, log_take, qa_failed, save_prompt
 from lib.animation.capabilities import caps_for
 from lib.animation.prompt_builder import build_video_prompt
 from lib.core.utils import atomic_write
@@ -154,6 +154,7 @@ class GrokAnimator(BaseAnimator):
         out_dir: Path,
         scene_filter: int = None,
         panel_filter: int = None,
+        force: bool = False,
     ):
         """
         Batch-animate all panels from animation_metadata.json.
@@ -186,6 +187,8 @@ class GrokAnimator(BaseAnimator):
 
                 if not img_path.exists():
                     logger.warning(f"⚠️  Image not found: {img_path}, skipping")
+                    continue
+                if qa_failed(img_path, force):
                     continue
 
                 tasks.append(self._task(panel, img_path, out_path))

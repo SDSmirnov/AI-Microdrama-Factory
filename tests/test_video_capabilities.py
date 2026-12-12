@@ -41,9 +41,9 @@ class ModelTableTests(unittest.TestCase):
         self.assertFalse(c.supports_input_references)
         self.assertTrue(c.supports_frame_images)
 
-    def test_seedance_and_wan_take_a_last_frame(self):
+    def test_seedance_wan_and_happywan_take_a_last_frame(self):
         with_last = [c.slug for c in MODELS.values() if c.supports_last_frame]
-        self.assertEqual(with_last, ["bytedance/seedance-2.0", "alibaba/wan-3.0"])
+        self.assertEqual(with_last, ["bytedance/seedance-2.0", "alibaba/wan-3.0", "alibaba/happywan"])
 
     def test_bare_id_resolves(self):
         self.assertEqual(caps_for("grok-imagine-video-1.5").slug,
@@ -192,6 +192,24 @@ class AnimatorClampTests(unittest.TestCase):
     def test_garbage_duration_falls_back(self):
         from lib.animation.grok_openrouter import _clamp_duration
         self.assertEqual(_clamp_duration("not-a-number"), 6)
+
+
+
+class HappywanTests(unittest.TestCase):
+    """Oldie, 2026-12-11: 87 happywan takes logged est_cost_usd null; the bill was $0.05/s at 480p."""
+
+    def test_priced_as_billed(self):
+        from lib.animation.base import _clip_cost
+        self.assertEqual((_clip_cost('alibaba/happywan', 5, '480p', 3), _clip_cost('alibaba/happywan', 8, '480p', 1)),
+                         (0.25, 0.4))
+
+    def test_unpublished_resolution_stays_unpriced(self):
+        from lib.animation.base import _clip_cost
+        self.assertIsNone(_clip_cost('alibaba/happywan', 5, '720p', 1))
+
+    def test_its_own_envelope_not_the_fallback(self):
+        caps = caps_for('alibaba/happywan')
+        self.assertEqual((caps.max_seconds, caps.supports_last_frame), (45, True))
 
 
 if __name__ == "__main__":

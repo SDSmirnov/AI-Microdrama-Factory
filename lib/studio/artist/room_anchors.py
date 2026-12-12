@@ -11,7 +11,7 @@ from lib.core.utils import rooftop, safe_name
 from lib.llm.base import BaseLLM
 from lib.studio import vehicle_templates
 from lib.studio.artist.catalog import load_character_refs
-from lib.studio.room_geometry import level_check
+from lib.studio.room_geometry import LANDMARKS, landmark_issues, level_check
 
 logger = logging.getLogger(__name__)
 
@@ -153,7 +153,7 @@ _AERIAL_NOTE = (
     "its height over the street.\n")
 
 
-def _generate_outdoor_anchors(ref: dict, llm: BaseLLM, png_path=None, png_path_reverse=None) -> dict:
+def _generate_outdoor_anchors(ref: dict, llm: BaseLLM, png_path=None, png_path_reverse=None, extra: str = '') -> dict:
     """Call LLM to derive anchor_points from a View-Primary outdoor ref.
 
     Uses rendered PNGs (multimodal) when available; falls back to visual_desc text only.
@@ -221,8 +221,10 @@ def _generate_outdoor_anchors(ref: dict, llm: BaseLLM, png_path=None, png_path_r
         f"section (driveway, lawn, gates) — at their real distance from the station, not only what View-Primary shows.\n"
         f"3. Map every significant landmark (benches, lampposts, gates, trees, walls, paths, corners) "
         f"   as a named object anchor. Use kebab-case ids (e.g. 'right-lamppost', 'iron-gate'). "
-        f"   Include 'notes' for landmarks with a clear left/right orientation.\n"
-        f"4. Define named zones (functional areas: entrance zone, path center, far background, etc.). "
+        f"   Include 'notes' for landmarks with a clear left/right orientation. Give every object its height_m. "
+        f"   A row of facades is one object per building, each labelled with its own trait. {LANDMARKS}\n"
+        f"4. Define named zones (functional areas: entrance zone, path center, far background, etc.), each by the "
+        f"   landmark it lies at, its id naming that landmark (e.g. 'red-pillar-box-corner'). "
         f"   A person in a hint is named by role or name only, never by looks or clothes: the character refs own them. "
         f"   For each zone write TWO hint strings:\n"
         f"   a) visual_disposition_hint — View-Primary (canonical axis, camera facing primary direction). "
@@ -237,6 +239,7 @@ def _generate_outdoor_anchors(ref: dict, llm: BaseLLM, png_path=None, png_path_r
         f"5. Add an axes string that a downstream LLM can paste into a scene prompt.\n"
         f"6. NOTE for downstream use: in View-Opposite perspective x_mirrored = 1 - x "
         f"   (180° turn — left and right swap). State this in the axes string.\n\n"
+        f"{extra}"
         f"Return compact JSON only."
     )
     try:
@@ -325,9 +328,17 @@ def run_room_anchors(project: Project, llm: BaseLLM, room_filter: set[str] | Non
     for name, info in targets:
         logger.info(f"  🔍 {name} ...")
         png_path = project.character_images.get(name)
+        landmarks = []
         if info.get('type') == 'Outdoor':
             png_reverse = _current_image(project, name.replace('-View-Primary', '-View-Opposite'))
             anchors = _generate_outdoor_anchors(info, llm, png_path=png_path, png_path_reverse=png_reverse)
+            if anchors and not rooftop(name) and (landmarks := landmark_issues(anchors)):
+                retry = _generate_outdoor_anchors(info, llm, png_path=png_path, png_path_reverse=png_reverse, extra=(
+                    f"\nYOUR PREVIOUS ANCHORS:\n{json.dumps(anchors, separators=(',', ':'), ensure_ascii=False)}\n"
+                    "THEY FAILED THESE CHECKS — return them corrected from the images: fix every one, keep everything "
+                    "else unchanged:\n" + ''.join(f"- {i}\n" for i in landmarks)))
+                if retry and len(again := landmark_issues(retry)) < len(landmarks):
+                    anchors, landmarks = retry, again
         else:
             png_reverse = _current_image(project, name.replace('-View-From-Entrance', '-View-To-Entrance'))
             anchors = _generate_room_anchors(info, llm, png_path=png_path, png_path_reverse=png_reverse)
@@ -339,6 +350,12 @@ def run_room_anchors(project: Project, llm: BaseLLM, room_filter: set[str] | Non
         try:
             current = json.loads(json_path.read_text(encoding='utf-8'))
             current['anchor_points'] = anchors
+            if landmarks:  # the image lacks them: re-render View-Primary (its QA checks LANDMARKS), then re-read
+                current['landmark_issues'] = landmarks
+                for issue in landmarks:
+                    logger.warning(f"  ⚠️  {name} landmarks: {issue}")
+            else:
+                current.pop('landmark_issues', None)
             json_path.write_text(json.dumps(current, indent=2, ensure_ascii=False), encoding='utf-8')
             project.character_info[name]['anchor_points'] = anchors
             n_zones = len(anchors.get('zones', []))

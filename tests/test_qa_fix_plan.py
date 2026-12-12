@@ -64,7 +64,8 @@ class UnexplainedScoreTests(unittest.TestCase):
         llm = mock.Mock()
         llm.analyze_image.side_effect = list(answers)
         result = analyze_panel(llm=llm, panel_img=Image.new('RGB', (4, 4)),
-                               panel_meta={'panel_index': 1, 'visual_start': 'v'},
+                               panel_meta={'panel_index': 1, 'visual_start': 'v',  # someone to match
+                                           'state': {'actors': [{'name': 'Alisa', 'in_frame': True}]}},
                                scene_meta={'scene_id': 1, 'panels': []}, ref_catalog={}, scene_id=1, panel_id=1,
                                threshold=8)
         return result, [c.kwargs['prompt'] for c in llm.analyze_image.call_args_list]

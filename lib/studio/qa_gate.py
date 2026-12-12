@@ -209,12 +209,22 @@ def _score(value) -> float:
         return 10.0
 
 
-def unexplained_scores(result: dict, threshold: int) -> list[str]:
-    """Fidelity or character consistency under the pass mark in a verdict that names no defect."""
+def unexplained_scores(result: dict, threshold: int, people: bool = True) -> list[str]:
+    """Fidelity or character consistency under the pass mark in a verdict that names no defect. Without people
+    (`people` False) character consistency has nothing to measure."""
     if not isinstance(result, dict) or result.get('api_error') or result.get('shot_impossible') \
             or result.get('artifacts'):
         return []
-    return [f'{k}={result.get(k)}' for k in ('fidelity', 'character_consistency') if _score(result.get(k)) < threshold]
+    return [f'{k}={result.get(k)}' for k in ('fidelity', 'character_consistency')[:2 if people else 1]
+            if _score(result.get(k)) < threshold]
+
+
+# An atmospheric panel (CRAB 8.1-8.2: surf and breakwaters under a voiceover) has nobody to match and no face or
+# confrontation to count: the judge scored it character_consistency 7, drama 5 and the old 'can score 0' line failed
+# such panels outright. The judge is told so, and neither score gates it.
+NOBODY = ("## NOBODY IN FRAME\nThis panel shows no person: character_consistency is 10, nothing to match. Score "
+          "dramatic_intensity as the scale says; an atmospheric panel is not failed for it. A person in the image is "
+          "an EXTRAS defect.\n")
 
 
 # A negated class ("no missing object") is a pass note, not a defect.
@@ -242,10 +252,11 @@ def critical_artifacts(artifacts: Iterable[str] | None) -> list[str]:
 DRAMA_FLOOR = 5
 
 
-def apply_score_gate(result: dict, threshold: int, floor: int = DRAMA_FLOOR) -> dict:
+def apply_score_gate(result: dict, threshold: int, floor: int = DRAMA_FLOOR, people: bool = True) -> dict:
     """needs_refinement from the scores, not the judge's say-so: the judge passed twelve panels at fidelity 7 under
     threshold 8 and failed one with the same scores and no defect (WWIMF S01E01). A fail the judge backs with a listed
-    artifact (frontal trap, POV violation) stands; critical artifacts are added after this."""
+    artifact (frontal trap, POV violation) stands; critical artifacts are added after this. Without people (NOBODY)
+    only fidelity gates."""
     if not isinstance(result, dict) or result.get('api_error') or result.get('shot_impossible'):
         return result
 
@@ -255,9 +266,8 @@ def apply_score_gate(result: dict, threshold: int, floor: int = DRAMA_FLOOR) -> 
         except (TypeError, ValueError):
             return 10.0
 
-    low = [f'{k}={result.get(k)}' for k, floor in (('fidelity', threshold), ('character_consistency', threshold),
-                                                   ('dramatic_intensity', min(threshold, floor)))
-           if score(k) < floor]
+    gates = (('fidelity', threshold), ('character_consistency', threshold), ('dramatic_intensity', min(threshold, floor)))
+    low = [f'{k}={result.get(k)}' for k, floor in gates[:None if people else 1] if score(k) < floor]
     result['needs_refinement'] = bool(low) or bool(result.get('needs_refinement') and result.get('artifacts'))
     return result
 

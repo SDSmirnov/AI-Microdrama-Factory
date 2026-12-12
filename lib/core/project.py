@@ -14,7 +14,7 @@ logger = logging.getLogger(__name__)
 
 # Room and panel QA judge: fast and cheap enough to run on every attempt. Its effort is medium: one call reports the
 # defects and writes their fix (AI_QA_REASONING_EFFORT: low | medium | high, '' = the model's default).
-QA_JUDGE_MODEL = 'google/gemini-3.8-flash'
+QA_JUDGE_MODEL = os.getenv('AI_QA_MODEL', 'google/gemini-3.8-flash')
 QA_REASONING_EFFORT = os.getenv('AI_QA_REASONING_EFFORT', 'medium').strip().lower()
 
 

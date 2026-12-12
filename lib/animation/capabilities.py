@@ -177,6 +177,21 @@ MODELS: dict[str, VideoModelCaps] = {
         ref_max_seconds=REF_MODE_MAX_SECONDS_OLD,
         per_second={"480p": 0.05, "720p": 0.10, "1080p": 0.20},
         per_image=0.0),
+    # openrouter.ai/alibaba/happywan/llms.txt, read 2026-12-11: 2-45 s, first and last frame, input references (no
+    # count stated). MEASURED 2026-12-11 (Oldie run, 87 takes at 480p): billed exactly $0.05/s, nothing per image;
+    # 720p/1080p prices are not published per resolution, so they stay unpriced. 8 s clips with references came
+    # through; the reference cap above that is unmeasured, so the conservative 10 s.
+    "alibaba/happywan": VideoModelCaps(
+        slug="alibaba/happywan",
+        min_seconds=2, max_seconds=45,
+        resolutions=("480p", "720p", "1080p"),
+        aspect_ratios=("16:9", "4:3", "1:1", "3:4", "9:16", "21:9"),
+        supports_input_references=True,
+        supports_frame_images=True,
+        supports_last_frame=True,
+        ref_max_seconds=REF_MODE_MAX_SECONDS_OLD,
+        per_second={"480p": 0.05},
+        per_image=0.0),
 }
 
 

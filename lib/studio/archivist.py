@@ -38,9 +38,10 @@ from lib.core.schemas import (
     BIBLE_CHUNK_SCHEMA, BIBLE_COMPLEX_SCHEMA, BIBLE_ENRICH_BATCH_SCHEMA, BIBLE_ENRICH_SCHEMA, BIBLE_GLEAN_SCHEMA,
     BIBLE_RESOLVE_SCHEMA, BIBLE_SETUP_BATCH_SCHEMA, BIBLE_TIMELINE_SCHEMA, COMPLEX_KINDS,
 )
+from lib.core.prompts import AGENTS
 from lib.core.utils import CYR_TO_LAT, DETOURS, atomic_write, detour
 from lib.llm.base import BaseLLM, accepted
-from lib.studio.ledger import area_of
+from lib.studio.ledger import PLACE_TYPES, area_of
 
 logger = logging.getLogger(__name__)
 
@@ -261,12 +262,14 @@ _RULES = """RULES
 3. A fact that compares entities belongs to each: "an A the colour of his B" gives the A that colour and the man a B of that colour.
 X, Y, Z, W, A, B stand for whatever the fragment names: rules 2-3 show the form of a fact, never a fact of this text.
 4. quote: the shortest verbatim span of the fragment, in its original language, that the fact rests on. Copy it once and move on: code locates every quote, do not re-check them. explicit=false when the fact is deduced rather than read.
-5. A place is the room or area where action happens, named by function and owner (Detective-Office, Mansion-Living-Room, Mansion-Driveway); a house the text walks through gives one entity per room. Never a camera view. A vehicle people move about inside (an airliner, a ship, a train, a bus) is a Vehicle entity for its outside, and every compartment where action happens is its own Room entity named with the vehicle's ref_name first (Boeing-777-Cockpit, Boeing-777-Business-Cabin, Elektrichka-Carriage); a car's or taxi's seats are the Vehicle itself. Open air or water where people act, or that a vehicle the story shows from outside moves through, is an Outdoor place, open space and the deep sea too (a bathyscaphe over the vents of a trench: Trench-Vent-Field): people flying in suits through a meteor stream to a ship are in an Outdoor place such as Battleship-Approach-Space, not in the ship's rooms they are headed for.
+5. A place is the room or area where action happens, named by function and owner (Detective-Office, Mansion-Living-Room, Mansion-Driveway); a house the text walks through gives one entity per room, and one walkable level is one room: an attic, a loft, a mezzanine, a gallery or a theatre balcony is its own place (Theatre-Hall and Theatre-Balcony; Stairwell and Stairwell-Attic), the stairs between them part of the lower one. Never a camera view. A vehicle people move about inside (an airliner, a ship, a train, a bus) is a Vehicle entity for its outside, and every compartment where action happens is its own Room entity named with the vehicle's ref_name first (Boeing-777-Cockpit, Boeing-777-Business-Cabin, Elektrichka-Carriage); a car's or taxi's seats are the Vehicle itself. Open air or water where people act, or that a vehicle the story shows from outside moves through, is an Outdoor place, open space and the deep sea too (a bathyscaphe over the vents of a trench: Trench-Vent-Field): people flying in suits through a meteor stream to a ship are in an Outdoor place such as Battleship-Approach-Space, not in the ship's rooms they are headed for.
 6. ref_name: Title-Case-Kebab, letters, digits, hyphens. Proper names (people, families, temples, towns, ships) are copied in the text's own script and spelling, in the nominative, never transliterated or translated; code romanizes them. Everything else is English: Торюмон-Рэйден, Хонган-дзи-Ruins, Торюмон-House-Garden. A character by the name the text uses most; a named first-person narrator by that name, never Narrator. A place a named person or family owns starts with that name. Minor figures count (a waiter, a guard), and so does every object a character handles.
-7. Only what a camera could film in this fragment's scenes, a detour included: a memory, a foresight or a vision told as events (a boy running across a courtyard, a messenger reading a decree at a gate) shows its people, places and objects like any scene. Not an entity: a place only named (a province, a far-off city), a being only mentioned or prayed to, the sky or weather as a backdrop (a sky or space people move through is a place, rule 5), an abstraction, an illustration marker such as [Картинка: …].
+7. Only what a camera could film in this fragment's scenes, a detour included: a memory, a foresight or a vision told as events (a boy running across a courtyard, a messenger reading a decree at a gate) shows its people, places and objects like any scene. The place a detour is set in is a place entity even when it is named once (a memory of years on a coast: that coast). Not an entity: a place only named outside a detour (a province, a far-off city), a being only mentioned or prayed to, the sky or weather as a backdrop (a sky or space people move through is a place, rule 5), an abstraction, an illustration marker such as [Картинка: …].
 8. No fact the text neither states nor implies.
 9. Report only what is there: leave out any kind the fragment says nothing about. Never write a fact such as "none", "not described" or "no details given", and never repeat a fact. Each thing once: never list synonyms, alternatives or numbered variants of one item. An entity with nothing visual still gets its names and role, with an empty facts list."""
 
+
+_RULES += f"\n10. type: {AGENTS}"
 
 _SETUP_NOTE = """This fragment is NOT story text: it is the production consultant's setup note for chapter {chapter} — room sizes, distances, required objects and their places, the state of things before a scene. Extract its facts the same way (explicit=false: they are planned, not narrated); leave every time field empty. Its staging (who stands, sits, walks or does what) is no fact: only things, sizes, places and what someone wears or carries."""
 
@@ -301,8 +304,8 @@ List every character, room, vehicle, outdoor place and object fragment {c.id} sh
 {setup}{_world_block(c.world, _WORLD_READ)}{_guide_block(c.guide)}
 {_RULES}
 
-TIME: cues = verbatim phrases that place the fragment in story time ("на следующее утро", "через неделю", "двадцать лет назад", a date, a weekday); label = when this is relative to the story so far ("same evening", "a week later", "flashback: childhood"); season, month, time_of_day, weather as stated or clearly implied, else empty; detour = flashback / foresight / vision when the whole fragment is one (an earlier time; a future — a premonition, prophecy, a war to come; a dream, fantasy, hallucination), else none; setting = the fragment's world when it is not the book's own (era or year, place, technology, dress, rules of reality), else empty.
-DETOURS: every passage inside the fragment shown as events outside the story's present, one entry each in reading order: kind (flashback, foresight, vision), starts_at and ends_at = its verbatim first and last words, then its own time cues, fields and setting. A passing reference to another time ("he had been a soldier", "he would die young") is no detour. [] when there is none or the whole fragment is one.
+TIME: cues = verbatim phrases that place the fragment in story time ("на следующее утро", "через неделю", "двадцать лет назад", a date, a weekday); label = when this is relative to the story so far ("same evening", "a week later", "flashback: childhood"); season, month, time_of_day, weather as stated or clearly implied (a carnival in Venice is February: winter, early dark; a harvest is autumn), else empty; detour = flashback / foresight / vision when the whole fragment is one (an earlier time; a future — a premonition, prophecy, a war to come; a dream, fantasy, hallucination), else none; setting = the fragment's world when it is not the book's own (era or year, place, technology, dress, rules of reality), else empty.
+DETOURS: every passage inside the fragment shown as events outside the story's present, one entry each in reading order: kind (flashback, foresight, vision), starts_at and ends_at = its verbatim first and last words, then its own time cues, fields and setting. A passing reference to another time ("he had been a soldier", "he would die young") is no detour; a recalled scene given in images is one, however short ("he remembered the years on the coast, the narrow cold eyes of his teacher": a place, a person, a look). [] when there is none or the whole fragment is one.
 
 <FRAGMENT id="{c.id}">
 {c.text}
@@ -587,12 +590,25 @@ def _timeline(chunks: list[Chunk], extracted: dict, llm: BaseLLM, cache: Path, f
             assign.setdefault(sid, prev)  # an unplaced detour stays in its fragment's time
     if gaps:
         logger.warning(f"  ⚠️  timeline: {gaps} chunk(s) without a period → previous chunk's period")
+    _times_of_day(periods, assign, chunks, extracted)
     first_read = {}
     for i, uid in enumerate(u for c in chunks for u in _units(c, extracted)):
         first_read.setdefault(assign[uid], i)
     used = sorted((p for p in periods.values() if p['id'] in first_read),
                   key=lambda p: (p['order'], first_read[p['id']]))
     return used, assign
+
+
+def _times_of_day(periods: dict[str, dict], assign: dict[str, str], chunks: list[Chunk], extracted: dict) -> None:
+    """Each period's time_of_day, from its fragments' own: the one they agree on, else ''. Worked out in code, not
+    asked of the timeline: a new time of day must not start a period (periods drive look variants)."""
+    said = {}
+    for c in chunks:
+        said[c.id] = ((extracted.get(c.id) or {}).get('time') or {}).get('time_of_day', '')
+        said.update({sid: f.get('time_of_day', '') for sid, _, _, f in _detours(c, extracted)})
+    for pid, period in periods.items():
+        times = {said[u].strip().lower() for u, p in assign.items() if p == pid and (said.get(u) or '').strip()}
+        period['time_of_day'] = times.pop() if len(times) == 1 else ''
 
 
 # ── pass 2: references + resolve ────────────────────────────────────────────────
@@ -1561,11 +1577,40 @@ def build_bible(chapter_paths: list[Path], llm: BaseLLM, bible_dir: Path, worker
         'conflicts_by_chapter': conflicts_by_chapter(entities, order),
         'complexes': groups,
         'duplicates': duplicates,
+        'detours': detour_envs(story, extracted, assign, entities),
     }
     bible_dir.mkdir(parents=True, exist_ok=True)
     atomic_write(bible_dir / 'story_bible.json', json.dumps(bible, ensure_ascii=False, indent=1))
     atomic_write(bible_dir / 'story_bible.md', render_markdown(bible))
     return bible, failed
+
+
+def detour_envs(story: list[Chunk], extracted: dict, assign: dict[str, str], entities: dict) -> list[dict]:
+    """Each detour (a fragment that is one, or a passage inside one) with what it shows, when, and who and where are
+    in it: the entities with a story reference inside its span (ref offsets are chapter-absolute, spans chunk-relative).
+    The screenplay builds a detour scene only from one of these, on these places and people."""
+    def spans(c: Chunk):
+        time = (extracted.get(c.id) or {}).get('time') or {}
+        if detour(time):
+            yield c.id, 0, len(c.text), time
+        yield from _detours(c, extracted)
+
+    out = []
+    for c in story:
+        for uid, start, end, f in spans(c):
+            lo, hi = c.start + start, c.start + end
+            inside = [e for e in entities.values() if any(
+                r.get('origin', 'story') == 'story' and r['chapter'] == c.chapter and r['offset'] is not None
+                and lo <= r['offset'] < hi for r in e['refs'])]
+            env = {'id': uid, 'period': assign.get(uid, ''), 'chapter': c.chapter,
+                   'starts_at': f.get('starts_at') or c.text[:60], 'ends_at': f.get('ends_at') or c.text[-60:],
+                   'what': f.get('label', ''),
+                   'where': [e['key'] for e in inside if e['type'].lower() in PLACE_TYPES],
+                   'who': [e['key'] for e in inside if e['type'].lower() not in PLACE_TYPES]}
+            if not env['where']:
+                logger.warning(f"  ⚠️  detour {uid} ({env['what'] or 'no label'}): no place found in it")
+            out.append(env)
+    return out
 
 
 def conflicts_by_chapter(entities: dict, order: list[str]) -> dict[str, list[dict]]:
@@ -1604,10 +1649,15 @@ def render_markdown(bible: dict) -> str:
     for ch in bible['chapters']:
         for p in ch['periods']:
             chapters_of.setdefault(p, []).append(ch['id'])
-    out = ["# Story bible", "", "| period | label | setting | season | month | weather | chapters |",
-           "|---|---|---|---|---|---|---|"]
+    out = ["# Story bible", "", "| period | label | setting | season | month | time of day | weather | chapters |",
+           "|---|---|---|---|---|---|---|---|"]
     out += [f"| {p['id']}{f' ↩ {detour(p)}' if detour(p) else ''} | {p['label']} | {p.get('setting', '')} | {p['season']} | {p['month']} | "
-            f"{p['weather']} | {', '.join(chapters_of.get(p['id'], []))} |" for p in bible['periods']]
+            f"{p.get('time_of_day', '')} | {p['weather']} | {', '.join(chapters_of.get(p['id'], []))} |"
+            for p in bible['periods']]
+    if bible.get('detours'):
+        out += ["", "## Detours", "", "| detour | period | what | where | who |", "|---|---|---|---|---|"]
+        out += [f"| {d['id']} | {d['period']} | {d['what']} | {', '.join(d['where']) or '**no place**'} | "
+                f"{', '.join(d['who'])} |" for d in bible['detours']]
     if bible.get('complexes'):
         out += ["", "## Complexes", "", "| complex | kind | anchor | members | design |", "|---|---|---|---|---|"]
         out += [f"| {c['name']} | {c['kind']} | {c['anchor']} | {', '.join(c['members'])} | {c['design'].replace('|', '/')} |"

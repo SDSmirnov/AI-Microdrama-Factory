@@ -3,7 +3,7 @@ import logging
 import sys
 from pathlib import Path
 
-from lib.commands.common import _make_llm, _make_vision_llm
+from lib.commands.common import _make_anchor_llm, _make_llm, _make_vision_llm
 from lib.core.project import QA_JUDGE_MODEL, QA_REASONING_EFFORT, Project, load_project
 from lib.studio.archivist import CHUNK_CHARS, GLEANINGS
 from lib.studio.artist import auto_cast_characters, detail_room_refs, remake_room_refs, render_character_refs
@@ -162,7 +162,7 @@ def cmd_room_plan(args):
 
 def cmd_room_views(args):
     project, prompts, config = load_project(style=args.style)
-    # Renders and QA share one backend (image_model is unchanged); anchors keep the text model.
+    # Renders and QA share one backend (image_model is unchanged); anchors keep the text model if it sees images.
     llm = _make_vision_llm(
         args.llm, project, system_prompt=prompts['screenplay'],
         model=QA_JUDGE_MODEL, reasoning_effort=QA_REASONING_EFFORT,
@@ -182,7 +182,7 @@ def cmd_room_views(args):
         force=getattr(args, 'force', False),
         blender_cmd=getattr(args, 'blender', 'blender'),
         model=QA_JUDGE_MODEL,
-        anchor_llm=_make_llm(args.llm, project, system_prompt=prompts['screenplay']),
+        anchor_llm=_make_anchor_llm(args.llm, project, llm, system_prompt=prompts['screenplay']),
         views=getattr(args, 'views', 'all'),
     )
     if summary.get('failed_vfe'):

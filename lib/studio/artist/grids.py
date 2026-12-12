@@ -254,6 +254,8 @@ def render_scene_grids(
     if not scenes:
         logger.warning("  ⚠️  No scenes found in animation_metadata.json or per-episode refined JSONs")
         return
+    from lib.studio import lost_found  # imports room_blocking, which imports artist
+    lost_found.dress(scenes, project.ref_dir, project.character_info.get, config['image_generation'].get('aspect_ratio', '9:16'))
 
     if scene_filter is not None:
         scenes = [s for s in scenes if s.get('scene_id') == scene_filter]

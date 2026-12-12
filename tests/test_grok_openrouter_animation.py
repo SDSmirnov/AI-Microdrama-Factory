@@ -330,3 +330,30 @@ class TakesLogTests(Harness):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FailedQaTests(Harness):
+    """A panel that failed QA is not animated unless forced."""
+
+    def _dumps(self, qa: str | None, force: bool = False) -> int:
+        manual_mod._OUTPUT_DIR = self.root / "manual_llm"
+        if qa is not None:
+            self.static_png.with_suffix('.qa.json').write_text(qa)
+        os.environ["DRY"] = "1"
+        self.animator().run_all(self.metadata_path, self.panels_dir, self.out_dir, force=force)
+        return len(list((self.root / "manual_llm").glob("*.md")))
+
+    def test_failed_is_skipped(self):
+        self.assertEqual(self._dumps('{"status": "failed"}'), 0)
+
+    def test_failed_and_forced_is_animated(self):
+        self.assertEqual(self._dumps('{"status": "failed"}', force=True), 1)
+
+    def test_passed_is_animated(self):
+        self.assertEqual(self._dumps('{"status": "passed"}'), 1)
+
+    def test_no_record_is_animated(self):
+        self.assertEqual(self._dumps(None), 1)
+
+    def test_unreadable_record_is_animated(self):
+        self.assertEqual(self._dumps('{not json'), 1)

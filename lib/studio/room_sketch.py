@@ -116,8 +116,10 @@ def _cut(objects: list[dict], position: list[float], forward: tuple[float, float
 
     culled = [o['id'] for o in objects if depth(o) < back]
     kept_front = [depth(o) - half_extent(o) for o in objects if depth(o) >= back]
-    clip = (max(back - inset + 0.02, min([back, *kept_front])) if back > 0 else None)
-    return {'culled_ids': culled, 'clip_start_m': clip}
+    clip = max(back - inset + 0.02, min([back, *kept_front])) if back > 0 else 0.0
+    # A camera standing inside the room (back < inset) has its wall behind it: nothing ahead to clip, and a
+    # near plane at or behind the lens renders one flat colour.
+    return {'culled_ids': culled, 'clip_start_m': clip if clip > 0 else None}
 
 
 _FACADE = re.compile(r'\b(facades?|façades?|buildings?|storefronts?|shopfronts?)\b')

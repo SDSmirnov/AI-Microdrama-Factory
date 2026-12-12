@@ -61,7 +61,7 @@ class ReviewTests(unittest.TestCase):
             fixed, _ = review.review(draft, PROMPTS, CONFIG, FakeLLM(edited))
             self.assertEqual(fixed['episodes'][1], episode(2), edited)
         with mock.patch.object(review.ledger, 'screenplay_issues',
-                               side_effect=lambda sp, refs=None: [] if sp['episodes'][1]['episode_id'] == 2
+                               side_effect=lambda sp, refs=None, detour_ids=None: [] if sp['episodes'][1]['episode_id'] == 2
                                and sp['episodes'][1]['scenes'][0]['panel_count'] == 9 else ['contradiction']):
             fixed, _ = review.review(draft, PROMPTS, CONFIG, FakeLLM())
         self.assertEqual(fixed['episodes'][1], episode(2))

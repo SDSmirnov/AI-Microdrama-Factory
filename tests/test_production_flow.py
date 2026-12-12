@@ -144,12 +144,16 @@ class MakefileProductionTests(unittest.TestCase):
             'room-plan',
             'room-views VIEWS=truth',  # truth views + anchors: the screenplay reads anchors, not derived PNGs
             'screenplay RESUME=1',
+            'positions',  # the lost and found renders dress panels from
             'detail-rooms VIEWS=used',  # then only the derived views the panels name
             'room-views VIEWS=used',  # then only the derived views the panels name
             'refs NO_ROOMS=1',  # screenplay already computes visual_disposition: no LLM disposition stages
             'panel-by-panel-with-qa SCENE=all SKIP_EXISTING=1',
         ]
-        self.assertEqual([s.split('$(MAKE) ', 1)[1] for s in stages], expected)
+        self.assertEqual([s.split('$(MAKE) ', 1)[1].split(' || ', 1)[0] for s in stages], expected)
+        # a casting stop (screenplay's cards; make reports its exit 3 as 2) casts them and resumes once
+        self.assertIn('$(MAKE) screenplay RESUME=1 || { ls $(REQUESTED)/*.json >/dev/null 2>&1 && '
+                      '$(MAKE) cast-requested && $(MAKE) screenplay RESUME=1; }', body)
         # styles overwrites custom_prompts/: guarded to fresh projects only.
         self.assertIn('[ -f custom_prompts/style.md ] || $(MAKE) styles', body)
         # spirit overwrites the guides: written once, before the bible reads them.

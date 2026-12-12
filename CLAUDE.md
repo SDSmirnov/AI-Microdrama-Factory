@@ -5,7 +5,7 @@ Guidance for Claude Code in this repository. This file is a map. The detailed ru
 | Topic | Doc |
 |-------|-----|
 | Environment variables, A/B switches | [docs/environment.md](docs/environment.md) |
-| Views, rooftops, sun, terrain, raised stations, anchors, truth chain, room QA bands, 3D sketch shapes, complexes | [docs/places.md](docs/places.md) |
+| Views, rooftops, landmarks, sun, terrain, raised stations, anchors, truth chain, room QA bands, 3D sketch shapes, complexes, one level one room | [docs/places.md](docs/places.md) |
 | Blocking: placement, facing, panel camera, view turns, who is drawn, cars | [docs/blocking.md](docs/blocking.md) |
 | Book prep, story bible, casting, `detail-rooms`, `room-plan`, `room-views`, `refs` | [docs/bible-and-refs.md](docs/bible-and-refs.md) |
 | Screenplay passes, scenes and environments, REFS, continuity retries | [docs/screenplay.md](docs/screenplay.md) |
@@ -70,6 +70,7 @@ docker compose up webserver                  # viewer: http://localhost:5005/web
 - **Panel**: one shot. Panels per scene come from the style's `panel_count_options`.
 - **Blocking**: who stands where and the camera, computed in code. The screenplay never writes coordinates, lens or view.
 - **Ledger** (`ledger.py`): tracks each character's place, seat and wardrobe across panels and flags unexplained changes.
+- **Lost and found** (`lost_found.py`): a prop with a ref left lying at an anchor, or a body, stays at its place in later panels until picked up; `positions` writes `ref_thriller/.lost_and_found/<Place>.json`, renders inject it.
 
 ## Shared prompt rules
 
@@ -78,8 +79,11 @@ A rule that the render, critique and QA prompts must all agree on is one constan
 | Constant | Rule |
 |----------|------|
 | `room_geometry.BEHIND_CAMERA` | what each view cannot see |
+| `room_geometry.LEVEL_OPENING` | one walkable level is one room; stairs up end at an opening, the floor beyond is not drawn (`view_rule`) |
+| `room_geometry.LANDMARKS` | an outdoor place has a distinct landmark every 15 m of each side; zones lie by one (`landmark_issues`) |
 | `prompts.DOOR_HANDEDNESS` | door mechanism, hinge side and state; a wrong-handed door is high severity |
 | `prompts.NO_LABEL_TEXT` | anchor ids never appear as lettering |
+| `prompts.AGENTS` | whatever acts on its own (a person, an animal, a robot) is a Character and an actor; a thing handled or used is an Object and a prop |
 | `prompts.MANNEQUIN_LEGEND` | the mannequin's face and hair cap mark direction only; its pose is neutral, and actions come from the text |
 | `prompts.POSTURE_CLASSES` | a posture is a base class (a runner is standing) |
 | `prompts.JUST_BEFORE` / `JUST_BEFORE_QA` | `visual_start` is the moment before the motion (the fist raised, not the punch landed); Pass 3 performs it; QA accepts the anticipation pose |
@@ -121,13 +125,13 @@ Most stages are a `cli.py` subcommand and a `make` target of the same name. The 
 | `panel-by-panel-with-qa` | `artist.panels`, `critic`, `qa_gate`, `editor` | render, judge, refine |
 | `animation` | `lib/animation` | image-to-video per panel |
 
-Commands that fail on a truth view, a lost scene or a failed panel exit 2 (non-zero for panels), which stops make chains.
+Commands that fail on a truth view, a lost scene or a failed panel exit 2 (non-zero for panels), which stops make chains. `screenplay` exits 3 when its plan needs refs cast first (`ref_thriller/.requested/`).
 
 ## Make chains
 
 | Target | Steps |
 |--------|-------|
-| `production` | `init` → `styles`¹ → `spirit`¹ → `bible`² → `casting` → `detail-rooms VIEWS=truth` → `room-plan` → `room-views VIEWS=truth` → `screenplay RESUME=1` → `detail-rooms VIEWS=used` → `room-views VIEWS=used` → `refs NO_ROOMS=1` → `panel-by-panel-with-qa SKIP_EXISTING=1` |
+| `production` | `init` → `styles`¹ → `spirit`¹ → `bible`² → `casting` → `detail-rooms VIEWS=truth` → `room-plan` → `room-views VIEWS=truth` → `screenplay RESUME=1` (on a casting stop: `cast-requested` → `screenplay RESUME=1`) → `positions` → `detail-rooms VIEWS=used` → `room-views VIEWS=used` → `refs NO_ROOMS=1` → `panel-by-panel-with-qa SKIP_EXISTING=1` |
 | `draft-with-sketches` | `bible` → `casting` → `detail-rooms VIEWS=truth` → `room-plan` → `room-views VIEWS=truth` → `refs NO_ROOMS=1` → `screenplay` → `detail-rooms VIEWS=used` → `room-views VIEWS=used` → `storyboard` |
 | `book` | `spirit`¹ → `split-book` → `logic-book` → `bible` → `logic-book LOGIC_BIBLE=1` → `bible` |
 
@@ -173,7 +177,7 @@ docs/            # detailed rules (see top)
 ```
 book-split/          episodes, raw/, appendix/, .logic/
 story_bible/         story_bible.{json,md}, .cache/
-ref_thriller/        <name>.{json,png}; .room_qa/, .blocking_sketches/, *.plan.png, *.sketch.png
+ref_thriller/        <name>.{json,png}; .room_qa/, .blocking_sketches/, .requested/, .lost_and_found/, *.plan.png, *.sketch.png
 cinematic_render/    animation_metadata.json (source of truth), animation_episodes{,.draft,.critique}.json, blocking_sketches.json,
                      panels/NNN_PP_{static,start,end}.png + .qa.json, clips/, cut/, refined/, voiceover/
 ```

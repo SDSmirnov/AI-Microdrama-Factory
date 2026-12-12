@@ -397,10 +397,12 @@ def _repeated_narrative(episodes: list) -> list[Issue]:
     return issues
 
 
-def screenplay_issues(screenplay: dict, refs: dict | None = None) -> list[Issue]:
+def screenplay_issues(screenplay: dict, refs: dict | None = None, detour_ids: set[str] | None = None) -> list[Issue]:
     """Declared exit_state of each scene → entry_state of the next continuous scene; a detour is skipped, the
     present resumes from the scene before it. A pov episode names its pov_character; visual_continuity_rules are not
-    cut off before their CHARACTER STATE LEDGER. With refs, a scene stays in its environment (_setting_issue)."""
+    cut off before their CHARACTER STATE LEDGER. With refs, a scene stays in its environment (_setting_issue). With
+    detour_ids (the bible's), a detour scene names one of them in detour_id: a flashback the book does not tell is
+    invented."""
     scenes = [(ep.get('episode_id'), s) for ep in screenplay.get('episodes', []) for s in ep.get('scenes', [])
               if not detour(s)]
     issues = []
@@ -412,6 +414,22 @@ def screenplay_issues(screenplay: dict, refs: dict | None = None) -> list[Issue]
             issues.append(Issue(ep.get('episode_id'), 'episode', '', 'visual_continuity_rules is cut off before its '
                                                                      'CHARACTER STATE LEDGER: write every section'))
     issues += _repeated_narrative(screenplay.get('episodes', []))
+    for ep in screenplay.get('episodes', []):
+        for scene in ep.get('scenes', []):
+            listed = (scene.get('environment') or {}).get('places') or []
+            if 'location' in scene and (not (scene['location'] or '').strip()
+                                        or not all(str(p).strip() for p in listed)):
+                issues.append(Issue(f"{ep.get('episode_id')}.{scene.get('scene_local_id')}", 'scene', '',
+                                    "scene with an empty place: name where it happens, as the text does; a place "
+                                    "without a reference card keeps its own name and is cast for it, never another "
+                                    "place's card"))
+    for ep in screenplay.get('episodes', []) if detour_ids is not None else ():
+        for scene in ep.get('scenes', []):
+            if detour(scene) and scene.get('detour_id') not in detour_ids:
+                issues.append(Issue(f"{ep.get('episode_id')}.{scene.get('scene_local_id')}", 'scene',
+                                    scene.get('location', ''),
+                                    f"detour scene with detour_id {scene.get('detour_id')!r}: name one of the BIBLE "
+                                    "DETOURS, or keep the memory in the present scene as voiceover"))
     kinds, complexes = {}, {}
     for name, info in (refs or {}).items():
         if (t := (info.get('type') or '').lower()) in PLACE_TYPES and kinds.get(area := area_of(name).lower()) != 'vehicle':

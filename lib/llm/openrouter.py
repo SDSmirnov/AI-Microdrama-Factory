@@ -21,14 +21,15 @@ import requests
 from lib.core.prompts import TARGET_LANGUAGE
 from lib.llm.base import BaseLLM, RateLimiter, parse_json, reask_on_bad_json, retry_on_errors
 from lib.llm.routing import build_routing
-from lib.llm import trace
+from lib.llm import image_models, trace
 from lib.llm.seeds import SeedCounter
 
 logger = logging.getLogger(__name__)
 
 OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
-# OpenRouter reserves the price of max_tokens; replies peak at ~44k (the episode split), Gemini caps output at 65,536
-REPLY_TOKENS = 64_000
+# OpenRouter reserves the price of max_tokens; DeepSeek spends ~1 token per Cyrillic letter, so a Russian episode split
+# (~44k tokens elsewhere) runs past 64k there; Gemini caps output at 65,536 whatever is asked
+REPLY_TOKENS = 164_000
 
 
 def _raise_with_body(resp) -> None:
@@ -206,8 +207,9 @@ class OpenRouterLLM(BaseLLM):
         self.text_limiter = RateLimiter(text_rpm)
         self.image_limiter = RateLimiter(image_rpm)
         self.video_limiter = RateLimiter(video_rpm)
-        # Image backend: "auto" (chat first, Image API fallback for
-        # Image-API-only models), "chat" or "image" (forced).
+        # Image backend: "auto" (the Image API for a model OpenRouter lists there, else chat with the Image API on
+        # a 404, remembered in _chat_404), "chat" or "image" (forced).
+        self._chat_404: set[str] = set()
         self.image_backend = (os.getenv("AI_IMAGE_BACKEND", "auto") or
                               "auto").strip().lower()
         if self.image_backend not in ("auto", "chat", "image"):
@@ -397,7 +399,7 @@ class OpenRouterLLM(BaseLLM):
                                             reasoning_tokens=reasoning_tokens)
             logger.debug(content)
             try:
-                return parse_json(content)
+                return parse_json(content, schema)
             except json.JSONDecodeError as e:
                 logger.error(f"    ❌ JSON parse error: {e}. Response: {content[:500]}")
                 raise
@@ -481,7 +483,7 @@ class OpenRouterLLM(BaseLLM):
             payload["aspect_ratio"] = aspect_ratio
         if images:
             payload["input_references"] = images
-        data = self._post_image_api(payload)
+        data = self._post_image_api(image_models.fit(payload, self.image_model))
         try:
             item = data["data"][0]
             return base64.b64decode(item["b64_json"])
@@ -523,30 +525,24 @@ class OpenRouterLLM(BaseLLM):
 
         return self._with_image_reasoning(_call)
 
-    def _image_via_chat_or_api(self, prompt: str, refs: list,
-                               aspect_ratio: str, image_size: str,
-                               temperature: float) -> bytes:
-        if self.image_backend == "image":
-            return self._make_image_via_api(prompt, refs, aspect_ratio,
-                                             image_size)
-        contents = [self._normalize_multimodal_part(item)
-                    for item in (refs or [])]
-        contents.append({"type": "text", "text": prompt})
+    def _image_api_first(self) -> bool:
+        return self.image_backend == "image" or self.image_backend == "auto" and (
+            self.image_model in self._chat_404 or image_models.image_api_first(self.image_model))
+
+    def _chat_or_image_api(self, chat, api) -> bytes:
+        """chat() or api(), by the backend and the listing; a 404 from chat (an Image-API-only model the listing did
+        not know) falls back once and sends the model's later images straight to the Image API."""
+        if self._image_api_first():
+            return api()
         try:
-            return self._call_chat_image(contents, aspect_ratio, image_size,
-                                         temperature)
+            return chat()
         except Exception as e:
-            if self.image_backend != "auto":
+            if self.image_backend != "auto" or ("404" not in str(e) and "Not Found" not in str(e)):
                 raise
-            msg = str(e)
-            # Image-API-only models 404 on chat/completions.
-            if "404" not in msg and "Not Found" not in msg:
-                raise
-            logger.info("    image model %s is not served by chat/completions "
-                        "— using the OpenRouter Image API",
+            logger.info("    image model %s is not served by chat/completions — using the OpenRouter Image API",
                         self.image_model)
-            return self._make_image_via_api(prompt, refs, aspect_ratio,
-                                             image_size)
+            self._chat_404.add(self.image_model)
+            return api()
 
     def make_image(
         self,
@@ -565,9 +561,12 @@ class OpenRouterLLM(BaseLLM):
 
         Returns raw PNG bytes.
         """
-        _temperature = temperature if temperature is not None else 0.45
-        return self._image_via_chat_or_api(prompt, refs, aspect_ratio,
-                                            image_size, _temperature)
+        contents = [self._normalize_multimodal_part(item) for item in (refs or [])]
+        contents.append({"type": "text", "text": prompt})
+        return self._chat_or_image_api(
+            lambda: self._call_chat_image(contents, aspect_ratio, image_size,
+                                          temperature if temperature is not None else 0.45),
+            lambda: self._make_image_via_api(prompt, refs, aspect_ratio, image_size))
 
     # ------------------------------------------------------------------
     # Image editing and multimodal analysis
@@ -591,11 +590,6 @@ class OpenRouterLLM(BaseLLM):
             contents.append(self._normalize_multimodal_part(ref, media="image"))
         contents.append(self._to_image_part(src_img))
         contents.append({"type": "text", "text": f"Edit the last image above. {prompt}"})
-
-        if self.image_backend == "image":
-            return self._make_image_via_api(
-                prompt, refs=[self._to_image_part(src_img)] + list(refs or []),
-                aspect_ratio=aspect_ratio, image_size=image_size or '2K')
 
         @retry_on_errors(max_retries=3, backoff_factor=2)
         def _call(effort: str):
@@ -623,19 +617,10 @@ class OpenRouterLLM(BaseLLM):
             except (KeyError, IndexError, ValueError) as parse_err:
                 raise RuntimeError(f"Unexpected edit-image response format: {parse_err}") from parse_err
 
-        try:
-            return self._with_image_reasoning(_call)
-        except Exception as e:
-            if self.image_backend != "auto":
-                raise
-            msg = str(e)
-            if "404" not in msg and "Not Found" not in msg:
-                raise
-            logger.info("    image model %s is not served by chat/completions "
-                        "-- using the OpenRouter Image API", self.image_model)
-            return self._make_image_via_api(
-                prompt, refs=[self._to_image_part(src_img)] + list(refs or []),
-                aspect_ratio=aspect_ratio, image_size=image_size or '2K')
+        return self._chat_or_image_api(
+            lambda: self._with_image_reasoning(_call),
+            lambda: self._make_image_via_api(prompt, refs=[self._to_image_part(src_img)] + list(refs or []),
+                                             aspect_ratio=aspect_ratio, image_size=image_size or '2K'))
 
     def analyze_image(self, image, prompt: str, refs=None, schema: dict = None) -> dict:
         """
@@ -680,7 +665,7 @@ class OpenRouterLLM(BaseLLM):
             data = self._post_openrouter(payload, timeout=180)
             text = self._extract_text(data)
             if schema:
-                return parse_json(text)
+                return parse_json(text, schema)
             try:
                 return parse_json(text)
             except json.JSONDecodeError:
@@ -828,7 +813,7 @@ class OpenRouterLLM(BaseLLM):
             data = self._post_openrouter(payload, timeout=240)
             text = self._extract_text(data)
             if schema:
-                return parse_json(text)
+                return parse_json(text, schema)
             try:
                 return parse_json(text)
             except json.JSONDecodeError:

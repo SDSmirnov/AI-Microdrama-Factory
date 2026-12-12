@@ -348,6 +348,12 @@ class LensClearanceTests(unittest.TestCase):
         cut = _cut([ceiling], [2.25, 6.19], (0, -1), 0.24, inset=0.05)
         self.assertGreater(cut['clip_start_m'], 0.19 + 0.01)  # past the wall's inner face, 0.19 m off
 
+    def test_camera_inside_the_room_gets_no_near_plane_behind_the_lens(self):
+        from lib.studio.room_sketch import _cut
+        floor = _box('floor', (3.25, 2.75, 0.0), (6.5, 5.5, 0.02))  # front face behind the camera
+        cut = _cut([floor], [0.41, 2.75], (1, 0), 0.22)  # cut 0.22 m ahead, wall face 0.28 m behind
+        self.assertIsNone(cut['clip_start_m'])
+
 
 class GlassTests(unittest.TestCase):
     def test_window_glass_is_translucent_and_its_frame_opaque(self):

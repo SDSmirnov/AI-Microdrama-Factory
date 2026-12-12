@@ -146,7 +146,8 @@ class RefineFallbackTests(unittest.TestCase):
                     mock.patch('lib.studio.artist._panel_blocking_context',
                                side_effect=lambda *a, with_sketch: ('BLOCK', sketch if with_sketch else None)), \
                     mock.patch('lib.studio.artist._panel_image_size', return_value='1K'), \
-                    mock.patch.object(editor, '_regenerate_t2i', return_value=None) as regen:
+                    mock.patch.object(editor, '_regenerate_t2i', return_value=None) as regen, \
+                    self.assertRaises(RuntimeError):
                 editor.refine_panel(1, 1, 'static', {}, {'image_generation': {}}, llm, project=project)
         self.assertEqual(load.call_args.args[0], ['B', 'A'])  # order kept, duplicates dropped
         self.assertEqual(regen.call_args.kwargs['anchor_context'], 'BLOCK')
@@ -166,7 +167,8 @@ class RefineFallbackTests(unittest.TestCase):
             with mock.patch.object(editor, 'find_scene_panel', return_value={'scene': {'scene_id': 1}, 'panel': panel}), \
                     mock.patch.object(editor, 'load_character_references', return_value=(['img'], ['A'], [])), \
                     mock.patch('lib.studio.artist._panel_blocking_context', return_value=('ROOM BLOCKING\n- Ann', None)), \
-                    mock.patch('lib.studio.artist._panel_image_size', return_value='1K'):
+                    mock.patch('lib.studio.artist._panel_image_size', return_value='1K'), \
+                    self.assertRaises(RuntimeError):
                 editor.refine_panel(1, 1, 'static', {}, {'image_generation': {}}, llm, project=project)
         prompt = llm.edit_image.call_args.kwargs['prompt']
         self.assertIn('Ann-Bride:', prompt)

@@ -187,8 +187,10 @@ def build_spatial_map(scene: dict, catalog, panel: dict | None = None) -> str:
                     loc)
         return ""
 
-    landmarks = ", ".join(f"[{o.get('id')}]" for o in anchor["anchor_points"].get("objects", [])
-                          if o.get("id"))
+    # zones too: positions stand on them, and a Disposition on an unlisted [open-field] reads as an invented place
+    points = anchor["anchor_points"]
+    landmarks = ", ".join(dict.fromkeys(f"[{o['id']}]" for o in [*points.get("objects", []), *points.get("zones", [])]
+                                        if o.get("id")))
     return f"Landmarks (stable across every shot in this location): {landmarks}." if landmarks else ""
 
 
@@ -507,17 +509,22 @@ _NOT_ENTERING = re.compile(r"(?:\b(?:toward|towards|to|at|onto|on|into|from|with
                            r"|under|near|by|facing|watching|eyeing|addressing|off-frame|off-screen)|gaze:|@)\s*$", re.I)
 
 
-def enters(name: str, panel: dict) -> bool:
-    """The clip lets an out-of-frame actor in: screen_directions say they enter, the end frame has their ACTOR
-    line, or the cleaned motion names them as one who acts. Not a word inside an anchor id ('cam@manager-chair'),
-    not a gaze or direction target, not an out-of-frame note."""
-    if any(d.startswith(f"{name} enters") for d in panel.get("screen_directions") or []):
-        return True
-    if re.search(rf"^{re.escape(name)}(?:-[\w-]+)?\s*:", on_screen(panel.get("visual_end")), re.M):
-        return True
-    motion = clean_motion(panel.get("motion_prompt"))
+def in_end_frame(name: str, panel: dict) -> bool:
+    """screen_directions say the actor enters, or the end frame has their ACTOR line."""
+    return (any(d.startswith(f"{name} enters") for d in panel.get("screen_directions") or [])
+            or bool(re.search(rf"^{re.escape(name)}(?:-[\w-]+)?\s*:", on_screen(panel.get("visual_end")), re.M)))
+
+
+def acts_in(name: str, motion: str) -> bool:
+    """The cleaned motion names the actor as one who acts: not a word inside an anchor id ('cam@manager-chair'), not
+    a gaze or direction target, not an out-of-frame note."""
     return any(not _NOT_ENTERING.search(motion[:m.start()])
                for m in re.finditer(rf"(?<![\w@-]){re.escape(name)}(?![\w-])", motion, re.I))
+
+
+def enters(name: str, panel: dict) -> bool:
+    """The clip lets an out-of-frame actor in: in_end_frame, or the motion has them act."""
+    return in_end_frame(name, panel) or acts_in(name, clean_motion(panel.get("motion_prompt")))
 
 
 def off_screen(panel: dict) -> list:

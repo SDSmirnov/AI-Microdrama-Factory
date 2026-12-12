@@ -1229,6 +1229,35 @@ class BibleCastingTests(unittest.TestCase):
     def write_ref(self, ref_name, **data):
         (self.project.ref_dir / f'{ref_name.lower()}.json').write_text(json.dumps({'name': ref_name, **data}))
 
+    def request(self, **card):
+        from lib.core.utils import REQUESTED_DIR
+        (folder := self.project.ref_dir / REQUESTED_DIR).mkdir(exist_ok=True)
+        (path := folder / f"{card['name'].lower()}.json").write_text(json.dumps({'needs_cast': True, **card}))
+        return path
+
+    def test_a_requested_entity_is_cast_below_the_threshold_and_its_card_dropped(self):
+        """Oldie's Akiro: one ref, one chapter, cast only when the screenplay features him."""
+        self.assertNotIn('Petrovich-Car-Exterior', self.cast('s01e002')[0]['written'])
+        card = self.request(name='Petrovich-Car', type='Vehicle', bible_key='petrovich-car')
+        self.assertIn('Petrovich-Car-Exterior', self.cast('s01e002')[0]['written'])
+        self.assertFalse(card.exists())
+
+    def test_a_name_the_bible_lacks_enters_it_from_the_screenplay_and_is_cast(self):
+        card = self.request(name='Childhood-Yard', type='Outdoor', bible_key='', chapter='s01e003',
+                            source_quote='Он вспомнил детство.', requested_by=['ep1/s2'])
+        written = self.cast('s01e003')[0]['written']
+        self.assertIn('Childhood-Yard-View-Primary', written)
+        saved = json.loads((self.project.bible_dir / 'story_bible.json').read_text(encoding='utf-8'))
+        entity = saved['entities']['childhood-yard']
+        self.assertEqual((entity['origin'], entity['refs'][0]['offset']), ('screenplay', 0))
+        self.assertFalse(card.exists())
+
+    def test_a_card_with_no_type_is_left_for_the_user(self):
+        card = self.request(name='Somebody', type='', bible_key='')
+        self.assertNotIn('Somebody', self.cast('s01e001')[0]['written'])
+        self.assertTrue(card.exists())
+        self.assertNotIn('somebody', self.bible['entities'])
+
     def test_a_new_template_rewrites_a_current_place(self):
         """A template added after casting makes the room's refs stale: their old anchors were a model's."""
         self.cast(None)

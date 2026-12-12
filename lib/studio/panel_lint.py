@@ -2,7 +2,8 @@
 import re
 from collections.abc import Callable
 
-from lib.core.prompts import CAR_SEATED, DIALOGUE_WORDS, captions_on, dialogue_words, video_max_seconds
+from lib.core.prompts import AGENTS, CAR_SEATED, DIALOGUE_WORDS, captions_on, dialogue_words, video_max_seconds
+from lib.animation.prompt_builder import acts_in, clean_motion, in_end_frame
 from lib.core.utils import speaker_lines
 from lib.studio.ledger import Issue, area_of, environment_kind, scene_places
 
@@ -123,6 +124,39 @@ def twist_issues(text: str, names: set[str], scene_id, idx, where: str) -> list[
         if words := sorted({w for line in owned[name] for w in _found(_TWIST, line)}):
             issues.append(Issue(scene_id, idx, name, f"{where} twists {name}'s body {words} in a car seat: "
                                                      f"{CAR_SEATED}"))
+    return issues
+
+
+# A prop that moves itself: CRAB S01E01 S3 'crawls out of the churning foam', 'advances 2 meters forward while dual
+# optical lenses turn'. The verb opens one of the prop's own clauses ('as he climbs', 'during his sprint' are a
+# carrier's). Not rise, run or fly: smoke rises, water runs, a thrown knife flies.
+_SELF_MOVES = re.compile(
+    r"(?:^|[,;]\s*|\b(?:and|then|while|it|they|units?)\s+)(?:\w+ly\s+)?((?:crawl|walk|march|advanc|clamber|climb|"
+    r"scuttl|creep|crept|emerg|strid|strode|stalk|patrol|hunt|swim|swam|sprint|lunge|leap|prowl|slither)\w*)"
+    r"|(?<!\bhis )(?<!\bher )(?<!\btheir )\b((?:lens|lenses|optics|sensors?|eyes?)\s+(?:\w+\s+)?"
+    r"(?:turn|swivel|track|lock|scan)\w*)", re.I)
+_MOVED = re.compile(r"\b(?:carri(?:ed|es)|carry(?:ing)?|held|holds?|holding|drag(?:s|ged|ging)?|push(?:es|ed|ing)?|"
+                    r"pull(?:s|ed|ing)?|tow(?:s|ed|ing)?|thrown|throws?|driven|drives?|driving|kick(?:s|ed)?|slung|"
+                    r"clutch(?:es|ed|ing)?|gripp(?:ed|ing)|worn|wearing|fastened|in \S+ hands?)\b"
+                    r"|\b\S+'s (?:\w+ ){0,2}(?:hands?|wrist|arm|face|chest|shoulder|belt|neck|pocket|head|back|lap|grip)\b",
+                    re.I)
+
+
+def agent_prop_issues(p1a: dict | None, scene_id, vehicle: Callable[[str], bool] = lambda _: False) -> list[Issue]:
+    """Pass 1A: a prop that moves by itself (AGENTS) is an actor, once per prop at its first such panel. Props: a
+    vehicle or a place (`vehicle`: a train carriage rolls on), a thing on or moved by someone, a passive form
+    ('advanced until its edge touches')."""
+    seen, issues = set(), []
+    for p in (p1a or {}).get('panels', []):
+        for prop in (p.get('state') or {}).get('props') or []:
+            name, fields = prop.get('name', ''), (prop.get('position') or '', prop.get('prop_change') or '')
+            verb = next((v for f in fields if (v := _SELF_MOVES.search(f.strip())) and not (v[1] or '').endswith('ed')),
+                        None)
+            if name not in seen and not vehicle(name) and verb and not any(map(_MOVED.search, fields)):
+                seen.add(name)
+                issues.append(Issue(scene_id, p.get('panel_index'), name, f"{name} moves by itself "
+                                    f"({(verb[1] or verb[2])!r}) but is "
+                                    f"listed in props: make it an actor in state.actors in every panel it is in. {AGENTS}"))
     return issues
 
 
@@ -423,12 +457,15 @@ def light_issues(p2: dict | None, active_lighting: str, scene_id, changes: str =
 
 
 def motion_issues(p3: dict | None, scene_id, source: str = '', p1a: dict | None = None,
-                  p1: dict | None = None, speaker: Callable[[str], str | None] | None = None) -> list[Issue]:
+                  p1: dict | None = None, speaker: Callable[[str], str | None] | None = None,
+                  p2: dict | None = None) -> list[Issue]:
     """Pass 3: forbidden fluids and camera-relative directions in motion_prompt; a place the panel's action moves
     to or a posture it takes that motion_prompt never reaches; millimetres; an ECU (Pass 1 scale) moving the body below the chin;
     voice over the TTS budget of the clip the video model makes; dialogue not in the source; `speech_issues`;
-    `duration_issues`."""
+    `duration_issues`; an actor who acts in motion_prompt but is in neither the start frame nor the end frame
+    (`unseen_actor_issues`)."""
     states, scales, riders = _by_index(p1a), {i: _setup(p)[0] for i, p in _by_index(p1).items()}, seated(p1a)
+    ends = _by_index(p2)
     issues = []
     for p in (p3 or {}).get('panels', []):
         idx, motion = p.get('panel_index'), p.get('motion_prompt') or ''
@@ -460,6 +497,7 @@ def motion_issues(p3: dict | None, scene_id, source: str = '', p1a: dict | None 
         away = {a['name'] for a in ((states.get(idx) or {}).get('state') or {}).get('actors', [])
                 if a.get('name') and a.get('in_frame') is False}
         issues += speech_issues(p, scene_id, away, speaker) + duration_issues(p, scene_id)
+        issues += unseen_actor_issues(away, motion, ends.get(idx) or {}, scene_id, idx)
         duration = p.get('duration')
         if isinstance(duration, (int, float)) and duration > 0:
             seconds = min(duration, video_max_seconds())  # the clip is cut to the model's length, speech with it
@@ -468,6 +506,22 @@ def motion_issues(p3: dict | None, scene_id, source: str = '', p1a: dict | None 
                 issues.append(Issue(scene_id, idx, '', f"dialogue + voiceover is {chars} chars, over the "
                                                        f"{VOICE_CHARS_PER_SEC * seconds:g}-char budget of a {seconds:g}s clip"))
     return issues
+
+
+_COMES_IN = r'(?:enters?|comes?\s+in|steps?\s+in|walks?\s+in|bursts?\s+in|runs?\s+in|appears?|emerges?)'
+
+
+def unseen_actor_issues(away: set[str], motion: str, end: dict, scene_id, idx) -> list[Issue]:
+    """An actor out of the start frame who acts in the clip must come into it: in the end frame (visual_end's ACTOR
+    line) or entering in the motion itself ('Joshua enters through the door'). Otherwise the video model either invents
+    a person or drops the action (Oldie 11.4: Bob shoulders aside a Frenki no frame holds)."""
+    motion = clean_motion(motion)
+    return [Issue(scene_id, idx, name, f"motion_prompt has {name} act, but {name} is in neither the start frame nor "
+                                       "visual_end: perform the action with those in frame, or bring them in "
+                                       f"('{name} enters through …'); a look toward them names a direction")
+            for name in sorted(away)
+            if acts_in(name, motion) and not in_end_frame(name, end)
+            and not re.search(rf"(?<![\w-]){re.escape(name)}(?![\w-])\W+(?:\w+\W+){{0,2}}{_COMES_IN}\b", motion, re.I)]
 
 
 def geometry(text: str) -> set[str]:

@@ -76,6 +76,7 @@ class Harness(unittest.TestCase):
             "axes": "X: 0=image-left (West), 1=image-right (East). "
                     "View-From-Entrance (camera faces North): depth=Y.",
             "objects": [{"id": "doors", "label": "double doors"}],
+            "zones": [{"id": "open-floor"}],
         }
 
 
@@ -95,7 +96,7 @@ class MasterShotTests(Harness):
         self.assertIn("static", prompt.lower())
         self.assertIn("master", prompt.lower())  # declares its role
         self.assertNotIn("Voice:", prompt)       # no dialogue
-        self.assertIn("Landmarks (stable across every shot in this location): [doors].", prompt)
+        self.assertIn("Landmarks (stable across every shot in this location): [doors], [open-floor].", prompt)
 
     def test_style_prohibitions_reach_the_prompt(self):
         animator = self.animator()

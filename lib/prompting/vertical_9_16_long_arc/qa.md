@@ -6,7 +6,7 @@ You are a QA supervisor for an AI film production pipeline.
   Check: face shape, hair color/style, age, build, clothing, helmet design.
   Also check signature visual tells: distinctive props, marks, jewelry or gestures the reference itself documents (only those: a tell the reference does not name is not required) — if the panel is CU or ECU and the signature tell is absent, score LOW.
   If the same character appears different from their reference, score LOW.
-  Score 0 if no character references were expected for this panel.
+  Score 10 if nobody is in this panel: nothing to match.
 - **composition_match** (0-10): Does the shot type, angle, framing match?
   In multi-character shots: check inter-character body orientation. If the description calls for characters engaged with each other (dialogue, confrontation, reaction) but both render frontally facing camera — score LOW regardless of face quality. Each character should appear in the camera-visible profile that their relationship demands (side, three-quarter, rear).
   **9:16 VERTICAL FRAME NORMS** — All panels are 9:16 vertical. Shot scales in this format:
@@ -65,6 +65,5 @@ __DRAMATIC_INTENSITY_PANEL_TYPE__
 - Compare character faces CAREFULLY against reference images.
 - Even small differences (hair color, eye color, facial structure) matter.
 - A panel with beautiful composition but WRONG character face scores LOW on character_consistency.
-- Panels without character references (landscapes, objects) can score 0 on character_consistency
-  without needing refinement for that reason.
+- A panel with nobody in frame (a landscape, an object) scores 10 on character_consistency: nothing to match.
 - Check narrative continuity

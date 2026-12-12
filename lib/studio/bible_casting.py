@@ -16,20 +16,21 @@ import random
 import re
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
+from pathlib import Path
 
 from lib.core.project import Project
 from lib.core.prompts import DOOR_HANDEDNESS, MEDIA
 from lib.core.schemas import CHARACTER_SCHEMA, TERRAIN_SCHEMA
-from lib.core.utils import atomic_write, safe_name
+from lib.core.utils import REQUESTED_DIR, atomic_write, safe_name
 from lib.llm.base import BaseLLM
 from lib.studio.archivist import (
     ENRICH_BUDGET, EXCERPT_RADIUS, Progress, _excerpts, chapter_texts, chapter_window, complex_of, entity_block,
-    find_entity, in_window, mentions, needs_ref, ref_key, shared_design,
+    find_entity, in_window, mentions, needs_ref, ref_key, render_markdown, shared_design,
 )
 from lib.studio.artist.catalog import load_character_refs
 from lib.studio.artist.view_catalog import _OUTDOOR_VIEWS, _ROOM_VIEWS, _VEHICLE_VIEWS, outdoor_views
 from lib.studio.ledger import area_of
-from lib.studio.room_geometry import behind_camera_rule
+from lib.studio.room_geometry import LANDMARKS, view_rule
 from lib.studio import vehicle_templates
 from lib.studio.vehicle_geometry import vehicle_kind
 
@@ -99,6 +100,7 @@ class Slot:
     setting: str = ''  # its world when not the book's (era, technology, dress): a T-800 of 2029 vs of 1984
     type: str = ''     # the ref's type when not its entity's: a walk-in vehicle's inside is a Room
     template: str = '' # a vehicle template's fixed layout (lib/studio/vehicle_templates) for a passenger space
+    climate: str = ''  # its period's season, month, time of day and weather: a carnival coat in a February rain
 
 
 # Looks code deals to every character so co-cast faces differ: cast one per call from a bible that gives no face,
@@ -367,25 +369,35 @@ def plan(bible: dict, entity: dict, window: frozenset[int] | None) -> list[Slot]
     under its own name, one place), base + in-window variants for characters and objects (CRAB: Krab-04471 lost a leg,
     and with no card for it the count drifted 7 → 6 → 5 across S02)."""
     base, etype, key, world = entity['ref_name'], entity['type'], entity['key'], entity.get('setting', '')
+    rank = {p['id']: i for i, p in enumerate(bible.get('periods') or [])}
+    weather = climate(bible, min(entity.get('periods') or [''], key=lambda pid: rank.get(pid, len(rank))))
     if etype == 'Vehicle' and not _has_rooms(bible, entity) and walk_in(entity):
         t = template_for(bible, entity)
-        return [Slot(key, '', view, f'{base}-{view}', camera, setting=world, type=kind, template=t if kind == 'Room' else '')
+        return [Slot(key, '', view, f'{base}-{view}', camera, setting=world, type=kind, template=t if kind == 'Room' else '',
+                     climate=weather)
                 for kind, views in (('Vehicle', VIEWS['Vehicle'][:1]), ('Room', VIEWS['Room'])) for view, camera in views]
     if etype in VIEWS:
         t = template_for(bible, entity)
         views = outdoor_views(base) if etype == 'Outdoor' else VIEWS[etype]  # a rooftop: aerial and edges
-        return [Slot(key, '', view, f'{base}-{view}', camera, setting=world, template=t) for view, camera in views
+        return [Slot(key, '', view, f'{base}-{view}', camera, setting=world, template=t, climate=weather)
+                for view, camera in views
                 if etype != 'Vehicle' or view == 'Exterior' or not _has_rooms(bible, entity)]
-    slots = [Slot(key, '', '', base, setting=world)]
+    slots = [Slot(key, '', '', base, setting=world, climate=weather)]
     if etype in ('Character', 'Object'):
-        rank = {p['id']: i for i, p in enumerate(bible['periods'])}
         label = {p['id']: p['label'] for p in bible['periods']}
         for v in entity.get('variants') or []:
             lo, hi = v['time_context']['from'], v['time_context']['to']
             if in_window(window, rank[lo], rank[hi]):
                 slots.append(Slot(key, v['label'], '', f"{base}-{_title(v['label'])}",
-                                  context=f"{v['context']} ({label[lo]} – {label[hi]})", setting=v.get('setting', '')))
+                                  context=f"{v['context']} ({label[lo]} – {label[hi]})", setting=v.get('setting', ''),
+                                  climate=climate(bible, lo)))
     return slots
+
+
+def climate(bible: dict, period_id: str) -> str:
+    """The period's season, month, time of day and weather that are known, ', '-joined."""
+    period = next((p for p in bible.get('periods') or [] if p['id'] == period_id), {})
+    return ', '.join(v for k in ('season', 'month', 'time_of_day', 'weather') if (v := (period.get(k) or '').strip()))
 
 
 def index_refs(bible: dict, character_info: dict) -> tuple[dict, list[str]]:
@@ -420,13 +432,15 @@ def _excerpt_lines(entity: dict, texts: dict[str, str]) -> list[str]:
 
 
 def _slot_line(entity: dict, s: Slot) -> str:
-    return _slot_text(entity, s) + (f" SETTING: {s.setting}." if s.setting else '')
+    return (_slot_text(entity, s) + (f" SETTING: {s.setting}." if s.setting else '')
+            + (f" CLIMATE: {s.climate}." if s.climate else ''))
 
 
 def _slot_text(entity: dict, s: Slot) -> str:
     if s.view:
         t = s.type or entity['type']
-        rule = f" {behind_camera_rule(s.view)}" if t in ('Room', 'Outdoor') else ''
+        rule = f" {view_rule(s.view)}" if t in ('Room', 'Outdoor') else ''
+        rule += f" {LANDMARKS}" if t == 'Outdoor' and s.view == 'View-Primary' else ''  # the truth view fixes the place
         inside = ' (the inside of this vehicle: its passenger cabin as a room)' if t != entity['type'] else ''
         layout = (f" LAYOUT (fixed: keep its sizes, seats, rows and openings as written and where written; write only "
                   f"the looks — materials, colours, wear, era, light): {vehicle_templates.templates()[s.template]['description']}"
@@ -477,7 +491,8 @@ RULES
 8. Nothing that contradicts the bible.
 9. Names: write characters exactly as {names or 'the bible names them'} — never respelled or translated.
 10. No aspect ratio or frame format in any description: the renderer sets the frame.
-11. An entry with a SETTING is drawn in that world — its era, technology, materials, dress and rules of reality — which overrides the setting above for that entry only; every other entry is in the setting above.{_INTERIOR_RULE if vehicle_interior(bible, entity) else ''}{_TERRAIN_RULE if entity['type'] == 'Outdoor' else ''}"""
+11. An entry with a SETTING is drawn in that world — its era, technology, materials, dress and rules of reality — which overrides the setting above for that entry only; every other entry is in the setting above.
+12. An entry with a CLIMATE is dressed and lit for it: clothing for the season and the weather (a coat and hat in a winter rain, damp hair and wet cloth in rain), the light of its time of day; a view shows its ground, sky and light that way.{_INTERIOR_RULE if vehicle_interior(bible, entity) else ''}{_TERRAIN_RULE if entity['type'] == 'Outdoor' else ''}"""
 
 
 def _design_block(bible: dict, entity: dict) -> str:
@@ -637,6 +652,45 @@ def _cast_entity(bible: dict, entity: dict, slots: list[Slot], todo: list[Slot],
             'failed': [s.name for s in todo if s.name not in got]}
 
 
+ENTITY_TYPES = ('Character', 'Object', *VIEWS)
+
+
+def requested_cards(project: Project) -> dict[Path, dict]:
+    """The screenplay's blank cards (`screenplay._cast_gate`), by path."""
+    return {p: json.loads(p.read_text(encoding='utf-8'))
+            for p in sorted((project.ref_dir / REQUESTED_DIR).glob('*.json'))}
+
+
+def requested_keys(bible: dict, cards: dict[Path, dict], texts: dict[str, str], project: Project) -> dict[str, Path]:
+    """The bible key each card asks for. A name the bible lacks enters it as an entity of origin 'screenplay' with the
+    plan's quote as its one ref, and the bible is saved: it stays the one source casting and later stages read."""
+    keys, added = {}, False
+    for path, card in cards.items():
+        if e := bible['entities'].get(card.get('bible_key') or '') or find_entity(bible, card.get('name', '')):
+            keys[e['key']] = path
+            continue
+        if card.get('type') not in ENTITY_TYPES or not card.get('name'):
+            logger.error(f"  ❌ {path.name}: requested card needs a name and a type of {ENTITY_TYPES} — not cast")
+            continue
+        key, chapter, quote = ref_key(card['name']), card.get('chapter', ''), card.get('source_quote', '')
+        period = next(iter(c['periods'] for c in bible.get('chapters', []) if c['id'] == chapter), [''])[:1] or ['']
+        at = (texts.get(chapter) or '').find(quote) if quote else -1
+        bible['entities'][key] = {
+            'key': key, 'ref_name': card['name'], 'type': card['type'], 'aliases': [], 'origin': 'screenplay',
+            'role': f"requested by the screenplay ({', '.join(card.get('requested_by', []))})",
+            'chapters': [chapter] if chapter else [], 'periods': period,
+            'refs': [{'id': f"screenplay/{key}", 'key': key, 'chunk': '', 'chapter': chapter, 'period': period[0],
+                      'kind': 'appearance', 'fact': quote, 'quote': quote, 'explicit': True, 'origin': 'screenplay',
+                      'offset': at if at >= 0 else None}] if quote else [],
+            'visual_desc': '', 'features': [], 'variants': [], 'conflicts': [], 'parts': 1, 'setting': ''}
+        keys[key], added = path, True
+        logger.info(f"  📝 {card['name']}: not in the bible — added from the screenplay's request")
+    if added:
+        atomic_write(project.bible_dir / 'story_bible.json', json.dumps(bible, ensure_ascii=False, indent=1))
+        atomic_write(project.bible_dir / 'story_bible.md', render_markdown(bible))
+    return keys
+
+
 def cast_from_bible(bible: dict, chapter: str | None, prompts: dict, llm: BaseLLM, project: Project,
                     update: bool = True) -> dict:
     """Refs for the chapter's bible entities (all entities when chapter is None).
@@ -647,10 +701,12 @@ def cast_from_bible(bible: dict, chapter: str | None, prompts: dict, llm: BaseLL
     if chapter and chapter not in texts:
         logger.warning(f"  ⚠️  no text of {chapter} as the bible read it: refs get no excerpts and characters "
                        f"named but barely described no ref (needs_ref's mention count)")
-    scoped = [e for e in bible['entities'].values() if chapter is None or chapter in e['chapters']]
-    entities = [e for e in scoped if needs_ref(e, texts)]
+    requested = requested_keys(bible, requested_cards(project), texts, project)
+    scoped = [e for e in bible['entities'].values()
+              if chapter is None or chapter in e['chapters'] or e['key'] in requested]
+    entities = [e for e in scoped if needs_ref(e, texts) or e['key'] in requested]
     if skipped := [f"{e['ref_name']} ({len(e['refs'])} refs, {mentions(e, texts)} mentions)"
-                   for e in scoped if e['type'] == 'Character' and not needs_ref(e, texts)]:
+                   for e in scoped if e['type'] == 'Character' and e not in entities]:
         logger.info(f"  ⏭️  no ref, background only: {', '.join(skipped)}")
     existing, orphans = index_refs(bible, project.character_info)
     faces = face_traits(bible, kept=_kept(bible, project), region=region_text(prompts.get('setting', '')))
@@ -700,6 +756,10 @@ def cast_from_bible(bible: dict, chapter: str | None, prompts: dict, llm: BaseLL
     _backfill_terrain(bible, planned_slots, llm, project)
     for name in orphans:
         logger.warning(f"  ⚠️  {name}: no bible entity or view needs it any more — left as is; delete it to drop it")
+    for key, path in requested.items():  # a card is done once its entity has every ref it plans
+        if (names := [s.name for e, s in planned_slots if e['key'] == key]) and all(
+                n in project.character_info for n in names):
+            path.unlink(missing_ok=True)
     return {'written': [n for r in results for n in r['written']],
             'failed': [n for r in results for n in r['failed']] + conflicts,
             'linked': linked, 'current': current, 'orphans': orphans, 'complex_links': complex_links}

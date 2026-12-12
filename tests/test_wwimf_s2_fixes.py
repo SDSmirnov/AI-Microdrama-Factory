@@ -71,7 +71,7 @@ class LowRestingPropTests(unittest.TestCase):
         state = {'actors': [{'name': 'Evelin', 'in_frame': True}],
                  'props': [{'name': 'Knife', 'position': 'lying on the parquet at [fallen-green-dress-zone]'}]}
         panel = {'scale': 'CU', 'references': ['Evelin', 'Knife'], 'state': state}
-        b = SimpleNamespace(room_m=(6.0, 8.0), anchors=ANCHORS, camera=None, scale='CU', prop_actions=(),
+        b = SimpleNamespace(room_m=(6.0, 8.0), anchors=ANCHORS, camera=None, scale='CU', prop_actions=(), carried=(),
                             props=resting_props(state, ANCHORS), low_props=tuple(below_frame_props(panel)))
         self.assertEqual((b.props, b.low_props), ((('Knife', 'fallen-green-dress-zone'),), ('Knife',)))
         with mock.patch.object(room_blocking, 'project', return_value=(0.3, 0.9, 2.0)):

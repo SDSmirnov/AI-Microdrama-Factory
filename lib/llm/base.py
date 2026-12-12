@@ -43,9 +43,28 @@ _TYPED_RETRYABLE = _REQUESTS_RETRYABLE + _GOOGLE_RETRYABLE
 logger = logging.getLogger(__name__)
 
 
-def parse_json(text: str) -> dict:
+def fit_schema(result, schema: dict | None):
+    """A bare array where the schema wants an object, as weak models reply: a one-item array holding the object is
+    unwrapped, else the array goes under the schema's only required array key, else a one-item array's object is
+    taken as a partial reply. Anything else that is not an object raises JSONDecodeError, so it is asked again."""
+    if not schema or schema.get('type') != 'object' or isinstance(result, dict):
+        return result
+    if isinstance(result, list):
+        required = schema.get('required', [])
+        one = result[0] if len(result) == 1 and isinstance(result[0], dict) else None
+        if one is not None and all(k in one for k in required):
+            return one
+        arrays = [k for k in required if schema.get('properties', {}).get(k, {}).get('type') == 'array']
+        if len(arrays) == 1:
+            return {arrays[0]: result}
+        if one is not None:
+            return one
+    raise json.JSONDecodeError(f"Reply is a {type(result).__name__}, the schema wants an object", str(result)[:200], 0)
+
+
+def parse_json(text: str, schema: dict | None = None) -> dict:
     """
-    Extract and parse JSON from LLM response text.
+    Extract and parse JSON from LLM response text, fitted to schema's top level (fit_schema).
 
     Strategies (in order):
     1. Direct parse — fastest; works when structured-output mode returns clean JSON.
@@ -90,14 +109,14 @@ def parse_json(text: str) -> dict:
 
     result = _try_all(text)
     if result is not None:
-        return result
+        return fit_schema(result, schema)
 
     # 4. Fix trailing commas and retry all strategies
     cleaned = re.sub(r',(\s*[}\]])', r'\1', text)
     if cleaned != text:
         result = _try_all(cleaned)
         if result is not None:
-            return result
+            return fit_schema(result, schema)
 
     logger.error("❌ parse_json: all strategies failed. Response head: %s", text)
     raise json.JSONDecodeError("Cannot extract JSON from LLM response", text, 0)
@@ -175,14 +194,14 @@ def retry_on_errors(max_retries=3, backoff_factor=2):
                         continue
                     status = getattr(getattr(e, 'response', None), 'status_code', None)
                     # A known status wins: the error body may quote any number.
-                    retryable = status in (429, 500, 502, 503) if status is not None else (
+                    retryable = status in (429, 500, 502, 503, 504) if status is not None else (
                         # Type-safe check for known SDK exception types
                         (_TYPED_RETRYABLE and isinstance(e, _TYPED_RETRYABLE)) or
                         # Regex fallback for HTTP status codes wrapped in generic exceptions.
                         # Word boundaries prevent matching codes inside URLs or longer numbers.
-                        bool(re.search(r'\b(429|500|502|503)\b', error_str)) or
+                        bool(re.search(r'\b(429|500|502|503|504)\b', error_str)) or
                         'Too Many Requests' in error_str or 'Rate limit' in error_str or
-                        'Internal Server Error' in error_str or 'Bad Gateway' in error_str or 'Service Unavailable' in error_str or
+                        'Internal Server Error' in error_str or 'Bad Gateway' in error_str or 'Service Unavailable' in error_str or 'Gateway Timeout' in error_str or
                         'timed out' in error_str.lower() or
                         'connection refused' in error_str.lower() or
                         'connection reset' in error_str.lower() or

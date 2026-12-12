@@ -17,7 +17,7 @@ from lib.studio import vehicle_templates
 from lib.studio.archivist import complex_of, find_entity, load_bible, place_block, shared_design
 from lib.studio.artist.catalog import load_character_refs
 from lib.studio.artist.view_catalog import _ROOM_VIEWS
-from lib.studio.room_geometry import behind_camera_rule
+from lib.studio.room_geometry import view_rule
 from lib.studio.room_models import _singular, classify_object, count_before
 
 logger = logging.getLogger(__name__)
@@ -194,7 +194,7 @@ def _build_view_prompt(base: str, suffix: str, view_desc: str, vocabulary: list[
         "You are a set decorator writing a production-ready room description for a single "
         "camera view of a cinematic location.\n\n"
         f"## LOCATION: {base}\n"
-        f"## VIEW: {suffix}\n{behind_camera_rule(suffix)}\n\n"
+        f"## VIEW: {suffix}\n{view_rule(suffix)}\n\n"
         "## SHARED NAMED-POSITION VOCABULARY (use these labels and descriptions verbatim):\n"
         f"{vocab_block}\n\n"
         f"{_design_section(design)}"
@@ -263,7 +263,7 @@ def _build_view_critique_prompt(base: str, suffix: str, camera: str, original_de
     )
     return (
         "You are a script supervisor auditing one camera view's room description.\n\n"
-        f"## LOCATION: {base}\n## VIEW: {suffix}\n## CAMERA: {camera}\n{behind_camera_rule(suffix)}\n\n"
+        f"## LOCATION: {base}\n## VIEW: {suffix}\n## CAMERA: {camera}\n{view_rule(suffix)}\n\n"
         f"## NAMED-POSITION VOCABULARY\n{vocab_block}\n\n"
         f"{_design_section(design)}"
         f"## ORIGINAL VIEW DESCRIPTION\n{original_desc}\n\n"

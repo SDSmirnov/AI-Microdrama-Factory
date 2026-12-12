@@ -63,6 +63,114 @@ def behind_camera_rule(view_suffix: str) -> str:
     ) if hidden else ''
 
 
+ROOM_VIEW_SUFFIXES = ('View-From-Entrance', 'View-To-Entrance', 'View-From-Left-Wall', 'View-From-Right-Wall',
+                      'View-Center-To-Far', 'View-Center-To-Entrance', 'View-By-Far-Wall', 'View-By-Entrance')
+# One walkable level is one room: an attic, loft, mezzanine, gallery or theatre balcony is a room of its own. Room
+# detail, render and QA prompts all read it through view_rule; room_plan's check rejects a floor above HEADROOM_M.
+LEVEL_OPENING = (f"ONE LEVEL, ONE ROOM: this room is one walkable floor. Stairs up to another level (an attic, a "
+                 f"loft, a mezzanine, a gallery, a balcony) end at an opening at their head: a ceiling hatch, a "
+                 f"doorway, a dark gap. The floor beyond it is another room, never shown or required here. A step, "
+                 f"a stage, a podium or a half landing under {HEADROOM_M:g} m is part of this floor.")
+
+
+# An outdoor place is told apart by its landmarks: a 105 m street of one uniform facade gave people and things nothing
+# to stand by (Sniper's O'Connell Street: the 0.9 m barber pole was the only mark on its right side). Where the look is
+# decided (casting, the View-Primary render and its QA) and the anchor reading take LANDMARKS; landmark_issues checks
+# the anchors. Derived views copy the truth view, so they never get it: they would invent landmarks it lacks.
+LANDMARK_HEIGHT_M = 2.0   # seen in a wide shot
+LANDMARK_GAP_M = 15.0     # the most depth along a built or planted side without one
+LANDMARK_REACH_M = 6.0    # a standing zone lies this close to the landmark it is named by
+_UNMARKING = ('door', 'window', 'patch', 'panel', 'artwork', 'curb', 'sidewalk')  # alike everywhere: no landmark
+LANDMARKS = (f"LANDMARKS: along each built or planted side, and at the far end, a distinct landmark at least every "
+             f"{LANDMARK_GAP_M:g} m of depth, at least {LANDMARK_HEIGHT_M:g} m tall so a wide shot shows it (a lamppost "
+             f"of its own kind, a pillar box, a tram pole, a statue, a tree, an awning of one colour, an arched "
+             f"doorway, a church front). The left side and the right side differ. A long row of facades is several "
+             f"buildings, each with one trait of its own (colour, storeys, awning, cornice), never lettering. Every "
+             f"standing spot lies by a landmark and is named after it.")
+
+
+def view_rule(view_suffix: str) -> str:
+    """What a view's prompts state about its frame: what is behind its camera and, for a room, LEVEL_OPENING."""
+    return ' '.join(filter(None, [behind_camera_rule(view_suffix),
+                                  LEVEL_OPENING if view_suffix in ROOM_VIEW_SUFFIXES else '']))
+
+
+def _span_m(o: dict, room_m) -> tuple[float, float, float, float]:
+    """(x0, x1, y0, y1) of an anchor's footprint in metres."""
+    w, d = room_m
+    x, y = float(o.get('x', 0.5)) * w, float(o.get('y', 0.5)) * d
+    hw, hd = float(o.get('width_x') or 0) * w / 2, float(o.get('depth_y') or 0) * d / 2
+    return x - hw, x + hw, y - hd, y + hd
+
+
+def landmarks(anchors: dict, room_m=None) -> list[dict]:
+    """The objects a wide shot tells apart: tall enough, short enough along the depth to mark one stretch, and not a
+    thing every stretch has (a door, a curb). room_m: the box the anchors are fractions of, if not their own."""
+    d = float((room_m or anchors['room_m'])[1])
+    return [o for o in anchors.get('objects', []) if o.get('id')
+            and float(o.get('height_m') or 0) >= LANDMARK_HEIGHT_M and float(o.get('depth_y') or 0) * d <= LANDMARK_GAP_M
+            and classify_object(o) not in _UNMARKING]
+
+
+def nearest_landmark(anchors: dict, x_m: float, y_m: float, room_m=None) -> tuple[str, float] | None:
+    """(id, metres from its footprint) of the landmark nearest this point."""
+    room_m = room_m or anchors['room_m']
+    gaps = [(math.hypot(max(x0 - x_m, 0, x_m - x1), max(y0 - y_m, 0, y_m - y1)), o['id'])
+            for o in landmarks(anchors, room_m) for x0, x1, y0, y1 in [_span_m(o, room_m)]]
+    return min(gaps)[::-1] if gaps else None
+
+
+_SIDE_WORDS = frozenset({'left', 'right', 'image', 'foreground', 'midground', 'background', 'far', 'near', 'zone',
+                         'side', 'the', 'of', 'and', 'spot', 'area', 'mid', 'front', 'rear'})
+
+
+def _words(text: str) -> set[str]:
+    return {w for w in re.split(r'[^a-z0-9]+', (text or '').lower()) if len(w) > 2 and w not in _SIDE_WORDS}
+
+
+def landmark_issues(anchors: dict) -> list[str]:
+    """An outdoor place's anchors short of LANDMARKS: a built or planted side with a stretch longer than
+    LANDMARK_GAP_M and no landmark, one tall object running further than that (a facade row: split it), both sides
+    marked alike, a standing zone farther than LANDMARK_REACH_M from every landmark or not named after the nearest."""
+    if not anchors.get('room_m'):
+        return []  # no box to measure in: the anchor reading failed elsewhere
+    w, d = (float(v) for v in anchors['room_m'])
+    marks, issues = landmarks(anchors), []
+    if unsized := [o['id'] for o in anchors.get('objects', []) if o.get('id') and not o.get('height_m')
+                   and float(o.get('depth_y') or 0) * d <= LANDMARK_GAP_M and classify_object(o) not in _UNMARKING]:
+        issues.append(f"give height_m for {', '.join(unsized)}: a landmark is told by its height")
+    for side, band in (('left', lambda x: x < 0.35), ('right', lambda x: x > 0.65)):
+        tall = [o for o in anchors.get('objects', []) if band(float(o.get('x', 0.5)))
+                and float(o.get('height_m') or 0) >= LANDMARK_HEIGHT_M]
+        if not tall:
+            continue  # open water, a field's edge: nothing built to mark
+        ys = sorted(float(o.get('y', 0.5)) * d for o in marks if band(float(o.get('x', 0.5))))
+        gaps = [(b - a, a) for a, b in zip([0.0, *ys], [*ys, d])]
+        if wide := [(g, a) for g, a in gaps if g > LANDMARK_GAP_M]:
+            stretches = ', '.join(f'{a:.0f}-{a + g:.0f} m' for g, a in wide)
+            issues.append(f"the {side} side has no landmark over {stretches} of depth: add one at least every "
+                          f"{LANDMARK_GAP_M:g} m, {LANDMARK_HEIGHT_M:g} m or taller, each of its own kind")
+        for o in tall:
+            if float(o.get('depth_y') or 0) * d > LANDMARK_GAP_M:
+                issues.append(f"{o['id']} runs {float(o.get('depth_y') or 0) * d:.0f} m along the {side} side as one "
+                              f"object: split it into the buildings it is, each with a trait of its own")
+    left, right = ({' '.join(sorted(_words(o.get('label') or o['id']))) for o in marks if band(float(o.get('x', 0.5)))}
+                   for band in (lambda x: x < 0.35, lambda x: x > 0.65))
+    if left and right and 2 * len(left & right) > min(len(left), len(right)):
+        issues.append(f"the left and right sides have the same landmarks ({', '.join(sorted(left & right))}): make "
+                      "them differ, or a turned view cannot be told from its mirror")
+    for z in anchors.get('zones', []):
+        if not z.get('id'):
+            continue
+        near = nearest_landmark(anchors, float(z.get('x', 0.5)) * w, float(z.get('y', 0.5)) * d)
+        if not near or near[1] > LANDMARK_REACH_M:
+            issues.append(f"zone {z['id']} is {f'{near[1]:.0f} m from [{near[0]}]' if near else 'far from any landmark'}"
+                          f": put it by a landmark, within {LANDMARK_REACH_M:g} m, or add one beside it")
+        elif not _words(f"{z['id']} {z.get('label') or ''}") & _words(near[0]):
+            issues.append(f"zone {z['id']} lies by [{near[0]}]: name it after it")
+    return issues
+
+
 _CEILING_PATTERNS = (
     re.compile(r'(\d+(?:\.\d+)?)\s*m(?:eters?)?\s+(?:ceiling|high|height)', re.I),
     re.compile(r'ceiling\s*(?:height)?\s*[:=]?\s*(\d+(?:\.\d+)?)\s*m(?:eters?)?', re.I),

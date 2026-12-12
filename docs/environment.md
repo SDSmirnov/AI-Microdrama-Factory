@@ -14,7 +14,8 @@ Defaults in parentheses. `AI_*` make variables are exported to the CLI.
 ## Models and reasoning
 
 - `AI_TEXT_MODEL` (`google/gemini-4-hydrogen`), `AI_IMAGE_MODEL` (`google/gemini-nano-banana-2.1`), `AI_GEMINI_MODEL` (`google/gemini-3.8-flash`).
-- `AI_QA_MODEL` (= text model): judge for `autocut` and `stress-refs`. `room-views` and `panel-by-panel-with-qa` ignore it and always judge with `QA_JUDGE_MODEL` (`lib/core/project.py`).
+- `AI_QA_MODEL` (= text model): judge for `autocut` and `stress-refs`; `room-views` and `panel-by-panel-with-qa` judge with `QA_JUDGE_MODEL` (`lib/core/project.py`, `AI_QA_MODEL` else `google/gemini-3.8-flash`).
+- `room-views` reads anchors from the truth images with the text model, or with `QA_JUDGE_MODEL` when OpenRouter's model listing gives the text model no image input (`common._make_anchor_llm`, `text_models.sees_images`).
 - `AI_QA_REASONING_EFFORT` (`medium`): room and panel judges. `AI_IMAGE_REASONING_EFFORT` (`medium`): renders and edits (OpenRouter chat `reasoning.effort`, Gemini `thinking_level`; not the OpenRouter Image API). `''` turns either off; a model that rejects it is retried without it, and the backend stops sending it (`BaseLLM._with_image_reasoning`).
 
 ## Text-only backend (`lib/llm/text_only.py`)
@@ -34,6 +35,7 @@ Defaults in parentheses. `AI_*` make variables are exported to the CLI.
 - `AI_SEED` (21), `AI_SEED_STRICT=1` (same seed every call), `AI_FACE_SEED` (0; a new value re-deals character looks and rewrites every character ref).
 - `AI_LLM_TRACE` (`.llm_trace/requests.jsonl`; `''` = off): OpenRouter chat, Image API and video-submit calls, one JSON line per `request` (`data` = payload, `schema`) and `response` (`status`, `data` or `error`), paired by `id`; base64 media cut to `<mime, N bytes>` (`lib/llm/trace.py`). Speech is not traced. `make llm-stats` sums it per model: calls, errors, unanswered, seconds waited (summed over parallel calls) and the longest call, tokens, `usage.cost`.
 - OpenRouter: `AI_IMAGE_BACKEND` (`auto` | `chat` | `image`), `AI_ROUTING_SORT` (`price` | `throughput` | `latency`), `AI_ROUTING_ORDER`, `AI_ROUTING_MODEL_SUFFIX` (`:floor` | `:nitro`), `AI_MIN_BACKOFF` (set 5 for free models).
+  - `AI_IMAGE_BACKEND=auto` routes by OpenRouter's Image API listing (`lib/llm/image_models.py`, `/api/v1/images/models`, cached a day in `~/.cache/ai-microdrama-factory/`): a listed model goes to the Image API, except `image_models.CHAT_FIRST` (the Gemini image models, served on both); an unlisted one tries chat, and a 404 sends it to the Image API for the rest of the run. Image API payloads are cut to the listing's `supported_parameters` (`image_models.fit`): reference count, resolution, enums.
 - Gemini: `AI_SAFETY_LEVEL=default` restores SDK safety defaults (otherwise permissive).
 - `AI_EPISODES_COUNT`: `long_arc` arc length (2 or 3).
 

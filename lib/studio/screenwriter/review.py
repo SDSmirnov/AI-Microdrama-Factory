@@ -9,7 +9,7 @@ from lib.core.schemas import SCRIPT_CRITIQUE_SCHEMA
 from lib.core.utils import PANEL_COUNT_OPTIONS
 from lib.llm.base import BaseLLM
 from lib.studio import ledger
-from lib.studio.screenwriter.episodes import _clamp_panel_counts, canonical_people, episodes_brief
+from lib.studio.screenwriter.episodes import _clamp_panel_counts, canonical_people, detour_ids_of, episodes_brief
 
 logger = logging.getLogger(__name__)
 
@@ -34,13 +34,14 @@ def critique(episodes: list, i: int, prompts: dict, llm: BaseLLM) -> list[dict]:
 
 
 def review(screenplay: dict, prompts: dict, config: dict, llm: BaseLLM, character_info: dict | None = None,
-           workers: int = 4) -> tuple[dict, list[dict]]:
+           workers: int = 4, scope: dict | None = None) -> tuple[dict, list[dict]]:
     """→ (the screenplay with each faulted episode rewritten, [{episode_id, issues}]). A rewrite that adds continuity
     issues (ledger) is dropped and the draft episode kept."""
     episodes = screenplay.get('episodes') or []
     if not episodes:
         return screenplay, []
-    brief, schema = episodes_brief(prompts, config, character_info)
+    brief, schema = episodes_brief(prompts, config, character_info, scope)
+    detour_ids = detour_ids_of(scope)
     options = config['format'].get('panel_count_options', PANEL_COUNT_OPTIONS)
     item = copy.deepcopy(schema['properties']['episodes']['items'])  # the source passage is kept, not retyped
     item['properties'].pop('raw_narrative', None)
@@ -66,8 +67,8 @@ def review(screenplay: dict, prompts: dict, config: dict, llm: BaseLLM, characte
         got |= {'episode_id': draft['episode_id'], 'raw_narrative': draft.get('raw_narrative', '')}
         got = canonical_people(_clamp_panel_counts({'episodes': [got]}, options), character_info or {})['episodes'][0]
         trial = episodes[:i] + [got] + episodes[i + 1:]
-        if len(ledger.screenplay_issues({'episodes': trial}, character_info)) > \
-                len(ledger.screenplay_issues({'episodes': episodes}, character_info)):
+        if len(ledger.screenplay_issues({'episodes': trial}, character_info, detour_ids)) > \
+                len(ledger.screenplay_issues({'episodes': episodes}, character_info, detour_ids)):
             logger.warning(f"  ⚠️  Episode {draft['episode_id']}: the rewrite breaks continuity, the draft stands")
             return draft
         return got

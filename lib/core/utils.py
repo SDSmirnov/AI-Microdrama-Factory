@@ -87,6 +87,7 @@ def safe_name(name: str) -> str:
     return name.replace("/", "-").replace("'", " ").replace('"', '').replace(" ", "_").lower()
 
 
+REQUESTED_DIR = '.requested'  # screenplay's blank cards for casting: out of ref_jsons' glob, so no stage loads one
 ROOM_QA_SUMMARY = 'room_view_qa.json'  # room-views' report, written into the ref dir
 
 

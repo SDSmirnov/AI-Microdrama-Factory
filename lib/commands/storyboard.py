@@ -1,5 +1,7 @@
 """Storyboard commands: storyboard, rebuild-storyboard, imgedit, extra-panel."""
+import contextlib
 import datetime
+import fcntl
 import hashlib
 import json
 import logging
@@ -26,6 +28,7 @@ from lib.studio.artist import (
 )
 from lib.studio.critic import analyze_panel, load_ref_catalog
 from lib.studio.qa_gate import DRAMA_FLOOR, drama_floor
+from lib.studio import lost_found
 from lib.studio.artist.panels import SKETCH_LABEL, _build_panel_prompt, _panel_anchor_context
 from lib.studio.artist.render_utils import _load_scenes, _ref_label, known_refs, require_rendered_views
 from lib.studio.artist.sheets import build_sheets
@@ -361,6 +364,20 @@ def _sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+@contextlib.contextmanager
+def _scene_lock(panels_dir: Path, scene_id: int):
+    """Yields False when another run holds the scene: two runs on one scene overwrite each other's panels, best
+    copies and .qa.json. The OS drops the lock when its process dies."""
+    panels_dir.mkdir(parents=True, exist_ok=True)
+    with open(panels_dir / f".scene_{scene_id:03d}.lock", 'w') as f:
+        try:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            yield False
+            return
+        yield True
+
+
 def cmd_panel_by_panel_qa(args):
     """Render each panel, run QA, and refine in-place up to max_attempts times."""
     project, prompts, config = load_project(style=args.style)
@@ -378,6 +395,7 @@ def cmd_panel_by_panel_qa(args):
 
     metadata = load_metadata(meta_path)
     scenes = metadata.get('scenes', [])
+    lost_found.dress(scenes, project.ref_dir, project.character_info.get, config['image_generation'].get('aspect_ratio', '9:16'))
     if str(args.scene) != 'all':
         scenes = [s for s in scenes if s['scene_id'] == int(args.scene)]
         if not scenes:
@@ -387,9 +405,14 @@ def cmd_panel_by_panel_qa(args):
 
     failed = 0
     for scene in scenes:
-        failed += _panel_by_panel_scene(
-            scene, metadata, panel_filter, args, project, prompts, config, img_llm, vision_llm,
-        )
+        with _scene_lock(project.panels_dir, scene['scene_id']) as held:
+            if not held:
+                logger.error(f"❌ Scene {scene['scene_id']} is being rendered by another run: skipped")
+                failed += 1
+                continue
+            failed += _panel_by_panel_scene(
+                scene, metadata, panel_filter, args, project, prompts, config, img_llm, vision_llm,
+            )
     if failed:
         logger.warning(f"⚠️  {failed} panel(s) did not pass QA.")
         sys.exit(1)
@@ -441,6 +464,7 @@ def _panel_by_panel_scene(scene, metadata, panel_filter, args, project, prompts,
         panel_result = None  # verdict for the image now at panel_path
         attempt = 0
         actions = []  # one per refinement: what was tried and whether it was kept
+        refine_errors = []  # an API failure costs its attempt, not the remaining ones
         escalate = False  # the last edit left the panel failing: the same edit would again
 
         for attempt in range(1, max_attempts + 1):
@@ -495,8 +519,13 @@ def _panel_by_panel_scene(scene, metadata, panel_filter, args, project, prompts,
             if refined_path.exists():
                 refined_path.unlink()
 
-            action = refine_panel(scene_id, pid, 'static', metadata, config, img_llm, quality_prompts,
-                                  project=project, prompts=prompts, escalate=escalate)
+            try:
+                action = refine_panel(scene_id, pid, 'static', metadata, config, img_llm, quality_prompts,
+                                      project=project, prompts=prompts, escalate=escalate)
+            except Exception as e:
+                logger.error(f"  ❌ Refinement of panel {pid} failed: {e}")
+                refine_errors.append({'attempt': attempt, 'error': str(e)[:500]})
+                continue
             if not action:
                 logger.error(f"  ❌ Refinement failed for panel {pid}, stopping retries")
                 break
@@ -549,6 +578,7 @@ def _panel_by_panel_scene(scene, metadata, panel_filter, args, project, prompts,
             'png_sha256': _sha256(panel_path),
             'attempts': attempt,
             **({'refinements': actions} if actions else {}),
+            **({'refine_errors': refine_errors} if refine_errors else {}),
             # the judge's verdict on the image kept: why a panel failed outlives the console
             **{k: verdict[k] for k in _QA_RECORD_KEYS if k in verdict},
         }, ensure_ascii=False, indent=2))
@@ -598,6 +628,7 @@ def cmd_blocking_sketches(args):
     aspect = config['image_generation'].get('aspect_ratio', '9:16')
     scene_filter = None if args.scene == 'all' else int(args.scene)
     scenes = _load_scenes(project)
+    lost_found.dress(scenes, project.ref_dir, project.character_info.get, aspect)
     found = scene_blockings(scenes, project.character_info.get, aspect, scene_filter, project.character_images)
     if not found:
         logger.info("  No car-interior or anchored room/outdoor panels with placed people.")
@@ -627,11 +658,14 @@ def cmd_blocking_sketches(args):
 def cmd_sheets(args):
     project, _, config = load_project(style=args.style)
     load_character_refs(project)
-    scenes = [s for s in _load_scenes(project) if args.scene == 'all' or str(s.get('scene_id')) == args.scene]
+    aspect = config['image_generation'].get('aspect_ratio', '9:16')
+    scenes = _load_scenes(project)
+    lost_found.dress(scenes, project.ref_dir, project.character_info.get, aspect)
+    scenes = [s for s in scenes if args.scene == 'all' or str(s.get('scene_id')) == args.scene]
     if not scenes:
         logger.error(f"  ❌ No scene {args.scene} in animation_metadata.json")
         sys.exit(1)
-    for out in build_sheets(project, scenes, config['image_generation'].get('aspect_ratio', '9:16'), args.blender):
+    for out in build_sheets(project, scenes, aspect, args.blender):
         logger.info(f"  🗂  {out}")
 
 

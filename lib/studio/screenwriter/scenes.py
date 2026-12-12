@@ -97,7 +97,10 @@ def generate_scene_4pass(
         return p1a
 
     p1a = _enforce_lint(run_1a(), run_1a, lambda r: unknown_ref_issues(r, character_info)
-                         + panel_lint.state_issues(r, scene_id) + panel_lint.place_issues(r, scene_spec, scene_id),
+                         + panel_lint.state_issues(r, scene_id) + panel_lint.place_issues(r, scene_spec, scene_id)
+                         + panel_lint.agent_prop_issues(r, scene_id, lambda n: bool(
+                             (info := character_info.get(cast.resolve(n, character_info) or ''))
+                             and (info.get('type') == 'Vehicle' or cast.kind(info) == 'place'))),
                          'Pass 1A')
     p1a = _enforce_ledger(p1a, run_1a, scene_spec, prev_episode_exit, ledger.vehicle_names(character_info),
                           character_info.get)
@@ -149,7 +152,7 @@ def generate_scene_4pass(
         return None
     source = ' '.join((episode_context or {}).get(k) or '' for k in ('raw_narrative', 'rewritten_condensed_narrative'))
     p3 = _enforce_lint(p3, run_3, lambda r: panel_lint.motion_issues(
-        r, scene_id, source, p1a_framed, p1, lambda nick: cast.person(nick, character_info))
+        r, scene_id, source, p1a_framed, p1, lambda nick: cast.person(nick, character_info), p2)
         + panel_lint.reveal_speech_issues(r, p1, scene_id), 'Pass 3')
     logger.info(f"      ✅ Pass 3 done ({len(p3.get('panels', []))} motion/audio entries)")
 

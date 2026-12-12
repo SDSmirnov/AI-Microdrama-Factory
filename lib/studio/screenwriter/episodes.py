@@ -225,8 +225,9 @@ def canonical_people(screenplay: dict | None, refs: dict) -> dict | None:
     return screenplay
 
 
-def episodes_brief(prompts: dict, config: dict, character_info: dict = None) -> tuple[str, dict]:
-    """The episode breakdown's rules, setting, refs and anchors, and its schema: the writer's and the editor's."""
+def episodes_brief(prompts: dict, config: dict, character_info: dict = None, scope: dict | None = None) -> tuple[str, dict]:
+    """The episode breakdown's rules, setting, refs, episodics, bible detours and anchors, and its schema: the writer's
+    and the editor's. scope: cast.story_scope."""
     setting_context = prompts.get('setting', '')
     transitions_cfg = config.get('transitions', {})
     transitions_enabled = transitions_cfg.get('enabled', True)
@@ -295,30 +296,40 @@ def episodes_brief(prompts: dict, config: dict, character_info: dict = None) -> 
                 + json.dumps(location_anchors, ensure_ascii=False, indent=2)
             )
 
+    story_block = cast.story_block(scope or {})
     return (f"{episodes_rules}\n\n{setting_context}\n\n"
             + (f"{char_refs_block}\n\n" if char_refs_block else "")
+            + (f"{story_block}\n\n" if story_block else "")
             + (f"{anchors_block}\n\n" if anchors_block else "")), schema
 
 
-def analyze_episodes_master(text: str, prompts: dict, config: dict, llm: BaseLLM, character_info: dict = None) -> dict:
+def analyze_episodes_master(text: str, prompts: dict, config: dict, llm: BaseLLM, character_info: dict = None,
+                            scope: dict | None = None) -> dict:
     logger.info("\n🎥 MASTER SCREENWRITER: Preparing screenplay...")
     panel_count_options = config['format'].get('panel_count_options', PANEL_COUNT_OPTIONS)
-    brief, schema = episodes_brief(prompts, config, character_info)
+    brief, schema = episodes_brief(prompts, config, character_info, scope)
+    detour_ids = detour_ids_of(scope)
     prompt = f"{brief}Respond in specified JSON format.\n\nTEXT TO ADAPT:\n<STORY>{text}</STORY>"
     screenplay = canonical_people(_clamp_panel_counts(llm.make_json(prompt, schema), panel_count_options),
                                   character_info or {})
-    issues = ledger.screenplay_issues(screenplay or {}, character_info)
+    issues = ledger.screenplay_issues(screenplay or {}, character_info, detour_ids)
     if not issues:
         return screenplay
     for issue in issues:
         logger.warning(f"  ⚠️  Continuity: {issue}")
     retry = llm.make_json(f"{prompt}\n\n{ledger.issues_block(issues)}", schema)
     retry = retry and canonical_people(_clamp_panel_counts(retry, panel_count_options), character_info or {})
-    left = ledger.screenplay_issues(retry or {}, character_info)
+    left = ledger.screenplay_issues(retry or {}, character_info, detour_ids)
     if retry and len(left) < len(issues):
         logger.info(f"  🔁 Screenplay retry: {len(issues)} → {len(left)} continuity issue(s)")
         return retry
     return screenplay
+
+
+def detour_ids_of(scope: dict | None) -> set[str] | None:
+    """The bible detour ids a detour scene may name; None when the bible lists none (an older bible: no check)."""
+    detours = (scope or {}).get('detours')
+    return None if detours is None else {d['id'] for d in detours}
 
 
 def _clamp_panel_counts(screenplay: dict, panel_count_options: list[int]) -> dict:

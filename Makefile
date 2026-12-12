@@ -48,7 +48,7 @@ NARRATIVE      ?=
 INDEX          ?=
 AR             ?= 16:9
 
-.PHONY: help init workdirs styles spirit book logic-book bible casting detail-rooms refs room-plan car-sketches blocking-sketches positions room-views screenplay scenes storyboard rebuild-storyboard sheets-sketch-background-render animation \
+.PHONY: help init workdirs styles spirit book logic-book bible casting cast-requested detail-rooms refs room-plan car-sketches blocking-sketches positions room-views screenplay scenes storyboard rebuild-storyboard sheets-sketch-background-render animation \
         autocut imgedit tts voiceover dub duck summary split-book panel-by-panel-with-qa extra-panel suno-prompt llm-stats logic draft-with-sketches production full-frame quick-and-dirty-play symlink-lib \
         srt dynamic-subtitles dynamic-subtitles-overlay webserver lint test test-fast test-cov
 
@@ -82,6 +82,15 @@ bible:  ## Whole-book story bible → story_bible/ (CHAPTERS="a.txt b.txt", defa
 
 casting:  ## Reference JSONs: planned from the story bible when it has NOVEL's chapter, else from the text (CAST_ALL=1 CAST_NO_UPDATE=1)
 	python cli.py --llm $(LLM) --style $(STYLE) casting $(if $(CAST_ALL),--all,$(NOVEL)) $(if $(CAST_NO_UPDATE),--no-update,)
+
+# screenplay's blank cards; make reports its exit 3 as 2, so production reads the stop from them
+REQUESTED = $(or $(AI_REF_DIR),ref_thriller)/.requested
+
+cast-requested:  ## Cast what screenplay stopped for (exit 3, ref_thriller/.requested/): casting → detail-rooms → room-plan → room-views (truth)
+	$(MAKE) casting
+	$(MAKE) detail-rooms VIEWS=truth
+	$(MAKE) room-plan
+	$(MAKE) room-views VIEWS=truth
 
 detail-rooms:  ## Enrich room ref descriptions with named furniture, equipment, per-character anchors (VIEWS=all|truth|used)
 	python cli.py --llm $(LLM) --style $(STYLE) detail-rooms $(NOVEL) $(if $(VIEWS),--views $(VIEWS),) $(if $(FORCE),--force,)
@@ -123,7 +132,7 @@ blocking-sketches:  ## Blocking per panel (car seats, room/outdoor positions) + 
 
 car-sketches: blocking-sketches
 
-positions:  ## Resolve actor positions + panel cameras from anchors (SCENE=N|all [WRITE=1])
+positions:  ## Resolve actor positions + panel cameras from anchors; writes ref_thriller/.lost_and_found (SCENE=N|all [WRITE=1])
 	python cli.py --llm $(LLM) --style $(STYLE) positions $(SCENE) $(if $(WRITE),--write,)
 
 sheets-sketch-background-render:  ## Per scene: sketch | selected background | render grids, from panels/ (SCENE=N|all)
@@ -132,8 +141,8 @@ sheets-sketch-background-render:  ## Per scene: sketch | selected background | r
 rebuild-storyboard:  ## Rebuild scene grid images from current panels/ (backup originals)
 	python cli.py rebuild-storyboard $(SCENE)
 
-animation:  ## Generate video clips using PROVIDER (veo|grok|grok-openrouter; VIDEO_PROMPT_SIMPLE=1 → grok-openrouter uses the old simple x.ai prompt, first frame only; NO_VOICEOVER=1 → no off-screen voiceover in the clip)
-	python cli.py animation $(PROVIDER) $(SCENE) $(PANEL)
+animation:  ## Generate video clips using PROVIDER (veo|grok|grok-openrouter; VIDEO_PROMPT_SIMPLE=1 → grok-openrouter uses the old simple x.ai prompt, first frame only; NO_VOICEOVER=1 → no off-screen voiceover in the clip; FORCE=1 → animate panels that failed QA too)
+	python cli.py animation $(PROVIDER) $(SCENE) $(PANEL) $(if $(FORCE),--force,)
 
 autocut:  ## AI-trim clips in CLIPS_DIR using JSON metadata → OUT_DIR
 	python cli.py autocut --json $(JSON) --clips-dir $(CLIPS_DIR) --out-dir $(OUT_DIR)
@@ -212,7 +221,7 @@ panel-by-panel-with-qa:  ## Render panels one-by-one with inline QA+refine (SCEN
 # styles overwrites custom_prompts/, so it runs only on a fresh project. room-views renders and anchors rooms
 # and outdoor locations before the screenplay (it reads their anchors) but only their truth views; the derived
 # views the panels name are detailed and rendered after it; the other refs render after them.
-production:  ## init → styles → spirit → bible → casting → detail-rooms → room-plan → room-views (truth) → screenplay → room-views (used) → refs → panel-by-panel QA
+production:  ## init → styles → spirit → bible → casting → detail-rooms → room-plan → room-views (truth) → screenplay → positions (lost and found) → room-views (used) → refs → panel-by-panel QA
 	$(MAKE) init
 	@[ -f custom_prompts/style.md ] || $(MAKE) styles
 	@[ -f custom_prompts/archivist_guide.md ] || $(MAKE) spirit
@@ -221,7 +230,8 @@ production:  ## init → styles → spirit → bible → casting → detail-room
 	$(MAKE) detail-rooms VIEWS=truth
 	$(MAKE) room-plan
 	$(MAKE) room-views VIEWS=truth
-	$(MAKE) screenplay RESUME=1
+	$(MAKE) screenplay RESUME=1 || { ls $(REQUESTED)/*.json >/dev/null 2>&1 && $(MAKE) cast-requested && $(MAKE) screenplay RESUME=1; }
+	$(MAKE) positions
 	$(MAKE) detail-rooms VIEWS=used
 	$(MAKE) room-views VIEWS=used
 	$(MAKE) refs NO_ROOMS=1

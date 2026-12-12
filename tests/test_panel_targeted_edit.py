@@ -180,6 +180,53 @@ class LoopEscalationTests(unittest.TestCase):
         self.assertEqual((failed, plans), (0, [False, True]))
         self.assertEqual([r['action'] for r in record['refinements']], ['targeted', 'regen'])
 
+    def _run(self, refine, verdicts, attempts=3):
+        import json
+        with tempfile.TemporaryDirectory() as d:
+            project = Project()
+            project.panels_dir, project.refined_dir, project.ref_dir = (Path(d) / n for n in ('p', 'r', 'f'))
+            for p in (project.panels_dir, project.refined_dir, project.ref_dir):
+                p.mkdir()
+            png = project.panels_dir / '001_01_static.png'
+            scene = {'scene_id': 1, 'panels': [{'panel_index': 1}]}
+            with mock.patch.object(storyboard, '_render_single_panel', side_effect=lambda *a, **k: _png(png)), \
+                    mock.patch.object(storyboard, 'analyze_panel', side_effect=lambda **k: verdicts.pop(0)), \
+                    mock.patch.object(storyboard, 'load_ref_catalog', return_value={}), \
+                    mock.patch.object(storyboard, 'refine_panel', side_effect=refine(project)):
+                failed = storyboard._panel_by_panel_scene(
+                    scene, {'scenes': [scene]}, None, SimpleNamespace(max_attempts=attempts, threshold=8),
+                    project, {}, {'image_generation': {}}, None, None)
+            return failed, json.loads(storyboard._panel_qa_path(png).read_text(encoding='utf-8'))
+
+    def test_an_api_failure_costs_one_attempt_and_is_recorded(self):
+        failing = {'needs_refinement': True, 'fidelity': 6, 'refinement_prompt': 'fix'}
+        calls = []
+
+        def refine(project):
+            def run(*args, **kwargs):
+                calls.append(1)
+                if len(calls) == 1:
+                    raise RuntimeError('504 Gateway Timeout')
+                _png(project.refined_dir / '001_01_static_refined.png', (1, 0, 0))
+                return 'regen'
+            return run
+
+        failed, record = self._run(refine, [dict(failing), {'needs_refinement': False, 'fidelity': 9}])
+        self.assertEqual((failed, len(calls), record['status']), (0, 2, 'passed'))
+        self.assertEqual(record['refine_errors'], [{'attempt': 1, 'error': '504 Gateway Timeout'}])
+
+    def test_failing_every_attempt_ends_failed(self):
+        failing = {'needs_refinement': True, 'fidelity': 6, 'refinement_prompt': 'fix'}
+
+        def refine(project):
+            def run(*args, **kwargs):
+                raise RuntimeError('down')
+            return run
+
+        failed, record = self._run(refine, [dict(failing)])
+        self.assertEqual((failed, record['status'], record['attempts']), (1, 'failed', 3))
+        self.assertEqual([e['attempt'] for e in record['refine_errors']], [1, 2])
+
 
 if __name__ == '__main__':
     unittest.main()
@@ -229,3 +276,27 @@ class RegenBriefTests(unittest.TestCase):
         prompt = llm.make_image.call_args.args[0]
         self.assertTrue(prompt.startswith('MUST: x\n- y\n\nPANEL'))
         self.assertIn('check every MUST line', prompt.splitlines()[-1])
+
+
+class SceneLockTests(unittest.TestCase):
+    """Two runs on one scene: the second skips it; other scenes are free."""
+
+    def test_a_held_scene_is_refused_and_released_after(self):
+        import subprocess
+        import sys as _sys
+        with tempfile.TemporaryDirectory() as d:
+            holder = subprocess.Popen(
+                [_sys.executable, '-c', 'import fcntl,sys,time; f=open(sys.argv[1],"w"); '
+                 'fcntl.flock(f, fcntl.LOCK_EX); print("held", flush=True); time.sleep(30)',
+                 str(Path(d) / '.scene_001.lock')], stdout=subprocess.PIPE, text=True)
+            try:
+                holder.stdout.readline()
+                with storyboard._scene_lock(Path(d), 1) as held:
+                    self.assertFalse(held)
+                with storyboard._scene_lock(Path(d), 2) as held:
+                    self.assertTrue(held)
+            finally:
+                holder.kill()
+                holder.wait()
+            with storyboard._scene_lock(Path(d), 1) as held:
+                self.assertTrue(held)

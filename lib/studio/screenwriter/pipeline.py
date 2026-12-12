@@ -4,6 +4,7 @@ import logging
 import os
 import re
 import tempfile
+from collections.abc import Callable
 from pathlib import Path
 
 from lib.core.state import ProjectState
@@ -273,6 +274,8 @@ def analyze_scenes_master(
     resume: bool = False,
     episodes_only: bool = False,
     review_script: bool = True,
+    scope: dict | None = None,
+    gate: Callable[[dict], None] | None = None,
 ) -> dict:
     """
     Full pipeline: episodes → scenes → refined → save JSONs.
@@ -303,14 +306,14 @@ def analyze_scenes_master(
         episodes = None
 
     if episodes is None:
-        episodes = analyze_episodes_master(text, prompts, config, llm, character_info=character_info)
+        episodes = analyze_episodes_master(text, prompts, config, llm, character_info=character_info, scope=scope)
         if not episodes:
             raise RuntimeError(
                 "analyze_episodes_master returned None or empty — check LLM response and API key"
             )
         if review_script:
             _dump(output_dir / "animation_episodes.draft.json", episodes)
-            episodes, critique = review(episodes, prompts, config, llm, character_info)
+            episodes, critique = review(episodes, prompts, config, llm, character_info, scope=scope)
             _dump(output_dir / "animation_episodes.critique.json", critique)
         _dump(episodes_path, episodes)
         if state:
@@ -320,6 +323,8 @@ def analyze_scenes_master(
     if episodes_only:
         logger.info("✅ animation_episodes.json written — stopping (episodes-only mode).")
         return None
+    if gate:  # the plan is checkpointed: a stop here resumes from it
+        gate(episodes)
 
     scenes, incomplete, fresh = _scene_phases(
         episodes.get('episodes', []), episodes.get('episodes', []), prompts, config, llm, output_dir,

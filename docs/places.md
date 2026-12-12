@@ -17,6 +17,15 @@ A place is several refs, one per camera, all rendered empty.
   - Panels use only the edge views. A panel on the aerial or a station view starts from the edge view seeing the most faces (`room_blocking._end_view`), then turns as any panel does.
   - A panel camera 2 m or more from its edge view's camera gets a block line: take materials, light and objects from the reference, never its framing, lens or scale (`room_blocking.view_apart_line`).
 
+## Landmarks
+
+An outdoor place is told apart by its landmarks (`room_geometry.LANDMARKS`): a landmark is an object at least `LANDMARK_HEIGHT_M` (2 m) tall, marking at most `LANDMARK_GAP_M` (15 m) of depth, and not something every stretch has (a door, a window, a curb).
+
+- Casting writes the rule into the View-Primary slot; the View-Primary render gets it (not an aerial, not a place without ground); the View-Primary QA (`critic.analyze_outdoor_description`, not a rooftop) treats a side without them, marks too alike to tell, or mirrored sides as a high-severity architecture issue. Derived views never get it: they copy the truth view.
+- The anchor reading (`room_anchors.run_room_anchors`) asks for a height on every object, one object per building, and zones named after the landmark they lie by. `room_geometry.landmark_issues` checks the result: a built side with a stretch over 15 m unmarked, a tall object running further (split it), more than half the landmarks twinned across the street, a missing height, a zone over `LANDMARK_REACH_M` (6 m) from every landmark or not named after the nearest. A failing reading is retried once with its issues; what is left is saved as `landmark_issues` on the JSON and logged: the image lacks them, re-render View-Primary.
+- Blocking names the nearest landmark within 15 m after the anchor, outdoors only (`room_blocking.landmark_clause`): in the block's actor and prop lines and in `visual_disposition` ("at [zone], 3 m from [tram-pole]").
+- Places that already have a screenplay keep their anchors; the check only reports on them.
+
 ## Sun
 
 One sun per Outdoor place: `anchor_points.sun` (`azimuth_deg` in `facing_degrees_y` terms, `elevation_deg`); default behind View-Primary over its left shoulder at 40°. Every view's render and QA text and every outdoor panel's blocking gets a `SUN:` line for its own camera (`blocking.sun_line`), overriding camera-relative sun wording. The light text (View-Primary's description for views; `lighting_master` + `lights_and_camera` for panels) adjusts it: overcast, rain, fog drop the sun; night or moonlight too unless a time of day is named; dawn, sunset, golden hour → 15°; noon → 65°.
@@ -80,3 +89,9 @@ A building, apartment, office, ship, station or estate several places belong to:
 - **Style anchor**: the Room member with the most references, else such an Outdoor member. Other members of its type render and are judged with its passed truth image as look-only (`room_qa.style_anchor_png`); a clear departure caps `style_score` at 7.
 - `custom_prompts/config.json` `complexes` (`{name: [member, …]}` or `{name: {members, anchor}}`) wins over the model.
 - A complex never enters `bible_hash`: regrouping relinks cards, never rewrites them.
+
+## One level, one room
+
+- One walkable level is one room: an attic, loft, mezzanine, gallery or theatre balcony is its own place of the complex (bible rule 5), the stairs part of the lower room.
+- `room_geometry.LEVEL_OPENING` reaches detail, render, QA and casting prompts through `view_rule`: stairs up end at an opening, the floor beyond is not drawn.
+- `room_plan._level_issues` rejects a flat walkable floor above `shapes.HEADROOM_M` in a new plan; a step, stage, podium or half landing below it stays. Rooms planned before the rule keep their anchors (and decks on posts) until re-planned.

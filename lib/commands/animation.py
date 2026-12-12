@@ -6,6 +6,7 @@ import sys
 import argparse
 from pathlib import Path
 
+from lib.animation.base import qa_failed
 from lib.animation.grok import GrokAnimator
 from lib.animation.grok_openrouter import GrokOpenRouterAnimator
 from lib.animation.veo import VeoAnimator
@@ -30,6 +31,11 @@ def _load_refs(project: Project) -> None:
     cast.annotate(project.character_info, load_bible(project.bible_dir))
 
 
+def _log_model(animator) -> None:
+    """The model a run really used: a series Makefile's `AI_VIDEO_MODEL =` silently beats the environment."""
+    logger.info(f"🎥 Video model: {animator.model}")
+
+
 def cmd_animation(args):
     project, prompts, config = load_project(style=args.style)
     video_ar = _video_aspect(config)
@@ -47,6 +53,7 @@ def cmd_animation(args):
             sys.exit(1)
         animator = VeoAnimator(api_key=project.gemini_api_key, ref_dir=project.ref_dir,
                                aspect_ratio=video_ar, prompts=prompts)
+        _log_model(animator)
 
         metadata = json.loads(meta_file.read_text(encoding='utf-8'))
         lookup = {}
@@ -78,6 +85,8 @@ def cmd_animation(args):
                     continue
                 if panel_filter and parts[1] != panel_filter:
                     continue
+                if qa_failed(start_path, args.force):
+                    continue
 
                 key = "_".join(parts[:2])
                 panel_meta = lookup.get(key, {})
@@ -108,8 +117,10 @@ def cmd_animation(args):
         scene_filter = int(args.scene) if getattr(args, 'scene', None) not in (None, 'all') else None
         panel_filter = int(args.panel) if getattr(args, 'panel', None) not in (None, 'all') else None
         animator = GrokAnimator(api_key=grok_api_key, aspect_ratio=video_ar, prompts=prompts)
+        _log_model(animator)
         try:
-            animator.run_all(meta_file, panels_dir, out_dir, scene_filter=scene_filter, panel_filter=panel_filter)
+            animator.run_all(meta_file, panels_dir, out_dir, scene_filter=scene_filter, panel_filter=panel_filter,
+                             force=args.force)
         except RuntimeError as e:
             logger.error(f"❌ {e}")
             sys.exit(1)
@@ -124,8 +135,10 @@ def cmd_animation(args):
         animator = GrokOpenRouterAnimator(api_key=project.openrouter_api_key,
                                          project=project, prompts=prompts,
                                          aspect_ratio=video_ar)
+        _log_model(animator)
         try:
-            animator.run_all(meta_file, panels_dir, out_dir, scene_filter=scene_filter, panel_filter=panel_filter)
+            animator.run_all(meta_file, panels_dir, out_dir, scene_filter=scene_filter, panel_filter=panel_filter,
+                             force=args.force)
         except RuntimeError as e:
             logger.error(f"❌ {e}")
             sys.exit(1)
@@ -235,6 +248,7 @@ def register(sub):
     p.add_argument('provider', choices=['veo', 'grok', 'grok-openrouter'], help='Animation provider')
     p.add_argument('scene', nargs='?', default='all', help='Scene number or "all"')
     p.add_argument('panel', nargs='?', default='all', help='Panel number or "all"')
+    p.add_argument('--force', action='store_true', help='Animate panels that failed QA too')
     p.set_defaults(func=cmd_animation)
 
     p = sub.add_parser('master-shot',

@@ -413,6 +413,8 @@ def render_panels(
         return
 
     aspect_ratio = config['image_generation'].get('aspect_ratio', '9:16')
+    from lib.studio import lost_found  # imports room_blocking, which imports artist
+    lost_found.dress(scenes, project.ref_dir, project.character_info.get, aspect_ratio)
 
     if scene_filter is not None:
         scenes = [s for s in scenes if s.get('scene_id') == scene_filter]

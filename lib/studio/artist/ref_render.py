@@ -14,7 +14,7 @@ from lib.studio.artist.view_catalog import (
     _OUTDOOR_VIEWS, _ROOFTOP_VIEWS, _ROOM_VIEWS, _VIEW_RENDER_CONSISTENCY, _X_AXIS_VIEWS, _Y_AXIS_VIEWS, rooftop,
 )
 from lib.studio.artist.view_geometry import OUTDOOR_ASPECT, _parse_room_dims, _view_aspect_ratio
-from lib.studio.room_geometry import behind_camera_rule, resolve_room_height_m, WALL_INSET_M
+from lib.studio.room_geometry import LANDMARKS, view_rule, resolve_room_height_m, WALL_INSET_M
 
 logger = logging.getLogger(__name__)
 
@@ -265,7 +265,7 @@ def _render_single_ref(char: dict, config: dict, project: Project, llm: BaseLLM,
             f"DO NOT show adjacent rooms, pools, corridors, or any space beyond the walls. "
             f"DO NOT add glass walls, mirrors, or openings not explicitly described. "
             f"DO NOT invent furniture, objects, or architectural features not listed above. "
-            f"{behind_camera_rule(view_suffix)} {NO_LABEL_TEXT} "
+            f"{view_rule(view_suffix)} {NO_LABEL_TEXT} "
             f"{consistency_rules}"
         )
     elif is_outdoor_view:
@@ -282,7 +282,9 @@ def _render_single_ref(char: dict, config: dict, project: Project, llm: BaseLLM,
                "the camera, distant ground only as described; empty — no people, no craft. ")
             + "SINGLE IMAGE, single camera angle. "
             "DO NOT invent buildings, landmarks or street furniture not described above. "
-            f"{'' if aerial else behind_camera_rule(view_suffix)} {NO_LABEL_TEXT} "
+            f"{'' if aerial else view_rule(view_suffix)} {NO_LABEL_TEXT} "
+            # the truth view decides the place's look; derived views copy it and must not add landmarks it lacks
+            f"{LANDMARKS + ' ' if view_suffix == 'View-Primary' and not aerial and char.get('ground') is not False else ''}"
             f"{_VIEW_RENDER_CONSISTENCY.get(view_suffix, '') if refs and not style_anchor else ''}"
         )
     else:

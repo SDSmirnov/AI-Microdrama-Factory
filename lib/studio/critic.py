@@ -15,10 +15,10 @@ from PIL import Image
 from lib.core.prompts import MANNEQUIN_LEGEND, POSTURE_CLASSES, spell_orientation, visual_facings
 from lib.core.schemas import PANEL_QA_SCHEMA, ROOM_VIEW_QA_SCHEMA
 from lib.studio.archivist import match_ref
-from lib.studio.qa_gate import DRAMA_FLOOR, FRAME_SCALE_RULE, apply_score_gate, CRITICAL_TAGGING, QA_FIX_RULE, SCORE_SCALE, UNEXPLAINED_QUESTION, SEAT_QUESTION, apply_critical_artifact_gate, apply_seat_gate, unexplained_scores
+from lib.studio.qa_gate import DRAMA_FLOOR, FRAME_SCALE_RULE, NOBODY, apply_score_gate, CRITICAL_TAGGING, QA_FIX_RULE, SCORE_SCALE, UNEXPLAINED_QUESTION, SEAT_QUESTION, apply_critical_artifact_gate, apply_seat_gate, unexplained_scores
 from lib.core.utils import DEFAULT_OUTPUT_DIR, canonical_ref_name, grid_dims, panel_boxes, ref_jsons, view_suffix
 from lib.llm.base import BaseLLM
-from lib.studio.room_geometry import WALL_INSET_M, WALL_NAMES, behind_camera_rule, resolve_room_height_m
+from lib.studio.room_geometry import LANDMARK_GAP_M, LANDMARK_HEIGHT_M, WALL_INSET_M, WALL_NAMES, view_rule, resolve_room_height_m
 from lib.studio.blocking import blocking_mode
 from lib.studio.blocking_sketch import block_text, panel_blocking, panel_sketch
 from lib.studio.vehicle_geometry import seat_truth
@@ -637,6 +637,7 @@ def analyze_panel(
         for a in panel_meta.get('state', {}).get('actors', []) if a.get('in_frame')
     ]
     actors_line = ' '.join(actors_info)
+    anyone = bool(actors_info)  # NOBODY: an atmospheric panel is judged on fidelity alone
 
     # Derive camera_direction from location_references for PROFILE consistency check.
     _VIEW_TO_CAMERA_DIR: dict[str, str] = {
@@ -713,7 +714,7 @@ Flag in artifacts if there is an unexplained discontinuity.
 - **character_consistency** (0-10): Do characters match the reference images?
   Check: face shape, hair color/style, age, build, clothing, helmet design.
   If the same character appears different from their reference, score LOW.
-  Score 0 if no character references were expected for this panel.
+  Score 10 if nobody is in this panel: nothing to match.
 - **composition_match** (0-10): Does the shot type, angle, framing match?
 - **dramatic_intensity** (0-10): Is this panel dramatically engaging?
   Ask: could this frame stop a scrolling thumb in 0.3 seconds?
@@ -736,13 +737,12 @@ Flag in artifacts if there is an unexplained discontinuity.
 - Compare character faces CAREFULLY against reference images.
 - Even small differences (hair color, eye color, facial structure) matter.
 - A panel with beautiful composition but WRONG character face scores LOW on character_consistency.
-- Panels without character references (landscapes, objects) can score 0 on character_consistency
-  without needing refinement for that reason.
+- A panel with nobody in frame (a landscape, an object) scores 10 on character_consistency: nothing to match.
 - Check narrative continuity
 """
 
     prompt = f"""{scoring_section}
-{CRITICAL_TAGGING}{SCORE_SCALE}{QA_FIX_RULE}{spatial_ground_truth}{anchor_visibility}
+{CRITICAL_TAGGING}{SCORE_SCALE}{QA_FIX_RULE}{'' if anyone else NOBODY}{spatial_ground_truth}{anchor_visibility}
 ## TASK
 Analyze this PANEL IMAGE against its script description and character references.
 Score the visual fidelity and decide if the panel needs regeneration.
@@ -789,18 +789,19 @@ Expected characters/objects: {', '.join(ref_names) if ref_names else 'None speci
             return _judge_error("API_ERROR: judge returned a non-object result", "Judge returned a non-object result.")
         # Hard-artifact gate: a perspective/scale/duplicate-character defect leaves the numeric scores HIGH, so the
         # panel used to PASS with broken geometry. Promote the critical classes to a hard needs_refinement trigger.
-        return apply_critical_artifact_gate(apply_score_gate(apply_seat_gate(raw, seats), threshold, drama_floor))
+        return apply_critical_artifact_gate(apply_score_gate(apply_seat_gate(raw, seats), threshold, drama_floor,
+                                                             anyone))
 
     try:
         result = judge(prompt)
-        if unexplained := unexplained_scores(result, threshold):
+        if unexplained := unexplained_scores(result, threshold, anyone):
             # Fidelity 7 with no artifacts, fix_action none and praise for reasoning: a fail with nothing to fix.
             logger.warning(f"  ❓ Panel {panel_id}: {', '.join(unexplained)} with no defect named — asking again")
             second = judge(prompt + UNEXPLAINED_QUESTION.format(scores=', '.join(unexplained), threshold=threshold,
                                                                 reasoning=result.get('reasoning') or ''))
             if not second.get('api_error'):
                 result = second
-            if unexplained_scores(result, threshold):
+            if unexplained_scores(result, threshold, anyone):
                 logger.warning(f"  ❓ Panel {panel_id}: still no defect named — a fresh render, undirected")
     finally:
         for img in opened_ref_imgs:
@@ -1033,7 +1034,7 @@ def analyze_room_view(
     from lib.studio.artist import _anchor_visibility_block
     outdoor = view_suffix in _OUTDOOR_TRUTH_SOURCES
     place = 'outdoor location' if outdoor else 'room'
-    spatial_rule = f"{_VIEW_SPATIAL_RULES.get(view_suffix, '')} {behind_camera_rule(view_suffix)}".strip()
+    spatial_rule = f"{_VIEW_SPATIAL_RULES.get(view_suffix, '')} {view_rule(view_suffix)}".strip()
     anchor_block = (
         _anchor_visibility_block(
             anchor_points, view_suffix, camera_inset_m=0.0 if outdoor else WALL_INSET_M,
@@ -1265,7 +1266,7 @@ every view. Judge the image strictly against the description.
    that is missing, duplicated, or on the wrong wall/side is an issue.
 3. Check materials, colors, lighting and fixtures against the description.
 4. Check the camera: at the entrance, looking into the room.
-   {behind_camera_rule('View-From-Entrance')}
+   {view_rule('View-From-Entrance')}
    The room is empty: no people, no text, no captions, no panels.
 {sketch_step}
 ## SCORING
@@ -1326,7 +1327,12 @@ The image is the BASE-TRUTH reference "View-Primary" of an empty outdoor locatio
 4. List buildings, openings, landmarks and street furniture in the image; each must be described.
    An unrequested landmark or a missing named one is an architecture issue.
 5. Check materials, era, weather, time of day and light against the description.
-   The location is empty: no people, no text, no captions, no panels.
+   The location is empty: no people, no text, no captions, no panels.{'' if rooftop else f'''
+6. LANDMARKS: people and things are placed by them. Along each built or planted side, and at the
+   far end, a distinct landmark at least {LANDMARK_HEIGHT_M:g} m tall must show about every {LANDMARK_GAP_M:g} m of depth.
+   A side that is one uniform facade or hedge for longer, a described landmark too small or too
+   alike its neighbours to tell apart, or left and right sides that look the same (a turned view
+   could not be told from its mirror) is a high-severity architecture issue.'''}
 
 ## SCORING
 

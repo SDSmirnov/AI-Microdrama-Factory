@@ -16,7 +16,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 from lib.core.utils import atomic_write, safe_name
 from lib.studio.render3d.shapes import HEADROOM_M
-from lib.studio.room_geometry import (LEVEL_M, STEP_REACH_M, door_sill_m, flight_facing, reaches, resolve_room_height_m,
+from lib.studio.room_geometry import (LEVEL_M, LEVEL_OPENING, STEP_REACH_M, door_sill_m, flight_facing, reaches, resolve_room_height_m,
                                      underfoot_m, up_a_level)
 from lib.studio.room_models import (CATEGORY_HEX, DEFAULT_HEIGHT_M, FLOOR_STANDING, PARTITION, WALL_TOL_M, ZERO_FOOTPRINT, classify_object,
                                    is_sloped, is_spot, walkable_floor_m)
@@ -54,9 +54,9 @@ PLAN_RULES = (
     "height, and let a flight or landing reach the sill. A flight's facing_degrees_y points to its foot, so a flight "
     "running down from the entrance faces away from it (180 when it runs toward the far wall). Spots on the steps "
     "stand inside the flight's footprint.\n"
-    "- A spot or object a level up (an attic, loft, mezzanine, upper or half landing) stands on a landing object under "
-    "it, its height_m the floor height there; a landing higher than a person walks under is drawn on posts. Stairs "
-    "reach it.\n"
+    f"- {LEVEL_OPENING} A flight up to another level runs to the ceiling under that opening; no landing, spot or "
+    f"object stands above {HEADROOM_M:g} m. A spot on a half landing or a stage stands on a landing object under it, "
+    "its height_m the floor height there, and stairs reach it.\n"
 )
 
 _ON_STEPS = re.compile(r'\b(?:steps?|stairs?|treads?|flight)\b')
@@ -99,6 +99,9 @@ def _level_issues(anchors: dict, w: float, d: float) -> list[str]:
         issues.append(f"spots a level up with nothing under them: {', '.join(floating)}; add a landing object under "
                       f"each (id ending in -platform, its footprint covering the spot, height_m its floor height) "
                       f"and let the stairs reach it")
+    if upper := [o['id'] for o in walks if not is_sloped(o) and walkable_floor_m(o) > HEADROOM_M]:
+        issues.append(f"{', '.join(upper)}: a floor above {HEADROOM_M:g} m is another level, so another room. Drop it, "
+                      "and whatever stands on it; let the flight run to an opening at the ceiling")
     room_h, _ = resolve_room_height_m(anchors)
     for o in objects:
         if (category := classify_object(o)) not in FLOOR_STANDING - _UNLIFTED or walkable_floor_m(o) is not None:

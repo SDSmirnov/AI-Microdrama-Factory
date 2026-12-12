@@ -156,7 +156,7 @@ class GeminiLLM(BaseLLM):
                     config=config,
                 )
                 try:
-                    return parse_json(resp.text)
+                    return parse_json(resp.text, schema)
                 except json.JSONDecodeError as e:
                     logger.error(f"❌ Gemini JSON parse error: {e}. Response: {resp.text[:500]}")
                     raise
@@ -365,7 +365,7 @@ class GeminiLLM(BaseLLM):
                     config=config,
                 )
                 if schema:
-                    return parse_json(resp.text)
+                    return parse_json(resp.text, schema)
                 return {"text": resp.text}
             except Exception as e:
                 logger.error(f"❌ Gemini analyze_image error: {e}")
@@ -426,7 +426,7 @@ class GeminiLLM(BaseLLM):
                     config=config,
                 )
                 if schema:
-                    return parse_json(resp.text)
+                    return parse_json(resp.text, schema)
                 return {"text": resp.text}
             except Exception as e:
                 logger.error(f"❌ Gemini analyze_video error: {e}")

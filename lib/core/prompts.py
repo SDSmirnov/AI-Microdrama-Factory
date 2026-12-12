@@ -25,6 +25,16 @@ DOOR_HANDEDNESS = (
     "Keep them identical in every view: a mirrored view swaps image sides, never the physical hinge."
 )
 
+# Who acts: the bible typed CRAB's combat robots Object, so Pass 1A listed the crabs crawling ashore as props and their
+# panels had nobody to block, sketch or aim at (S01E01 S3P2-P9). The bible's types, Pass 1A's actors and panel_lint's
+# agent_prop_issues all read this.
+AGENTS = (
+    "WHO ACTS: a person, an animal, a creature, or a robot or machine that moves by its own will or program (a combat "
+    "robot, a drone, a guard dog) is a Character, and in a panel an actor in state.actors with a position and a "
+    "motion_action. A thing that is handled, carried, driven or used, or only falls, rolls or drifts, is an Object, "
+    "and in a panel a prop. A machine people ride or drive is a Vehicle."
+)
+
 # Posture words in blocking blocks are base classes; render (via the legend) and the panel QA judge both read this.
 POSTURE_CLASSES = (
     "A blocking posture (standing, seated, kneeling, crouching, lying) is a base class, not the action: a person "
@@ -247,6 +257,7 @@ def _substitute(text: str, config: dict | None = None) -> str:
             .replace("{{DIALOGUE_WORDS}}", str(dialogue_words(config)))
             .replace("{{DIALOGUE_ADAPTATION}}", DIALOGUE_ADAPTATION)
             .replace("{{JUST_BEFORE}}", JUST_BEFORE)
+            .replace("{{AGENTS}}", AGENTS)
             .replace("{{JUST_BEFORE_QA}}", JUST_BEFORE_QA)
             .replace("{{REVEAL_REACTION}}", reveal_reaction(config)))
 

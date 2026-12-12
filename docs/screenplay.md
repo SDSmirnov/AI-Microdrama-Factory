@@ -21,7 +21,8 @@
 2. **Pass 1A, state**:
    - who is in frame and where, their `visual_ref`, `must_show` / `must_hide`, and `parallel_action` for every non-focus entity;
    - each state's `place`;
-   - a holder of a focused prop is put in frame (`enforce.frame_focus_holders`).
+   - a holder of a focused prop is put in frame (`enforce.frame_focus_holders`);
+   - whatever moves by itself is an actor (`prompts.AGENTS`): a prop whose own clause walks, crawls, advances, emerges or turns its optics is retried as an actor (`panel_lint.agent_prop_issues`); a vehicle, a place, a thing worn or moved by someone and a passive form stay props.
 3. **Pass 1B, placement**: anchor + relation + posture per actor, never coordinates, and a `camera_position` that requests the view ([blocking.md](blocking.md)).
 4. **Pass 2, visual**: the frame description.
    - Room and outdoor panels with blocking are geometry-free: no header, frame side, depth, PROFILE, metres or mm. `panel_lint` flags geometry words.
@@ -51,7 +52,9 @@
   - The bible makes open air or water an Outdoor place (`archivist._RULES` 5, 7).
 - **Detours** (`detour`: `flashback` | `foresight` | `vision`; older `flashback: true`, read by `utils.detour`):
   - A detour is its own scene with `new_location` and 2–4 panels (`DETOUR_PANEL_COUNTS`), outside the 1–3 scene limit.
-  - A memory the source shows in images is a detour, one per event, its thought as voiceover; an event only named stays voiceover in the present scene. A place with no ref is still a detour, `location ''`.
+  - A memory the source shows in images is a detour, one per event, its thought as voiceover; an event only named stays voiceover in the present scene.
+  - Every scene names its place (`ledger.screenplay_issues`): an empty `location` or `environment.places` entry is an issue; a place without a card keeps its own name.
+  - With a bible that lists detours (`bible['detours']`), a detour scene names one in `detour_id` and is set in its `where`; `ledger.screenplay_issues(..., detour_ids)` flags any other detour scene. An older bible: no check.
   - The ledger and scene chaining skip it.
 - **`setting`** plus the detour kind becomes SCENE SETTING (`prompts.scene_setting`) in the screenplay passes, renders and grok-openrouter video prompts, replacing `AI_ERA_LOCK`.
 - A panel count with no grid layout is rendered panel by panel.
@@ -72,10 +75,14 @@
   - Prompts show the novel's bible chapter; scene passes show the scene.
   - Contract units, mentioned units (Russian inflections too) and units carried over from the previous scene outrank the chapter.
   - Checks still see every ref.
+- **Episodics** (`cast.story_scope`, `cast.story_block`): the chapter's bible entities with no ref, and the chapter's bible detours, go to the episode plan and the script editor. An episodic is background unless a detour scene features it.
+- **Casting requests** (`cast.requested_casting`, `screenplay._cast_gate`): a plan scene lists in `cast_requests` who and what it features with no ref; those, and every place with no ref, get a blank card in `ref_thriller/.requested/` (outside `ref_jsons`, so no stage loads it) and `screenplay` exits 3 after the checkpointed plan. A name the bible lacks keeps the plan's `source_quote` and `chapter`.
 - Place descriptions lose their empty-plate sentences (`cast.baseline`, `cast.EMPTY_PLATES`).
 - **Name rewriting**: code rewrites people, props, `references` and `location_references` to ref names; extras keep their names. Scene `location` stays free text.
 
 ## Continuity enforcement
+
+- **Unseen actors** (`panel_lint.unseen_actor_issues`, Pass 3): an actor who acts in `motion_prompt` is in the start frame, in `visual_end` (their ACTOR line), or entering in the motion itself ('X enters through …'); a look toward an off-frame actor is fine.
 
 A pass is retried once, keeping the better answer, on any of the checks below.
 

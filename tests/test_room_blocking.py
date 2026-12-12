@@ -766,7 +766,7 @@ class OutdoorSketchTests(unittest.TestCase):
         cam = SimpleNamespace(position=(4.0, 1.0, 1.6), target=(4.0, 6.0, 1.6), hfov=60)
         for suffix in [*_OUTDOOR_VIEW_SUFFIXES, 'View-From-Entrance']:
             b = SimpleNamespace(anchors={'room_m': [8, 8]}, camera=cam, aspect=(9, 16), poses={}, room_m=[8, 8],
-                                location='Street', suffix=suffix, cut_back=False, roll=0.0, cast=(), view_aspect=0.0)
+                                location='Street', suffix=suffix, cut_back=False, roll=0.0, cast=(), view_aspect=0.0, carried=())
             self.assertEqual(sketch_spec(b)['outdoor'], suffix in _OUTDOOR_VIEW_SUFFIXES, suffix)
 
 

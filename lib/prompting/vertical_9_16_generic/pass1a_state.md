@@ -23,6 +23,7 @@ The action has not started yet. Do not show mid-action or post-action body posit
 If you cannot derive the next state from the current state and the declared action, the action is incomplete — add the missing physical steps.
 
 **Every actor present in the scene** must be listed in `actors[]` in EVERY panel, regardless of `in_frame` status.
+{{AGENTS}}
 A character who "leaves the room" still has a state — they are at the door / in the hallway / off-frame but their last known position is recorded.
 
 ---

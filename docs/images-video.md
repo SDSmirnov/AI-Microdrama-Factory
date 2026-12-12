@@ -18,8 +18,10 @@
   - dramatic intensity below `min(threshold, qa.drama_floor)`;
   - a judge fail backed by an artifact;
   - a `[CRITICAL]` or `BLOCKING:` artifact.
+- **Nobody in frame** (no actor `in_frame`): only fidelity gates; the judge gets `qa_gate.NOBODY` (character consistency 10, an atmospheric panel is not failed on drama), and a style's `qa.md` never says an empty panel scores 0.
 - **What the judge sees** (`critic._qa_sketch`): the refs, then the panel's blocking sketch as geometry truth, then the panel, plus earlier fixes and how they ended.
 - **Results** go to `panels/NNN_PP_static.qa.json`, holding the kept image's scores, artifacts, `seats_seen` and fix (`must`, `not_in_frame`).
+- **One run per scene**: `panel-by-panel-with-qa` holds `panels/.scene_NNN.lock` (`storyboard._scene_lock`); a second run skips a held scene and exits non-zero.
 - **`--skip-existing`**: passed, unchanged panels are skipped; existing panels that never passed are only judged again, not re-rendered. To force a re-render of a passed panel, move its PNG and `.qa.json` aside.
 - **Fix choice** (`editor.refine_plan`): the judge's `fix_action` decides; code overrules only toward a re-render. Up to `MAX_PANEL_EDITS` (3) `edit_instructions` ops make a targeted edit: the ops alone, under a keep-everything-else lock, with only the refs they name. A re-render is forced by:
   - a hard scale or `BLOCKING:` artifact, or a shot-scale or framing defect (`editor._regen_reason`);
@@ -32,11 +34,13 @@
 
   "remove X" becomes X not in frame. A change phrased against the failed panel is dropped and logged. Artifact text never enters a prompt; only a free-text edit sees artifacts (`editor.edit_correction`).
 - **Unexplained low scores**: a sub-pass score with no named defect goes back to the judge once (`qa_gate.UNEXPLAINED_QUESTION`). If the answer still names none, the panel is re-rendered.
-- **Attempts**: a refinement never replaces a better earlier attempt. A rejected or non-improving edit escalates to a re-render. `refinements` records each action and whether it was kept.
+- **Attempts**: a refinement never replaces a better earlier attempt. A rejected or non-improving edit escalates to a re-render. `refinements` records each action and whether it was kept. A refine that raises (an API error, an empty image) costs its attempt only and is listed in `refine_errors`.
 
 ## Video prompt (`lib/animation/prompt_builder.py`)
 
 `animation <veo|grok|grok-openrouter>` runs image-to-video per panel. Each provider:
+
+- skips a panel whose `.qa.json` says `failed` (`animation.base.qa_failed`); `--force` (`FORCE=1`) animates it;
 
 - writes the latest take's exact prompt to `clips/clip_SS_PPP.prompt.txt`;
 - appends every paid attempt to `clips/takes.jsonl` (model, seconds, images, estimated cost (`null` without a price in `capabilities.MODELS`), status, prompt).

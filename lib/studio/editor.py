@@ -293,7 +293,8 @@ def refine_panel(
     prompts: Dict = None,
     escalate: bool = False,
 ) -> str:
-    """Write refined/<panel>_refined.png. Returns the action taken ('targeted' | 'edit' | 'regen'), '' on failure.
+    """Write refined/<panel>_refined.png. Returns the action taken ('targeted' | 'edit' | 'regen'), '' when
+    there is nothing to refine; a failed or empty render raises, and the caller records it.
     escalate: the last edit did not fix the panel, so re-render it."""
     from lib.studio.artist import _panel_image_size
     panels_dir = project.panels_dir if project else DEFAULT_OUTPUT_DIR / "panels"
@@ -460,36 +461,30 @@ def refine_panel(
                 mode = 'regen'
                 anchor_context, regen_refs = regen_context(True)
                 img_bytes = _regenerate_t2i(llm, scene, panel, frame_type, regen_refs, aspect_ratio, prompts=prompts, anchor_context=anchor_context, brief=regen_brief(qa_data, anchor_context), config=config)
-    except Exception as e:
-        logger.error(f"❌ Generation error: {e}", exc_info=True)
-        return ''
     finally:
         original_img.close()
         for img in opened_ref_imgs:
             img.close()
 
+    if not img_bytes:
+        raise RuntimeError("empty image response")
     try:
-        if img_bytes:
-            atomic_write(refined_path, img_bytes)
-            logger.info(f"✅ Saved: {refined_path}")
+        atomic_write(refined_path, img_bytes)
+        logger.info(f"✅ Saved: {refined_path}")
 
-            meta_path = refined_path.with_suffix('.json')
-            meta = {
-                'scene_id': scene_id,
-                'panel_id': panel_id,
-                'frame_type': frame_type,
-                'original_file': str(original_path),
-                'references_used': loaded_refs,
-                'visual_description': visual_desc,
-                'action': mode,
-                **({'edit_instructions': ops} if ops else {}),
-            }
-            meta_path.write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding='utf-8')
-            return mode
-        else:
-            logger.error("❌ Empty image response")
-            return ''
-
+        meta_path = refined_path.with_suffix('.json')
+        meta = {
+            'scene_id': scene_id,
+            'panel_id': panel_id,
+            'frame_type': frame_type,
+            'original_file': str(original_path),
+            'references_used': loaded_refs,
+            'visual_description': visual_desc,
+            'action': mode,
+            **({'edit_instructions': ops} if ops else {}),
+        }
+        meta_path.write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding='utf-8')
+        return mode
     except Exception as e:
         logger.error(f"❌ Write error: {e}", exc_info=True)
         return ''

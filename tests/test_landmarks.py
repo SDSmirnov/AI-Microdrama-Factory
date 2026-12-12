@@ -1,0 +1,175 @@
+"""An outdoor place is told apart by its landmarks (room_geometry.LANDMARKS): Sniper's O'Connell Street was 105 m of
+one uniform facade a side with a 0.9 m barber pole for a mark, so a body, a car or a man placed by an anchor id had
+nothing in the picture to stand by."""
+import io
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
+
+from PIL import Image
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from lib.core.project import Project
+from lib.studio import critic
+from lib.studio.artist import _render_single_ref
+from lib.studio.artist import room_anchors
+from lib.studio.bible_casting import Slot, _slot_line
+from lib.studio.room_blocking import Pose, landmark_clause, world_disposition
+from lib.studio.room_geometry import LANDMARKS, landmark_issues
+
+
+def building(id_, x, y, depth=0.1, h=15.0, label=''):
+    return {'id': id_, 'label': label or id_, 'x': x, 'y': y, 'width_x': 0.05, 'depth_y': depth, 'height_m': h}
+
+
+def mark(id_, x, y, h=4.0, label=''):
+    return {'id': id_, 'label': label or id_, 'x': x, 'y': y, 'width_x': 0.01, 'depth_y': 0.01, 'height_m': h}
+
+
+# 40 x 60 m: a landmark every 12 m on each side, two rows of buildings, zones by their landmarks
+GOOD = {'room_m': [40, 60], 'station': [0.5, 0.25], 'objects': [
+    building('left-red-brick-bank', 0.03, 0.25, 0.2), building('left-grey-stone-hotel', 0.03, 0.75, 0.2),
+    building('right-yellow-pub', 0.97, 0.25, 0.2), building('right-white-church-front', 0.97, 0.75, 0.2),
+    mark('left-gas-lamp', 0.1, 0.2), mark('left-iron-pump', 0.1, 0.4, 2.2), mark('left-oak-tree', 0.1, 0.6, 9),
+    mark('left-statue', 0.1, 0.8, 5), mark('right-pillar-box', 0.9, 0.2, 2.1), mark('right-tram-pole', 0.9, 0.4, 7),
+    mark('right-green-awning', 0.9, 0.6, 3), mark('right-clock-post', 0.9, 0.8, 4.5),
+    {'id': 'left-sidewalk-curb', 'x': 0.1, 'y': 0.5, 'width_x': 0.05, 'depth_y': 1.0, 'height_m': 0.15}],
+    'zones': [{'id': 'gas-lamp-corner', 'x': 0.15, 'y': 0.2}, {'id': 'tram-pole-stop', 'x': 0.85, 'y': 0.4}]}
+
+# the street as read: one facade row a side, a pole under a metre, open-road zones
+OCONNELL = {'room_m': [46, 105], 'objects': [
+    building('left-commercial-facade-row', 0.03, 0.5, 1.0), building('right-midground-corner-facade', 0.97, 0.71, 0.58),
+    building('right-foreground-facade', 0.97, 0.19, 0.38),
+    mark('barber-shop-striped-pole', 0.94, 0.43, 0.9), mark('far-upper-street-horizon', 0.5, 0.98, 14)],
+    'zones': [{'id': 'midground-roadway-corridor', 'x': 0.5, 'y': 0.55}]}
+
+
+class IssueTests(unittest.TestCase):
+
+    def test_a_street_marked_every_twelve_metres_with_zones_by_its_landmarks_passes(self):
+        self.assertEqual([], landmark_issues(GOOD))
+
+    def test_oconnell_street_reads_as_unmarked_unsplit_with_a_zone_at_nothing(self):
+        issues = '\n'.join(landmark_issues(OCONNELL))
+        self.assertIn('the left side has no landmark over 0-105 m', issues)
+        self.assertIn('the right side has no landmark', issues)  # the pole is under 2 m: no landmark
+        self.assertIn('left-commercial-facade-row runs 105 m along the left side as one object: split it', issues)
+        self.assertIn('zone midground-roadway-corridor is', issues)
+
+    def test_mirrored_sides_unsized_marks_and_zones_misnamed_are_issues(self):
+        twin = json.loads(json.dumps(GOOD))
+        for o in twin['objects']:
+            if o['id'].startswith('right-') and o['height_m'] < 15:
+                o['label'] = o['id'] = 'right-' + {'pillar-box': 'gas-lamp', 'tram-pole': 'iron-pump',
+                                                   'green-awning': 'oak-tree', 'clock-post': 'statue'}[o['id'][6:]]
+        self.assertIn('the left and right sides have the same landmarks', '\n'.join(landmark_issues(twin)))
+        bare = json.loads(json.dumps(GOOD))
+        del bare['objects'][4]['height_m']
+        bare['zones'][1]['id'] = 'bus-stop'
+        issues = '\n'.join(landmark_issues(bare))
+        self.assertIn('give height_m for left-gas-lamp', issues)
+        self.assertIn('zone bus-stop lies by [right-tram-pole]: name it after it', issues)
+
+    def test_open_ground_with_nothing_built_skips_the_sides(self):
+        field = {'room_m': [60, 140], 'objects': [mark('boulder', 0.55, 0.31, 2.5)],
+                 'zones': [{'id': 'boulder-focus', 'x': 0.55, 'y': 0.31}]}
+        self.assertEqual([], landmark_issues(field))
+        self.assertEqual([], landmark_issues({'objects': []}))  # no box: nothing to measure
+
+
+class BlockTests(unittest.TestCase):
+
+    def blocking(self, suffix='View-Primary'):
+        pose = Pose(0.85, 0.45, 180.0, 'standing', 'tram-pole-stop', 'anchor')
+        return SimpleNamespace(suffix=suffix, anchors=GOOD, room_m=(40.0, 60.0), poses={'Max': pose})
+
+    def test_outdoors_a_spot_is_told_by_its_nearest_landmark(self):
+        b = self.blocking()
+        self.assertEqual(', 3 m from [right-tram-pole]', landmark_clause(b, 34.0, 27.0, 'tram-pole-stop'))
+        self.assertEqual(', by [right-tram-pole]', landmark_clause(b, 36.0, 24.2))
+        self.assertEqual('', landmark_clause(b, 36.0, 24.0, 'right-tram-pole'))  # it stands at the landmark itself
+        self.assertEqual('', landmark_clause(self.blocking('View-From-Entrance'), 34.0, 27.0))  # a room: furniture
+
+    def test_the_disposition_names_the_landmark(self):
+        line = world_disposition(self.blocking(), [{'name': 'Max', 'in_frame': True}])
+        self.assertIn('Max standing at [tram-pole-stop], 3 m from [right-tram-pole]', line)
+
+
+def png():
+    buf = io.BytesIO()
+    Image.new('RGB', (32, 32), (90, 90, 90)).save(buf, format='PNG')
+    return buf.getvalue()
+
+
+class PromptTests(unittest.TestCase):
+
+    class LLM:
+        def __init__(self, anchors=()):
+            self.renders, self.prompts, self.anchors = [], [], list(anchors)
+
+        def make_image(self, prompt, refs=None, **kwargs):
+            self.renders.append(prompt)
+            return png()
+
+        def analyze_image(self, image, prompt, schema=None):
+            self.prompts.append(prompt)
+            return self.anchors.pop(0) if self.anchors else {
+                'style_score': 10, 'architecture_score': 10, 'geometry_score': 10, 'issues': [],
+                'regeneration_prompt': '', 'edit_instructions': [], 'edit_prompt': ''}
+
+        def make_json(self, prompt, schema=None):
+            return self.analyze_image(None, prompt, schema)
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.project = Project()
+        self.project.ref_dir = Path(tmp.name)
+
+    def render(self, view, **extra):
+        llm = self.LLM()
+        _render_single_ref({'name': f'Elm-Street-{view}', 'type': 'Outdoor', 'visual_desc': 'A street.', **extra},
+                           {}, self.project, llm, force=True)
+        return llm.renders[0]
+
+    def test_casting_and_the_truth_render_ask_for_landmarks_derived_views_do_not(self):
+        street = {'key': 'elm', 'type': 'Outdoor', 'ref_name': 'Elm-Street'}
+        self.assertIn(LANDMARKS, _slot_line(street, Slot('elm', '', 'View-Primary', 'Elm-Street-View-Primary')))
+        self.assertNotIn(LANDMARKS, _slot_line(street, Slot('elm', '', 'View-Opposite', 'Elm-Street-View-Opposite')))
+        self.assertIn(LANDMARKS, self.render('View-Primary'))
+        self.assertNotIn(LANDMARKS, self.render('View-Opposite'))  # it copies the truth view: never invents marks
+        self.assertNotIn(LANDMARKS, self.render('View-Primary', ground=False))  # open water: nothing to mark
+
+    def test_the_truth_qa_checks_landmarks_except_on_a_roof(self):
+        image = Image.new('RGB', (8, 8))
+        for roof in (False, True):
+            llm = self.LLM()
+            critic.analyze_outdoor_description(llm, image, 'A street.', rooftop=roof)
+            self.assertEqual(not roof, 'LANDMARKS: people and things are placed by them' in llm.prompts[0])
+
+    def test_anchors_short_of_landmarks_are_read_again_then_saved_with_their_issues(self):
+        name = 'Elm-Street-View-Primary'
+        (self.project.ref_dir / 'elm-street-view-primary.json').write_text(
+            json.dumps({'name': name, 'type': 'Outdoor', 'visual_desc': 'A street.'}))
+        bare, fixed = json.loads(json.dumps(OCONNELL)), GOOD
+        for answers, issues in (([bare, fixed], False), ([bare, bare], True)):
+            llm = self.LLM(answers)
+            with mock.patch.object(room_anchors, 'load_character_refs'):
+                self.project.character_info = {name: {'name': name, 'type': 'Outdoor', 'visual_desc': 'A street.'}}
+                self.project.character_images = {}
+                with self.assertLogs('lib.studio.artist.room_anchors', level='INFO'):
+                    room_anchors.run_room_anchors(self.project, llm)
+            saved = json.loads((self.project.ref_dir / 'elm-street-view-primary.json').read_text())
+            self.assertEqual(2, len(llm.prompts))
+            self.assertIn('THEY FAILED THESE CHECKS', llm.prompts[1])
+            self.assertEqual(issues, bool(saved.get('landmark_issues')), saved.get('landmark_issues'))
+            self.assertEqual((bare if issues else fixed)['room_m'], saved['anchor_points']['room_m'])
+
+
+if __name__ == '__main__':
+    unittest.main()

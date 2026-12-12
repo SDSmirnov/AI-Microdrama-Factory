@@ -157,7 +157,7 @@ class ManualLLM(BaseLLM):
         if schema:
             parts.append(f"## JSON SCHEMA\n```json\n{json.dumps(schema, indent=2, ensure_ascii=False)}\n```\n")
         parts.append("Output strictly in JSON format.")
-        return parse_json(_ask("make_json", "\n".join(parts), _read_response, "JSON response"))
+        return parse_json(_ask("make_json", "\n".join(parts), _read_response, "JSON response"), schema)
 
     # ------------------------------------------------------------------
     # Text generation
@@ -237,7 +237,7 @@ class ManualLLM(BaseLLM):
         if schema:
             parts.append(f"## JSON SCHEMA\n```json\n{json.dumps(schema, indent=2, ensure_ascii=False)}\n```\n")
         parts.append("Output strictly in JSON format.")
-        return parse_json(_ask("analyze_image", "\n".join(parts), _read_response, "JSON analysis response", temps))
+        return parse_json(_ask("analyze_image", "\n".join(parts), _read_response, "JSON analysis response", temps), schema)
 
     def analyze_video(self, video, prompt: str, refs=None, schema: dict = None) -> dict:
         vid_label = str(video) if isinstance(video, (str, Path)) else "<binary blob>"
@@ -249,4 +249,4 @@ class ManualLLM(BaseLLM):
         if schema:
             parts.append(f"## JSON SCHEMA\n```json\n{json.dumps(schema, indent=2, ensure_ascii=False)}\n```\n")
         parts.append("Output strictly in JSON format.")
-        return parse_json(_ask("analyze_video", "\n".join(parts), _read_response, "JSON analysis response", temps))
+        return parse_json(_ask("analyze_video", "\n".join(parts), _read_response, "JSON analysis response", temps), schema)

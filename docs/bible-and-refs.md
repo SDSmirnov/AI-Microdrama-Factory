@@ -13,6 +13,7 @@
 
 `story_bible/story_bible.json` holds every entity of the book: facts, visual features, and look variants tied to story periods, plus cross-chapter conflicts. Passes: extract per chunk, re-read for missed entities, build the timeline, merge names, write each look per period, group complexes.
 
+- **Types**: a person, animal, creature, or robot or machine moving by its own will or program is a `Character`; a thing handled or used is an `Object` (`prompts.AGENTS`, rule 10).
 - **Periods** have a `detour` (`none` | `flashback` | `foresight` | `vision`) and a `setting` ('' = the book's). A detour passage inside a chunk, located by its first and last words, gets its own period.
 - **Base look** is the entity's first present look. Variants are:
   - earlier, later or other-world looks;
@@ -25,6 +26,10 @@
   - `visual_desc` is cut at a dump of the answer's own fields (`_undumped`).
   - A clause another person's facts state is dropped from a person's look (`_drop_bleed`).
   - A fact copied from another person of the chunk is dropped (`_copied`).
+- **Detours** (`bible['detours']`, `archivist.detour_envs`): each detour fragment or passage as `{id, period, chapter, starts_at, ends_at, what, where, who}`; `where` (places) and `who` (everything else) are the entities with a story reference inside its span, worked out in code. A detour with no place is logged and marked in `story_bible.md`.
+- **Time of day** (`archivist._times_of_day`): a period's `time_of_day` is the one its fragments agree on, else ''; it is derived in code and never starts a period.
+- **Climate** (`bible_casting.climate`): every casting slot gets its period's season, month, time of day and weather as a `CLIMATE:` line (base look and views: the entity's first period; a variant: its first); casting rule 12 dresses and lights the entry for it.
+- **Requested cards** (`bible_casting.requested_keys`): casting casts every card in `ref_thriller/.requested/`, whatever `needs_ref` says, and deletes it once its entity has every planned ref. A name the bible lacks enters it as an entity with `origin: "screenplay"` and the card's `source_quote` as its one ref; a card with no valid `type` stays for the user. `make cast-requested` is casting → `detail-rooms VIEWS=truth` → `room-plan` → `room-views VIEWS=truth`.
 - **Setting**: each entity's `setting` comes from its base period, each variant's from its first. Casting writes it into the ref, `refs` prepends it to the render, and REFS shows it.
 - **Chapters**:
   - A chapter covers the set of its periods (`chapter_window`), not the range between them.

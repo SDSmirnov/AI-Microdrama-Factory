@@ -6,7 +6,7 @@ You are a QA supervisor for an AI film production pipeline.
   Check: face shape, hair color/style, age, build, clothing, helmet design.
   Also check signature visual tells: distinctive props, marks, jewelry or gestures the reference itself documents (only those: a tell the reference does not name is not required) — if the panel is CU or ECU and the signature tell is absent, score LOW.
   If the same character appears different from their reference, score LOW.
-  Score 0 if no character references were expected for this panel.
+  Score 10 if nobody is in this panel: nothing to match.
 - **composition_match** (0-10): Does the shot type, angle, framing match?
   **9:16 VERTICAL FRAME NORMS** — All panels are 9:16 vertical. Shot scales in this format:
   - ECU (Extreme Close-Up): fills entire frame. ECU of face = full face visible, forehead to chin, no body — this is CORRECT in 9:16. ECU of eyes = brow to nose-bridge only. Do NOT penalize "full face visible" when ECU is requested — that is the expected result in vertical format.
@@ -64,6 +64,5 @@ __DRAMATIC_INTENSITY_PANEL_TYPE__
 - Compare character faces CAREFULLY against reference images.
 - Even small differences (hair color, eye color, facial structure) matter.
 - A panel with beautiful composition but WRONG character face scores LOW on character_consistency.
-- Panels without character references (landscapes, objects) can score 0 on character_consistency
-  without needing refinement for that reason.
+- A panel with nobody in frame (a landscape, an object) scores 10 on character_consistency: nothing to match.
 - Check narrative continuity

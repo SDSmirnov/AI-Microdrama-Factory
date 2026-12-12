@@ -9,7 +9,7 @@ import requests
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from lib.llm.base import JSON_ATTEMPTS, reask_on_bad_json
+from lib.llm.base import JSON_ATTEMPTS, parse_json, reask_on_bad_json
 from lib.llm.openrouter import OpenRouterLLM
 
 LOOPED = '{"scenes": [{"scene_id": 1, "panels": []}  ,  {"panels": [{"panel_index": 1}, {'
@@ -33,6 +33,31 @@ class ReaskTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             reask_on_bad_json(call, "m")
         self.assertEqual(call.call_count, 1)
+
+
+EPISODES = {'type': 'object', 'properties': {'episodes': {'type': 'array'}}, 'required': ['episodes']}
+QA = {'type': 'object', 'properties': {'fidelity': {'type': 'integer'}}, 'required': ['fidelity', 'drama']}
+
+
+class BareArrayTest(unittest.TestCase):
+    """A weak model answers an object schema with a bare array (ernie, review editor, 2026-12-12)."""
+
+    def test_an_array_goes_under_the_only_required_array_key(self):
+        self.assertEqual(parse_json('[{"episode_id": 2}]', EPISODES), {'episodes': [{'episode_id': 2}]})
+
+    def test_a_one_item_array_holding_the_object_is_unwrapped(self):
+        self.assertEqual(parse_json('[{"episodes": []}]', EPISODES), {'episodes': []})
+        self.assertEqual(parse_json('[{"fidelity": 3}]', QA), {'fidelity': 3})
+
+    def test_no_schema_or_an_array_schema_keeps_the_array(self):
+        self.assertEqual(parse_json('[1]'), [1])
+        self.assertEqual(parse_json('[1]', {'type': 'array'}), [1])
+
+    def test_an_unfittable_reply_is_asked_again(self):
+        llm = OpenRouterLLM(api_key="k", text_model="m", image_model="i")
+        with mock.patch.object(llm, "_call_openrouter", side_effect=['[1, 2]', '{"fidelity": 3}']) as call:
+            self.assertEqual(llm.make_json("p", QA), {"fidelity": 3})
+        self.assertEqual(call.call_count, 2)
 
 
 

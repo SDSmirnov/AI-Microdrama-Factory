@@ -279,7 +279,8 @@ class UpperLevelTests(unittest.TestCase):
         spot, ladder = _level_issues(stairwell(deck=False), 3.5, 6.0)
         self.assertIn('spots a level up with nothing under them: attic-landing', spot)
         self.assertIn("attic-ladder's z puts its foot 3.0 m up", ladder)
-        self.assertEqual(_level_issues(stairwell(), 3.5, 6.0), [])
+        [split] = _level_issues(stairwell(), 3.5, 6.0)  # a new plan: one level, one room
+        self.assertIn('attic-landing-platform: a floor above 2.2 m is another level, so another room', split)
         self.assertEqual(_level_issues(stairwell(deck=False, ladder_z=0.2), 3.5, 6.0)[1:], [])  # on the floor
 
     def test_the_ladder_stands_on_the_landing_and_the_chair_on_the_floor(self):
@@ -317,7 +318,18 @@ class UpperLevelTests(unittest.TestCase):
     def test_people_walk_under_a_landing_over_headroom_and_spots_on_it_are_no_furniture(self):
         plan = stairwell()
         issues = validate_plan(plan, build_sketch_spec(plan, [self.VFE], {}), [])
-        self.assertFalse([i for i in issues if 'furniture' in i or 'walkable path' in i or 'attic' in i], issues)
+        self.assertFalse([i for i in issues if 'furniture' in i or 'walkable path' in i], issues)
+        self.assertEqual([i for i in issues if 'attic' in i], [i for i in issues if 'another level' in i])
+
+    def test_a_stage_a_half_landing_and_a_flight_to_the_ceiling_are_one_level(self):
+        plan = stairwell(deck=False, ladder_z=0.2)
+        plan['zones'] = [z for z in plan['zones'] if z['id'] != 'attic-landing']
+        plan['objects'] += [
+            {'id': 'half-landing-platform', 'label': 'Half-Landing', 'x': 0.5, 'y': 0.917, 'z': 0.136,
+             'width_x': 1.0, 'depth_y': 0.167, 'height_m': 1.5},
+            {'id': 'stage-platform', 'label': 'Stage', 'x': 0.5, 'y': 0.5, 'z': 0.1, 'width_x': 0.4, 'depth_y': 0.2,
+             'height_m': 1.0}]
+        self.assertFalse([i for i in _level_issues(plan, 3.5, 6.0) if 'another level' in i])
 
 
 class PlanLLM:
@@ -601,3 +613,13 @@ class DoorTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class LevelOpeningTests(unittest.TestCase):
+    def test_room_views_and_the_plan_prompt_state_one_level_one_room(self):
+        from lib.studio.room_geometry import LEVEL_OPENING, view_rule
+        from lib.studio.room_plan import PLAN_RULES
+        self.assertIn(LEVEL_OPENING, view_rule('View-By-Far-Wall'))
+        self.assertIn('BEHIND THE CAMERA', view_rule('View-By-Far-Wall'))
+        self.assertNotIn(LEVEL_OPENING, view_rule('View-Primary'))
+        self.assertIn(LEVEL_OPENING, PLAN_RULES)

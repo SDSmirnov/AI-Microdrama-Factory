@@ -21,7 +21,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Optional
 
-from lib.animation.base import BaseAnimator, clip_path_for_panel, log_take, save_prompt
+from lib.animation.base import BaseAnimator, clip_path_for_panel, log_take, qa_failed, save_prompt
 from lib.animation.capabilities import caps_for, default_video_model, plan_clip
 from lib.animation.refs import RefBite, assemble_refs, default_max_refs
 from lib.animation.prompt_builder import _without_voiceover, build_video_prompt, simple_video_prompt
@@ -626,6 +626,7 @@ class GrokOpenRouterAnimator(BaseAnimator):
         out_dir: Path,
         scene_filter: int = None,
         panel_filter: int = None,
+        force: bool = False,
     ):
         """
         Batch-animate all panels from animation_metadata.json.
@@ -647,6 +648,8 @@ class GrokOpenRouterAnimator(BaseAnimator):
             for panel in sorted(scene.get('panels', []), key=lambda p: p['panel_index']):
                 panel_id = panel['panel_index']
                 if panel_filter is not None and panel_id != panel_filter:
+                    continue
+                if qa_failed(Path(panels_dir) / f"{scene_id:03d}_{panel_id:02d}_static.png", force):
                     continue
                 prep = self._prepare(scene, panel, Path(panels_dir))
                 if prep is None:
