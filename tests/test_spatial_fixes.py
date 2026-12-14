@@ -165,7 +165,7 @@ class SideWallMirror(unittest.TestCase):
 class PanelCameraAnchorBlock(unittest.TestCase):
     def test_canonical_view_keeps_image_x(self):
         block = artist._anchor_visibility_block(ANCHORS, 'View-From-Entrance')
-        self.assertIn('img_x≈0.20', block)
+        self.assertIn('img_x≈0.14', block)
         self.assertIn('H-FOV', block)
 
     def test_panel_camera_measures_from_itself(self):

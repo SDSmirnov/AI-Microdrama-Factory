@@ -14,11 +14,11 @@ from lib.core.utils import atomic_write, safe_name
 from lib.studio.blocking import Camera, basis
 from lib.studio.render3d.factory import commit_sidecar, get_engine
 from lib.studio.render3d.shapes import blocks_lens, lens_blockers, room_scenes
-from lib.studio.artist import _ROOM_VIEWS, _VIEW_CAMERA, _is_wall_camera, _view_aspect_ratio, _view_rig
-from lib.studio.artist.view_geometry import CLEAR_M, rooftop_rig, view_camera
+from lib.studio.artist import _ROOM_VIEWS, _VIEW_CAMERA, _view_aspect_ratio, _view_rig
+from lib.studio.artist.view_geometry import CLEAR_M, CUT_STATIONS, CUT_STRADDLE_M, rooftop_rig, view_camera, view_inset_m
 from lib.studio.artist.view_catalog import _OUTDOOR_VIEW_SUFFIXES, _STREET_VIEW_SUFFIXES, outdoor_views, rooftop
 from lib.studio.room_geometry import (CAMERA_HEIGHT_M, STEP_REACH_M, WALL_INSET_M, entrance_floor_m, flight_base_m, flight_facing,
-                                     on_level, rebased, resolve_room_height_m, station_mass, underfoot_m)
+                                     on_level, rebased, resolve_room_height_m, room_eye_m, station_mass, underfoot_m)
 from lib.studio.room_models import (
     CATEGORY_HEX,
     DEFAULT_FOOTPRINT_M,
@@ -35,8 +35,10 @@ from lib.studio.room_models import (
     ZERO_FOOTPRINT,
     classify_object,
     door_opens,
+    is_armless,
     is_facade,
     is_backless,
+    is_enclosed_desk,
     is_swivel,
     keyword_dims_m,
     partition_pieces,
@@ -112,14 +114,15 @@ def _hinge_sign(hinge_side, along_x: bool) -> int:
 
 
 def _cut(objects: list[dict], position: list[float], forward: tuple[float, float],
-         back: float, lens: tuple | None = None, inset: float = WALL_INSET_M) -> dict:
+         back: float, lens: tuple | None = None, inset: float = WALL_INSET_M, station: bool = False) -> dict:
     """Section cut `back` metres ahead of the camera, `inset` metres into the room (a close shot's: just past the wall).
 
     Objects centred before the cut are hidden whole, as the anchor block lists
     them hidden. The clip plane stops at the nearest kept object's front face so
     none is sliced, and never falls short of the wall's inner face: a ceiling or partition running the room's depth
     reaches that face, and a close shot's clip snapped onto it (Doppelganger S3P4 drew the far wall). lens: (camera,
-    target) in metres; objects in the camera's own space (blocks_lens) are struck, not clipped against.
+    target) in metres; objects in the camera's own space (blocks_lens) are struck, not clipped against. station: a
+    Center or By-* cut, where an object reaching CUT_STRADDLE_M past the cut is kept, sliced, and listed `sliced_ids`.
     """
     if lens:
         objects = [o for o in objects if not blocks_lens(o, *lens)]
@@ -131,12 +134,32 @@ def _cut(objects: list[dict], position: list[float], forward: tuple[float, float
         sx, sy, _ = obj['size_m']
         return max(sx, sy) / 2 if obj['yaw_degrees'] else (sx if forward[0] else sy) / 2
 
-    culled = [o['id'] for o in objects if depth(o) < back]
-    kept_front = [depth(o) - half_extent(o) for o in objects if depth(o) >= back]
+    sliced = {o['id'] for o in objects if station and depth(o) < back
+              and round(depth(o) + half_extent(o) - back, 2) > CUT_STRADDLE_M}
+    culled_objs = [o for o in objects if depth(o) < back and o['id'] not in sliced]
+    culled_tables = [o for o in culled_objs if o.get('category') in ('table', 'counter')]
+    culled_ids = {o['id'] for o in culled_objs}
+    # Cull orphan chairs facing directly into a desk/counter that was removed by the wall cut.
+    for o in objects:
+        if o['id'] in culled_ids or o.get('category') != 'chair':
+            continue
+        rad = math.radians(o.get('yaw_degrees') or 0.0)
+        fx, fy = math.sin(rad), -math.cos(rad)
+        cx, cy = o['center_m'][0], o['center_m'][1]
+        for t in culled_tables:
+            dx, dy = t['center_m'][0] - cx, t['center_m'][1] - cy
+            along = dx * fx + dy * fy
+            across = abs(dx * fy - dy * fx)
+            if 0.0 < along <= max(t['size_m'][:2]) / 2 + 0.95 and across <= max(t['size_m'][:2]) / 2 + 0.2:
+                culled_ids.add(o['id'])
+                break
+    culled = [o['id'] for o in objects if o['id'] in culled_ids]
+    kept_front = [depth(o) - half_extent(o) for o in objects if o['id'] not in culled_ids | sliced]
     clip = max(back - inset + 0.02, min([back, *kept_front])) if back > 0 else 0.0
     # A camera standing inside the room (back < inset) has its wall behind it: nothing ahead to clip, and a
     # near plane at or behind the lens renders one flat colour.
-    return {'culled_ids': culled, 'clip_start_m': clip if clip > 0 else None}
+    return {'culled_ids': culled, 'clip_start_m': clip if clip > 0 else None,
+            **({'sliced_ids': [o['id'] for o in objects if o['id'] in sliced]} if sliced else {})}
 
 
 
@@ -153,6 +176,23 @@ def _edge_cut(objects: list[dict], facades: set[str], position: list[float], for
     return max((far for o in objects if o['id'] in facades for near, far in [span(o)] if near <= CLEAR_M),
                default=0.0) + WALL_INSET_M
 OUTDOOR_HEIGHT_M = 18.0  # a five-storey street front; anchors' room_height_m wins
+
+
+_RESTING_TOL_M = 0.15  # an anchor's stated foot this close to a floor piece's top under it stands on that top
+
+
+def _resting_top_m(obj: dict, anchors: dict, room_m, foot: float) -> float:
+    """Top of the floor piece an anchor's stated foot rests on, 0 without one: a 'floor' TV on its console was
+    sunk to the floor inside it (Learning). Only stated heights count: a default is no surface to rest on."""
+    def footprint(o):
+        return [(_fraction(o.get(k)) * m, _fraction(o.get(s)) * m / 2) for k, s, m in (('x', 'width_x', room_m[0]),
+                                                                                        ('y', 'depth_y', room_m[1]))]
+    (x, _), (y, _) = footprint(obj)
+    return max((top for o in anchors.get('objects', ()) if o.get('id') != obj.get('id') and (o.get('placement') == 'floor' or (
+                    o.get('placement') is None and classify_object(o) in FLOOR_STANDING))
+                for (ox, hx), (oy, hy) in [footprint(o)] if abs(x - ox) <= hx and abs(y - oy) <= hy
+                for top in [o.get('height_m')] if isinstance(top, (int, float)) and abs(top - foot) <= _RESTING_TOL_M),
+               default=0.0)
 
 
 _GROUNDED = frozenset({'door', 'column'})  # doors and the columns holding a deck up stand on the floor
@@ -175,7 +215,8 @@ def _row_seats(obj: dict, x: float, y: float, sx: float, sy: float) -> list[tupl
 
 
 def build_sketch_spec(anchor_points: dict, view_names: list[str], config: dict,
-                      visual_desc: str = '', outdoor: bool = False) -> dict:
+                      visual_desc: str = '', outdoor: bool = False,
+                      room_vocabulary: list[dict] | None = None) -> dict:
     """Convert anchor_points into a render spec for the Blender-side script."""
     anchor_points = rebased(anchor_points)
     level = float(anchor_points.get('station_level_m') or 0.0)
@@ -190,8 +231,12 @@ def build_sketch_spec(anchor_points: dict, view_names: list[str], config: dict,
     if outdoor and height_source != 'anchor_points.room_height_m':
         room_h, height_source = OUTDOOR_HEIGHT_M, 'outdoor default'
 
+    vocab_desc = {p['id']: p.get('description', '') for p in (room_vocabulary or []) if isinstance(p, dict) and p.get('id')}
+    seen_keys: set[tuple] = set()
     objects = []
     for obj in anchor_points.get('objects', []):
+        if obj.get('id') in vocab_desc and not obj.get('description'):
+            obj = {**obj, 'description': vocab_desc[obj['id']]}
         width_x = _fraction(obj.get('width_x'))
         depth_y = _fraction(obj.get('depth_y'))
         category = classify_object(obj)
@@ -218,6 +263,15 @@ def build_sketch_spec(anchor_points: dict, view_names: list[str], config: dict,
             _is_full_height_wall(obj, category)
             or outdoor and is_facade(obj))
         local_footprint = False
+        custom_shape = (obj.get('custom_shape') if isinstance(obj.get('custom_shape'), dict)
+                        and obj['custom_shape'].get('operations') else None)
+        placement = obj.get('placement')
+        on_floor = (
+            placement == 'floor'
+            or (placement not in ('wall', 'ceiling') and category in FLOOR_STANDING and not (  # a wall shelf set hangs
+                category == 'shelf' and has_explicit_h and height_m < 1.2
+                and _fraction(obj.get('z')) * room_h - height_m / 2 > 0.8))
+        )
 
         # Floor-standing furniture stands on the floor, or on the stairs, landing or stage under it that its stated
         # foot reaches (the attic ladder on the attic landing): anchor z often encodes a visual position, not the
@@ -225,17 +279,16 @@ def build_sketch_spec(anchor_points: dict, view_names: list[str], config: dict,
         if full_height_wall:
             size_z = room_h
             center_z = room_h / 2
-        elif category in FLOOR_STANDING and not (  # a wall shelf set hangs: short, its underside above the counters
-                category == 'shelf' and has_explicit_h and height_m < 1.2
-                and _fraction(obj.get('z')) * room_h - height_m / 2 > 0.8):
+        elif on_floor:
             if category in _GROUNDED:
                 base = 0.0
             elif walkable_floor_m(obj) is not None:  # a flight from a landing starts on it
                 base = flight_base_m(obj, floor_anchors, (width_m, depth_m))
             else:
                 foot = max(0.0, _fraction(obj.get('z')) * room_h - height_m / 2)
-                base = underfoot_m(_fraction(obj.get('x')) * width_m, _fraction(obj.get('y')) * depth_m, floor_anchors,
-                                   (width_m, depth_m), up_to=foot + STEP_REACH_M)
+                base = max(underfoot_m(_fraction(obj.get('x')) * width_m, _fraction(obj.get('y')) * depth_m,
+                                       floor_anchors, (width_m, depth_m), up_to=foot + STEP_REACH_M),
+                           _resting_top_m(obj, floor_anchors, (width_m, depth_m), foot))
             size_z = min(height_m, room_h - base)
             center_z = base + size_z / 2
         elif category == 'artwork':
@@ -285,10 +338,13 @@ def build_sketch_spec(anchor_points: dict, view_names: list[str], config: dict,
             thickness = 0.02 if outdoor else min(min(size_x, size_y), 0.5)  # a facade slab would bury its doors and windows
             if nearest_wall in ('left', 'right'):
                 center_x = thickness / 2 if nearest_wall == 'left' else width_m - thickness / 2
-                size_x, size_y = thickness, span
+                size_x, size_y = (span, thickness) if custom_shape else (thickness, span)
             else:
                 center_y = thickness / 2 if nearest_wall == 'entrance' else depth_m - thickness / 2
                 size_x, size_y = span, thickness
+            if custom_shape:
+                facing = {'far': 0.0, 'left': 90.0, 'entrance': 180.0, 'right': 270.0}[nearest_wall]
+                local_footprint = True
         elif width_x < ZERO_FOOTPRINT and depth_y < ZERO_FOOTPRINT:
             # Zero-footprint anchors (31% of legacy objects) carry no size and
             # would render as 5 cm posts. Use a plausible footprint: wall items
@@ -317,7 +373,7 @@ def build_sketch_spec(anchor_points: dict, view_names: list[str], config: dict,
                 reach = min(max(span, thickness) / 2, width_m / 2, depth_m / 2)
                 center_x = min(max(center_x, reach), width_m - reach)
                 center_y = min(max(center_y, reach), depth_m - reach)
-        elif category in FACING_ALIGNED and isinstance(facing, (int, float)) and facing >= 0:
+        elif (category in FACING_ALIGNED or (custom_shape and category != 'door')) and isinstance(facing, (int, float)) and facing >= 0:
             # Directional models (stairs, benches, fences, animals) turn by facing_degrees_y; width_x/depth_y are
             # world extents, so a model turned sideways takes them swapped. Keep the footprint inside the room.
             local_footprint = True
@@ -341,6 +397,10 @@ def build_sketch_spec(anchor_points: dict, view_names: list[str], config: dict,
                    and isinstance(facing, (int, float)) and facing >= 0 else 0.0)
             door, along_x = {}, size_x >= size_y
             oid = obj.get('id') or obj.get('label', f'object-{len(objects)}')
+            dedup_key = (oid, round(center_x, 3), round(center_y, 3), round(center_z, 3))
+            if dedup_key in seen_keys:
+                continue
+            seen_keys.add(dedup_key)
             if category == 'door':  # wall-aligned; the model needs which way the room is
                 gap, wall = min((center_x, 'left'), (width_m - center_x, 'right'),
                                 (center_y, 'entrance'), (depth_m - center_y, 'far'))
@@ -356,6 +416,9 @@ def build_sketch_spec(anchor_points: dict, view_names: list[str], config: dict,
                              'yaw_degrees': 0.0, 'hinge_sign': 0}
                             for i, (c, size) in enumerate(() if outdoor else partition_pieces(
                                 [center_x, center_y, center_z], [size_x, size_y, size_z], width_m, depth_m, room_h))]
+                if custom_shape and door['opens'] in ('', 'none'):
+                    size_x, size_y = (size_x, size_y) if along_x else (size_y, size_x)
+                    yaw = {'far': 0.0, 'left': 90.0, 'entrance': 180.0, 'right': 270.0}[wall]
             objects.append({
                 'id': oid,
                 'category': category,
@@ -365,8 +428,11 @@ def build_sketch_spec(anchor_points: dict, view_names: list[str], config: dict,
                 'yaw_degrees': yaw,
                 'hinge_sign': _hinge_sign(obj.get('hinge_side'), along_x),
                 **door,
+                **({'custom_shape': custom_shape} if custom_shape and (category != 'door' or door.get('opens') in ('', 'none')) else {}),
                 **({'swivel': True} if category == 'chair' and is_swivel(obj) else {}),
+                **({'armless': True} if category == 'chair' and is_armless(obj) else {}),
                 **({'backless': True} if is_backless(obj) else {}),
+                **({'enclosed': True} if category == 'table' and is_enclosed_desk(obj) else {}),
             })
 
     views = []
@@ -383,21 +449,18 @@ def build_sketch_spec(anchor_points: dict, view_names: list[str], config: dict,
                           'forward': [fdx, fdy], 'hfov_degrees': _view_rig(suffix)[0],
                           'width_px': pixel_w, 'height_px': pixel_h})
             continue
-        # Wall views cut the room WALL_INSET_M inside the camera wall; the
-        # camera stands `back` metres behind that cut, outside the room when a
-        # natural lens needs the distance. Center and By-* views already encode
-        # their own distance from a wall: no cut, canonical position.
-        wall_camera = _is_wall_camera(cx, cy)  # outdoors: an edge camera in its facade, a raised station's on the deck
+        # Wall views cut the room WALL_INSET_M inside the camera wall, Center and By-* stations at their spot
+        # (view_inset_m); the camera stands `back` metres behind that cut, outside the room when a natural lens
+        # needs the distance.
+        inset = view_inset_m(suffix, cx, cy)  # outdoors: an edge camera in its facade, a raised station's on the deck
+        if suffix in CUT_STATIONS:  # the cut lies this far into the room from the wall behind it
+            inset = (fdx > 0) * cx * width_m + (fdx < 0) * (1 - cx) * width_m + (fdy > 0) * cy * depth_m + (fdy < 0) * (1 - cy) * depth_m
         hfov, back = _view_rig(suffix, (width_m, depth_m), room_h)
-        step = WALL_INSET_M - back if wall_camera else 0.0
-        position = [cx * width_m + fdx * step, cy * depth_m + fdy * step]
-        if back == 0:
-            position = [min(width_m - 0.05, max(0.05, position[0])),
-                        min(depth_m - 0.05, max(0.05, position[1]))]
+        *position, eye = view_lens_m(suffix, anchor_points, room_h, outdoor)
         pixel_w, pixel_h = _pixel_size(
             _view_aspect_ratio(suffix, (width_m, depth_m), config, room_h)
         )
-        eye = CAMERA_HEIGHT_M + (sill := entrance_floor_m(anchor_points) if suffix == 'View-From-Entrance' else 0.0)
+        sill = entrance_floor_m(anchor_points) if suffix == 'View-From-Entrance' else 0.0
         views.append({
             'name': name,
             'suffix': suffix,
@@ -405,7 +468,9 @@ def build_sketch_spec(anchor_points: dict, view_names: list[str], config: dict,
             **({'target_m': _look_down(position, (fdx, fdy), eye, depth_m - position[1], hfov, pixel_w / pixel_h)}
                if sill else {}),
             **((_cut(objects, position, (fdx, fdy), cut := _edge_cut(objects, facades, position, (fdx, fdy)), inset=cut)
-                if suffix in _OUTDOOR_VIEW_SUFFIXES else _cut(objects, position, (fdx, fdy), back)) if wall_camera else {}),
+                if suffix in _OUTDOOR_VIEW_SUFFIXES else _cut(objects, position, (fdx, fdy), back, inset=inset,
+                                                               station=suffix in CUT_STATIONS))
+               if inset is not None else {}),
             'forward': [fdx, fdy],
             'hfov_degrees': hfov,
             'width_px': pixel_w,
@@ -419,6 +484,23 @@ def build_sketch_spec(anchor_points: dict, view_names: list[str], config: dict,
         'meta': {'room_height_source': height_source},
         **({'station_level_m': level, 'station_mass': station_mass(anchor_points)} if level else {}),
     }
+
+
+def view_lens_m(suffix: str, anchor_points: dict, room_h: float, outdoor: bool = False) -> tuple[float, float, float]:
+    """Where a location view's sketch camera stands, in metres: a wall view or a Center/By-* station `back` behind
+    its cut (outside the room when set back past a wall), the others at their canonical spot; at mid-wall height indoors, eye level outdoors,
+    a raised entrance's sill above that."""
+    width_m, depth_m = map(float, anchor_points['room_m'][:2])
+    cx, cy, fdx, fdy = view_camera(suffix, anchor_points)
+    _, back = _view_rig(suffix, (width_m, depth_m), room_h)
+    inset = view_inset_m(suffix, cx, cy)
+    step = inset - back if inset is not None else 0.0
+    x, y = cx * width_m + fdx * step, cy * depth_m + fdy * step
+    if back == 0:
+        x, y = min(width_m - 0.05, max(0.05, x)), min(depth_m - 0.05, max(0.05, y))
+    eye = ((CAMERA_HEIGHT_M if outdoor or suffix in _OUTDOOR_VIEW_SUFFIXES else room_eye_m(room_h))
+           + (entrance_floor_m(anchor_points) if suffix == 'View-From-Entrance' else 0.0))
+    return x, y, eye
 
 
 def _look_down(position, forward, eye: float, run: float, hfov: float, aspect: float) -> list[float]:
@@ -490,9 +572,10 @@ def render_sketches(project, config: dict, blender_cmd: str = 'blender',
         elif rooftop(base):  # View-Primary too: its aerial renders from the anchors' sketch
             view_names = [f'{base}-{s}' for s, _ in outdoor_views(base)
                           if s == 'View-Primary' or f'{base}-{s}' in project.character_info]
-        else:  # outdoor: Opposite plus whichever cross-axis views the location has
-            view_names = [f'{base}-{s}' for s in sorted(_STREET_VIEW_SUFFIXES - {'View-Primary'})
-                          if s == 'View-Opposite' or f'{base}-{s}' in project.character_info]
+        else:  # outdoor: Opposite plus cross-axis views (and View-Primary when pre-planned from text)
+            prim = ['View-Primary'] if info.get('floor_plan') else []
+            view_names = [f'{base}-{s}' for s in prim + sorted(_STREET_VIEW_SUFFIXES - {'View-Primary'})
+                          if s in ('View-Primary', 'View-Opposite') or f'{base}-{s}' in project.character_info]
         groups.append((info, base, view_names, kind == 'Outdoor'))
 
     if not groups:
@@ -507,7 +590,8 @@ def render_sketches(project, config: dict, blender_cmd: str = 'blender',
             anchors = entrance_info['anchor_points']
             try:
                 spec = build_sketch_spec(
-                    anchors, view_names, config, entrance_info.get('visual_desc', '')
+                    anchors, view_names, config, entrance_info.get('visual_desc', ''),
+                    room_vocabulary=entrance_info.get('room_vocabulary'),
                 )
             except ValueError as exc:
                 logger.warning(f'  Sketch skipped for {base}: {exc}')
@@ -571,9 +655,11 @@ def render_sketches(project, config: dict, blender_cmd: str = 'blender',
             raise RuntimeError(f'failed to commit sketches: {exc}') from exc
 
     for name in changed:
-        # VTE does not render from its sketch.
+        # VTE renders from its sketch only when a floor_plan predates VFE/VTE.
         if name.endswith('-View-To-Entrance'):
-            continue
+            vfe_name = f"{name[:-len('-View-To-Entrance')]}-View-From-Entrance"
+            if not (project.character_info.get(vfe_name) or {}).get('floor_plan'):
+                continue
         json_path = project.ref_dir / f'{safe_name(name)}.json'
         if not json_path.exists():
             continue

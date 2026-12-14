@@ -235,15 +235,28 @@ def _voice_tag_for(speaker: str, voices: list) -> str:
 
 
 def _active_references(refs: list) -> str:
+    has_turn = any(b.role == "location" and getattr(b, "reveal_direction", "") for b in refs)
     lines = []
     for b in refs:
         if b.role == "first_frame":
             lines.append(f"{b.tag}: first frame of the clip, match its framing, composition and content exactly.")
         elif b.role == "location":
-            lines.append(
-                f"{b.tag} ({b.name}): {b.descriptor} — 100% matches the reference. "
-                "This controls geometry, materials, light and atmosphere ONLY, "
-                "not framing.")
+            reveal = getattr(b, "reveal_direction", "")
+            if reveal:
+                lines.append(
+                    f"{b.tag} ({b.name} — adjacent space: {reveal}): {b.descriptor} — "
+                    "100% matches this reference's architecture, materials and light as that direction enters view; "
+                    "do NOT blend or morph it into <IMAGE_0> at 0s.")
+            elif has_turn:
+                lines.append(
+                    f"{b.tag} ({b.name} — opening view around <IMAGE_0> at 0s): {b.descriptor} — "
+                    "100% matches the reference for the starting camera direction. "
+                    "This controls geometry, materials, light and atmosphere ONLY, not framing.")
+            else:
+                lines.append(
+                    f"{b.tag} ({b.name}): {b.descriptor} — 100% matches the reference. "
+                    "This controls geometry, materials, light and atmosphere ONLY, "
+                    "not framing.")
         else:
             lines.append(
                 f"{b.tag} ({b.name}, character): {b.descriptor} — 100% matches "
@@ -267,8 +280,14 @@ def _spatial_blocking(prompt_data) -> str:
         lines.append("Locked in place for the entire shot, do not shift: "
                      + ", ".join(anchors) + ".")
     if off:  # room_blocking.off_frame_fixtures: the model builds what the motion names
-        lines.append(f"Outside this shot: {', '.join(off)}. Never draw them nor open a wall for them; a look or a "
-                     "step toward one goes past the frame edge and touches nothing in frame.")
+        has_turn = any(b.role == "location" and getattr(b, "reveal_direction", "") for b in prompt_data.get("refs") or [])
+        if has_turn:
+            lines.append(f"Off-frame at 0s: {', '.join(off)}. Keep <IMAGE_0>'s starting walls intact at 0s "
+                         "(never paste off-frame doors/windows onto them); reveal them ONLY along the adjacent "
+                         "location reference's direction as the shot turns, tracks or cuts.")
+        else:
+            lines.append(f"Outside this shot: {', '.join(off)}. Never draw them nor open a wall for them; a look or a "
+                         "step toward one goes past the frame edge and touches nothing in frame.")
     return "\n".join(lines)
 
 
@@ -469,10 +488,16 @@ def _positive_locks(panel: dict, refs: list, voices: list, speakers: list) -> st
                      "breathe; no voices, whispers or narration in any language." + sounds)
     for b in refs:
         if b.role == "location":
-            locks.append(
-                f"{b.name} ({b.tag}) is a geometry, material, light and atmosphere "
-                "reference only — not framing; framing follows the shot "
-                "description.")
+            if reveal := getattr(b, "reveal_direction", ""):
+                locks.append(
+                    f"{b.name} ({b.tag}) is an off-screen spatial continuation ({reveal}): "
+                    "keep <IMAGE_0> unchanged at 0s and reveal this view's architecture and materials ONLY "
+                    "along that direction as the action/camera moves — never morph walls in place.")
+            else:
+                locks.append(
+                    f"{b.name} ({b.tag}) is a geometry, material, light and atmosphere "
+                    "reference only — not framing; framing follows the shot "
+                    "description.")
     off = [] if multi else off_screen(panel)
     if off:
         locks.append(
@@ -859,7 +884,7 @@ def build_video_prompt(panel: dict, refs: list, voices: list,
     if anchor_refs is None:
         anchor_refs = panel.get("anchor_refs") or (panel.get("state") or {}).get("anchor_refs")
     pd = {"panel": panel, "visual_start": vs, "header": header, "vs_clean": vs_clean,
-          "anchor_refs": anchor_refs, "spatial_map": spatial_map}
+          "anchor_refs": anchor_refs, "spatial_map": spatial_map, "refs": refs}
     audio_text, speakers = _audio_block(panel, voices)
     if sound := place_terrain(panel)[1]:
         audio_text = f"{audio_text}\n{sound}".strip()

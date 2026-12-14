@@ -344,6 +344,12 @@ def run_room_anchors(project: Project, llm: BaseLLM, room_filter: set[str] | Non
             anchors = _generate_room_anchors(info, llm, png_path=png_path, png_path_reverse=png_reverse)
         if not anchors:
             continue
+        from lib.studio.shape_classifier import classify_anchor_shapes
+        anchors = classify_anchor_shapes(
+            anchors, llm, ref_dir=project.ref_dir,
+            room_vocabulary=info.get('room_vocabulary'),
+            visual_desc=info.get('visual_desc', ''),
+        )
 
         sname = safe_name(name)
         json_path = project.ref_dir / f"{sname}.json"

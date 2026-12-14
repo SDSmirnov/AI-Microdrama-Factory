@@ -27,6 +27,8 @@ from lib.llm.openrouter import OpenRouterLLM
 from lib.studio import artist, room_sketch
 from lib.studio.artist import _VIEW_CAMERA, _project_image_x
 from lib.studio.room_sketch import build_sketch_spec, render_sketches, resolve_room_height_m
+from lib.studio.room_geometry import room_eye_m
+from lib.studio.render3d.shapes import room_scenes
 
 # Trimmed copies of two real room refs (VFE with anchors + derived view JSONs).
 FIXTURE = Path(__file__).resolve().parent / 'fixtures' / 'room_sketch'
@@ -368,14 +370,13 @@ class SpecTests(unittest.TestCase):
             _anchors(), ['Room-View-From-Entrance', 'Room-View-To-Entrance'], {}
         )
         first, second = spec['views']
-        # VFE is the 90° inventory master from the entrance wall plane, behind the 0.5 m cut.
-        self.assertEqual(first['position_m'][:2], [2.5, 0.02 * 8])
-        self.assertEqual(first['hfov_degrees'], 90.0)
-        self.assertEqual(second['position_m'][:2], [2.5, 0.98 * 8 - 0.5])
+        # Both stand behind their removed wall, the 5 m wall's half span filling a 75° frame at the cut: 3.26 m back.
+        back = 2.5 / math.tan(math.radians(artist.ROOM_LENS_HFOV / 2))
+        self.assertAlmostEqual(first['position_m'][1], 0.02 * 8 + 0.5 - back, places=2)
+        self.assertAlmostEqual(second['position_m'][1], 0.98 * 8 - 0.5 + back, places=2)
         self.assertEqual(second['forward'], [0.0, -1.0])
-        # A natural lens frames the 5 m wall from the cut plane: no setback.
-        self.assertEqual(second['hfov_degrees'], 55.0)
-        self.assertIsNone(second['clip_start_m'])
+        self.assertEqual(first['hfov_degrees'], artist.ROOM_LENS_HFOV)
+        self.assertEqual(first['position_m'][2], room_eye_m(3.0))
         # 5 m wide x 8 m deep x 3 m fallback ceiling: the view faces the
         # 5 x 3 wall, so it is landscape (16:9), not the old plan-ratio 3:4.
         self.assertEqual((first['width_px'], first['height_px']), (1024, 576))
@@ -402,24 +403,28 @@ class SpecTests(unittest.TestCase):
         self.assertGreater(side['clip_start_m'], wall_gap)
         self.assertLessEqual(side['clip_start_m'], 3.5)
 
-    def test_rig_keeps_center_and_by_views(self):
-        names = ['Room-View-Center-To-Far', 'Room-View-By-Far-Wall']
-        center, by_wall = build_sketch_spec(_anchors(room_m=(4.5, 6.5)), names, {})['views']
-        # 4.5 m far wall (+15% margin) from the 3.25 m centre; no cut.
-        self.assertAlmostEqual(center['hfov_degrees'], 77.0, delta=0.1)
-        self.assertNotIn('clip_start_m', center)
-        self.assertEqual(by_wall['hfov_degrees'], 110)
+    def test_panel_cameras_stand_at_the_station(self):
+        # The reference stands behind the station's cut; a panel camera stays at the spot with the in-room lens, so the
+        # cut never strikes a person standing behind the station.
+        from lib.studio.room_blocking import _panel_rig, panel_lens_m
+        anchors = _anchors(room_m=(4.5, 6.5))
+        self.assertEqual(panel_lens_m('View-Center-To-Far', anchors, 3.0), (2.25, 3.25))
+        self.assertAlmostEqual(_panel_rig('View-Center-To-Far', (4.5, 6.5), 3.0)[0], 77.0, delta=0.1)
+        self.assertEqual(_panel_rig('View-By-Far-Wall', (4.5, 6.5), 3.0)[1], 0.0)
 
-    def test_floor_before_the_cut_never_leaves_a_void(self):
+    def test_the_frame_fills_the_room_at_the_cut_and_never_past_it(self):
         from lib.studio.artist import _view_rig
-        from lib.studio.room_geometry import CAMERA_HEIGHT_M
-        for room_m, height in (((3.8, 6.5), 2.8), ((5.0, 4.0), 2.7), ((2.5, 2.5), 2.4)):
-            for suffix in ('View-From-Entrance', 'View-From-Left-Wall'):
+        for room_m, height in (((3.8, 6.5), 2.8), ((5.0, 4.0), 2.7), ((2.5, 2.5), 2.4), ((5.5, 4.0), 2.7)):
+            for suffix in ('View-From-Entrance', 'View-From-Left-Wall', 'View-Center-To-Far', 'View-By-Entrance'):
                 hfov, back = _view_rig(suffix, room_m, height)
-                aspect = artist._view_aspect_ratio(suffix, room_m, {}, height)
-                aw, ah = (int(p) for p in aspect.split(':'))
-                floor_hit = CAMERA_HEIGHT_M / (math.tan(math.radians(hfov) / 2) * ah / aw)
-                self.assertGreaterEqual(floor_hit + 1e-6, back, f'{room_m} {suffix}')
+                aw, ah = (int(p) for p in artist._view_aspect_ratio(suffix, room_m, {}, height).split(':'))
+                half_w = back * math.tan(math.radians(hfov) / 2)
+                half_h = half_w * ah / aw
+                eye, span = room_eye_m(height), room_m[1] if suffix == 'View-From-Left-Wall' else room_m[0]
+                section = (span / 2, eye, height - eye)
+                self.assertTrue(all(f <= s + 1e-2 for f, s in zip((half_w, half_h, half_h), section)), f'{room_m} {suffix}')
+                self.assertTrue(any(abs(f - s) < 2e-2 for f, s in zip((half_w, half_h, half_h), section)),
+                                f'{room_m} {suffix}: the frame falls short of the room at the cut')
 
     def test_prompt_lens_matches_the_sketch(self):
         names = [f'Room-View-{s}' for s in ('From-Entrance', 'To-Entrance',
@@ -430,16 +435,59 @@ class SpecTests(unittest.TestCase):
                 anchors, view['suffix'], camera_inset_m=0.5)
             self.assertIn(f"H-FOV:    ~{view['hfov_degrees']:.0f}°", block, view['suffix'])
 
-    def test_center_and_by_views_do_not_inset(self):
-        # Their canonical positions already encode a distance from a wall.
-        spec = build_sketch_spec(
-            _anchors(),
-            ['Room-View-Center-To-Far', 'Room-View-By-Entrance'],
-            {},
-        )
-        center, by_entrance = spec['views']
-        self.assertEqual(center['position_m'][:2], [2.5, 4.0])
-        self.assertEqual(by_entrance['position_m'][:2], [2.5, 0.15 * 8])
+    def test_center_and_by_views_cut_at_their_station(self):
+        # Martin-Daphne living room, 5.5 x 4 x 2.7 m: a lens at the centre station framed 4 m of the 5.5 m entrance
+        # wall and cut its floor line off; By-Entrance 0.88 m out framed a 1 m slab of the door. Each now cuts the
+        # room at its station and stands back behind the cut until the cut's cross-section fills the frame.
+        import math
+        anchors = _anchors(room_m=(5.5, 4.0), room_height_m=2.7)
+        names = ['Room-View-Center-To-Entrance', 'Room-View-Center-To-Far', 'Room-View-By-Entrance', 'Room-View-By-Far-Wall']
+        stations = {'Room-View-Center-To-Entrance': 2.0, 'Room-View-Center-To-Far': 2.0,
+                    'Room-View-By-Entrance': 1.2, 'Room-View-By-Far-Wall': 2.8}
+        from lib.studio.artist import _view_rig
+        for view in build_sketch_spec(anchors, names, {})['views']:
+            (_, y, eye), forward = view['position_m'], view['forward'][1]
+            back = _view_rig(view['suffix'], (5.5, 4.0), 2.7)[1]
+            self.assertAlmostEqual(y + forward * back, stations[view['name']], delta=0.01, msg=view['name'])
+            self.assertNotIn('target_m', view)  # level: the cut's floor enters at the frame's foot
+            half_w = back * math.tan(math.radians(view['hfov_degrees']) / 2)
+            half_h = half_w * view['height_px'] / view['width_px']
+            self.assertLessEqual(half_h, eye + 0.05, view['name'])  # no void under the floor at the cut
+            wall = abs(y - (0.0 if forward < 0 else 4.0))
+            self.assertGreaterEqual(wall * math.tan(math.radians(view['hfov_degrees']) / 2), 2.75 - 0.05, view['name'])
+
+    def test_by_view_culls_mid_room_furniture(self):
+        objects = [{'id': 'coffee-table', 'x': 0.5, 'y': 0.5, 'z': 0.2, 'width_x': 0.2, 'depth_y': 0.1},
+                   {'id': 'far-shelf', 'x': 0.5, 'y': 0.93, 'z': 0.3, 'width_x': 0.3, 'depth_y': 0.08}]
+        spec = build_sketch_spec(_anchors(objects, room_m=(5.5, 4.0), room_height_m=2.7), ['Room-View-By-Far-Wall'], {})
+        self.assertEqual(spec['views'][0]['culled_ids'], ['coffee-table'])
+
+    def test_an_object_across_a_station_cut_is_sliced_and_listed_partial(self):
+        # Martin-Daphne Center-To-Far: the sofa along the left wall, centred 5 cm short of the mid-room cut and
+        # reaching 1.1 m past it, vanished whole from sketch and prompt alike.
+        objects = [{'id': 'left-wall-sofa', 'x': 0.09, 'y': 0.488, 'z': 0.15, 'width_x': 0.173, 'depth_y': 0.575},
+                   {'id': 'near-lamp', 'x': 0.2, 'y': 0.3, 'z': 0.3, 'width_x': 0.05, 'depth_y': 0.05}]
+        anchors = _anchors(objects, room_m=(5.5, 4.0), room_height_m=2.7)
+        view, = build_sketch_spec(anchors, ['Room-View-Center-To-Far'], {})['views']
+        self.assertEqual((view['culled_ids'], view['sliced_ids']), (['near-lamp'], ['left-wall-sofa']))
+        block = artist._anchor_visibility_block(anchors, 'View-Center-To-Far', camera_inset_m=0.5)
+        hidden, partial = block.split('OBJECTS BEHIND THE CAMERA')[1].split('OBJECTS PARTIALLY VISIBLE')
+        self.assertIn('near-lamp', hidden)
+        self.assertIn('left-wall-sofa', partial)
+        # A wall view's cut still hides what stands against its wall whole.
+        view, = build_sketch_spec(anchors, ['Room-View-To-Entrance'], {})['views']
+        self.assertNotIn('sliced_ids', view)
+
+    def test_a_station_cut_never_slices_a_kept_object(self):
+        # By-Entrance, cut 1.2 m from the entrance: an armchair centred before the wall but reaching past the cut was
+        # drawn sliced; the clip stops at its face, past the far wall behind the lens.
+        chair = {'id': 'armchair-near', 'x': 0.3, 'y': 0.25, 'z': 0.2, 'width_x': 0.15, 'depth_y': 0.3}
+        view, = build_sketch_spec(_anchors([chair], room_m=(5.5, 4.0), room_height_m=2.7),
+                                  ['Room-View-By-Entrance'], {})['views']
+        lens_y, chair_back = view['position_m'][1], (0.25 + 0.15) * 4.0
+        self.assertEqual(view['culled_ids'], [])
+        self.assertLessEqual(view['clip_start_m'], lens_y - chair_back + 1e-6)
+        self.assertGreater(view['clip_start_m'], lens_y - 4.0)  # the far wall behind the lens is clipped
 
     def test_view_aspect_uses_room_cross_section_not_plan_ratio(self):
         from lib.studio.artist import _view_aspect_ratio
@@ -465,16 +513,41 @@ class SpecTests(unittest.TestCase):
             _view_aspect_ratio('View-From-Entrance', None, config, 2.6), '4:5'
         )
 
-    def test_wall_views_stand_at_the_cut_when_a_natural_lens_fits(self):
-        # Wide room: no setback, the camera stays at the cut, 0.5 m inside.
-        spec = build_sketch_spec(
-            _anchors(room_m=(12.0, 8.0)), ['Room-View-From-Left-Wall', 'Room-View-From-Right-Wall'], {}
-        )
-        left, right = spec['views']
-        # 12 m deep enough for 55° to frame the 8 m wall from the cut.
-        self.assertEqual(left['position_m'][:2], [0.02 * 12 + 0.5, 4.0])
-        self.assertEqual(right['position_m'][:2], [0.98 * 12 - 0.5, 4.0])
-        self.assertEqual(left['hfov_degrees'], 55.0)
+    def test_side_views_stand_mirrored_behind_their_walls_with_the_room_lens(self):
+        # Learning living room, 5.5 x 4 x 2.7 m: at 1.55 m and 55° from 0.36 m in, the floor entered 4.5 m out.
+        left, right = build_sketch_spec(_anchors(room_m=(5.5, 4.0), room_height_m=2.7),
+                                        ['Room-View-From-Left-Wall', 'Room-View-From-Right-Wall'], {})['views']
+        self.assertLess(left['position_m'][0], 0)
+        self.assertAlmostEqual(left['position_m'][0] + right['position_m'][0], 5.5)
+        self.assertEqual(left['hfov_degrees'], artist.ROOM_LENS_HFOV)
+        self.assertEqual(left['position_m'][2], 1.35)
+
+    def test_the_doorway_is_cut_at_the_entrance_door(self):
+        def shell(**door):
+            door = {'id': 'entrance-door', 'label': 'Door', 'category': 'door', 'x': 0.8, 'y': 0.0, 'z': 0.39,
+                    'width_x': 0.16, 'depth_y': 0.03, 'height_m': 2.1, **door}
+            spec = build_sketch_spec(_anchors(objects=[door], room_m=(5.5, 4.0), room_height_m=2.7),
+                                     ['Room-View-To-Entrance'], {})
+            scene, = room_scenes(spec)
+            return {m.name: m for m in scene.meshes if (m.name or '').startswith('entrance-wall')}
+        self.assertEqual(set(shell(opens='inward', leaf_state='closed')), {'entrance-wall'})  # no hole beside it
+        arch = shell(opens='none', leaf_state='open')
+        self.assertEqual(set(arch), {'entrance-wall-left', 'entrance-wall-right', 'entrance-wall-lintel'})
+        xs = [v[0] for v in arch['entrance-wall-left'].verts]
+        self.assertAlmostEqual(max(xs), 0.8 * 5.5 - 0.16 * 5.5 / 2, places=2)
+
+    def test_a_piece_whose_stated_foot_is_on_another_rests_on_it(self):
+        console = {'id': 'tv-console', 'x': 0.95, 'y': 0.5, 'z': 0.1, 'width_x': 0.08, 'depth_y': 0.45, 'height_m': 0.55,
+                   'placement': 'floor'}
+        tv = {'id': 'television', 'label': 'Flat television on the console', 'x': 0.95, 'y': 0.5, 'z': 0.319,
+              'width_x': 0.01, 'depth_y': 0.23, 'height_m': 0.62, 'placement': 'floor'}
+        lamp = {'id': 'floor-lamp', 'label': 'Floor lamp', 'x': 0.1, 'y': 0.1, 'z': 0.3, 'width_x': 0.05, 'depth_y': 0.05,
+                'height_m': 1.6, 'placement': 'floor'}
+        spec = build_sketch_spec(_anchors(objects=[console, tv, lamp], room_m=(5.5, 4.0), room_height_m=2.7),
+                                 ['Room-View-From-Entrance'], {})
+        z = {o['id']: o['center_m'][2] - o['size_m'][2] / 2 for o in spec['objects']}
+        self.assertAlmostEqual(z['television'], 0.55)
+        self.assertEqual(z['floor-lamp'], 0.0)
 
     def test_yaw_follows_facing_convention(self):
         objects = [{'id': 'desk', 'x': 0.5, 'y': 0.5, 'z': 0.5,
@@ -610,12 +683,12 @@ class InjectionTests(unittest.TestCase):
         # 3 images + 3 labels: sketch, VFE, VTE.
         self.assertEqual(len(llm.refs), 6)
         self.assertEqual(llm.refs[0].filename, str(room_sketch.sketch_path(self.ref_dir, self.derived)))
-        self.assertIn('IMAGE 1 — LAYOUT SKETCH', llm.refs[1])
+        self.assertIn('IMAGE 1 — GEOMETRY & FRAMING LOCK', llm.refs[1])
         self.assertEqual(llm.refs[2].filename, str(self.ref_dir / f'{self.entrance.lower()}.png'))
         self.assertIn('IMAGE 2 — BASE TRUTH', llm.refs[3])
         self.assertEqual(llm.refs[4].filename, str(self.ref_dir / f'{self.to_entrance.lower()}.png'))
         self.assertIn('IMAGE 3 — SECOND TRUTH', llm.refs[5])
-        self.assertIn('TRUTH CONTRACT', llm.prompt)
+        self.assertIn('TRUTH & FRAMING CONTRACT', llm.prompt)
 
     def test_vte_uses_vfe_alone_even_when_sketch_exists(self):
         llm = self.CapturingLLM()

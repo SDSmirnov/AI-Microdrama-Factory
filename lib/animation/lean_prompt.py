@@ -41,13 +41,20 @@ def _look(descriptor: str) -> str:
 def _who(panel: dict, refs: list, with_refs: bool = True) -> list[str]:
     """One line per reference: its tag bound to a name, look and frame side. Without references sent (image-to-video
     alone) only the people, untagged: a tag would name an image the model never got."""
+    has_turn = any(b.role == 'location' and getattr(b, 'reveal_direction', '') for b in refs or [])
     lines = []
     for b in refs or []:
         tag = f'{b.tag} = ' if with_refs else ''
         if b.role == 'first_frame':
             lines.append(f'{b.tag} is the first frame: the clip starts exactly on it.' if with_refs else '')
         elif b.role == 'location':
-            lines.append(f"{tag}the place ({b.name}): its materials and light, not the framing." if with_refs else '')
+            reveal = getattr(b, 'reveal_direction', '')
+            if reveal:
+                lines.append(f"{tag}adjacent view of the place ({b.name}), {reveal}: its architecture, materials and light as it comes into view; keep <IMAGE_0> unchanged at 0s." if with_refs else '')
+            elif has_turn:
+                lines.append(f"{tag}opening view of the place around <IMAGE_0> at 0s ({b.name}): its materials and light, not the framing." if with_refs else '')
+            else:
+                lines.append(f"{tag}the place ({b.name}): its materials and light, not the framing." if with_refs else '')
         elif b.role == 'character':
             lines.append(f"{tag}{b.name}: {_look(b.descriptor)}; {_on_screen(b.name, panel) or 'enters during the clip'}.")
         elif with_refs:

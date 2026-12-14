@@ -142,7 +142,7 @@ class PanelTests(unittest.TestCase):
                  'drama_requirements': {'shot_scale': scale, 'focus_priority': {'primary_target': 'Sniper'}},
                  'state': {'actors': [{'name': 'Sniper', 'position': 'at [firing-spot]', 'in_frame': True}]}}
             return blocking_block(panel_blocking(p, None, self.lookup, '16:9'))
-        self.assertRegex(block('MS'), r'another camera, \d+ m from this one .* never its framing, lens or scale')
+        self.assertRegex(block('MS'), r'another camera, \d+(\.\d)? m from this one .* never its framing, lens or scale')
 
     def test_the_screenplay_lists_the_edge_views_it_has_and_no_street_view(self):
         self.assertEqual(_counterpart_slugs(['Roof-View-Primary'], {'Roof-View-Front-Edge-In'}),

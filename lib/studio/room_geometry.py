@@ -24,6 +24,13 @@ WALL_INSET_M = 0.5
 
 # Adult eye level; _VIEW_CAMERA has no height component.
 CAMERA_HEIGHT_M = 1.55
+ROOM_EYE_MIN_M = 1.2
+
+
+def room_eye_m(room_h: float) -> float:
+    """Lens height of a room view: mid-wall, as an interior is photographed, so a level frame shows as much floor as
+    ceiling; never above eye level nor below ROOM_EYE_MIN_M (at eye level a 2.7 m room's floor entered 4.5 m out)."""
+    return min(CAMERA_HEIGHT_M, max(ROOM_EYE_MIN_M, room_h / 2))
 
 
 def camera_z_scale_m(room_h: float) -> float:
@@ -40,8 +47,8 @@ BEHIND_CAMERA = {
     'View-From-Right-Wall': 'the right wall (x=1) and everything mounted on it',
     'View-Center-To-Far': 'the entrance wall with its door, and the entrance half of the room',
     'View-Center-To-Entrance': 'the far wall with its windows, and the far half of the room',
-    'View-By-Far-Wall': 'the entrance wall and all mid-room furniture',
-    'View-By-Entrance': 'the far wall and all mid-room furniture',
+    'View-By-Far-Wall': 'the entrance wall and all mid-room furniture: the room is cut ~1.5 m before the far wall',
+    'View-By-Entrance': 'the far wall and all mid-room furniture: the room is cut ~1.5 m before the entrance wall',
     # Outdoor: View-Primary at the station, the others a quarter in looking across the middle (view_geometry.view_camera).
     'View-Primary': 'everything the description places BEHIND the station',
     'View-Opposite': 'the far end the description places AHEAD, beyond three quarters of the way',
@@ -87,6 +94,31 @@ LANDMARKS = (f"LANDMARKS: along each built or planted side, and at the far end, 
              f"doorway, a church front). The left side and the right side differ. A long row of facades is several "
              f"buildings, each with one trait of its own (colour, storeys, awning, cornice), never lettering. Every "
              f"standing spot lies by a landmark and is named after it.")
+
+# Nothing hides what is watched or bars what is opened (Martin-Daphne: the vocabulary set a lamp table between two
+# armchairs before the TV console, square in the sofa's sightline). The vocabulary, its critique and the plan prompt
+# all read FUNCTIONAL_LAYOUT; room_plan._front_issues checks the plan against the same numbers.
+FRONT_CLEAR_M = {'monitor': 0.8, 'cabinet': 0.5, 'shelf': 0.5}  # floor kept clear before the face, across its width
+LOW_M = 0.45  # a coffee table or a stool this low stands in front of anything
+FUNCTIONAL_LAYOUT = (f"FUNCTIONAL LAYOUT: nothing creates an unintended obstacle to SEE or USE other furniture, unless "
+                     f"the story needs that exact obstruction. Keep {FRONT_CLEAR_M['monitor']:g} m before a screen (TV, "
+                     f"monitor) and {FRONT_CLEAR_M['cabinet']:g} m before a cabinet, console, bookshelf or appliance, "
+                     f"across its width, free of anything taller than {LOW_M:g} m (a coffee table may stand there); no "
+                     f"lamp, side table, plant or chair back stands between a seat and the screen, fireplace or mirror "
+                     f"it faces. A wall too short for everything along it in one row: move side tables, lamps and "
+                     f"accent chairs to open corners or flanking spots, or drop set dressing the story does not name; "
+                     f"never layer them in front of a console or shelf. Every seat turns toward what it is used with: "
+                     f"the table, screen or people of its group; seats flanking one table face it from both sides, "
+                     f"never the same way.")
+# A bar or shop counter pushed against the wall leaves the barman or cashier nowhere to stand (frequent in earlier
+# plans). Read by the vocabulary, its critique and PLAN_RULES; room_plan._service_issues checks STAFF_AISLE_M.
+SERVICE_AISLE_M, STAFF_AISLE_M = 0.9, 0.6  # asked for, and the least a person stands in
+SERVICE_COUNTER = (f"SERVICE COUNTERS: a counter served across (a bar, a shop, café or pharmacy counter, a checkout, "
+                   f"a reception or ticket desk) stands out from the wall, with about {SERVICE_AISLE_M:g} m (never "
+                   f"under {STAFF_AISLE_M:g} m) of free floor behind it where the barman, cashier or clerk stands, and "
+                   f"that spot is its own zone (bar-behind-counter); a back bar, till shelf or bottle shelves may line "
+                   f"the wall behind that aisle. Customers stand and sit on the other side. A worktop used from its "
+                   f"front (a kitchen counter, a galley) stands against the wall.")
 
 
 def view_rule(view_suffix: str) -> str:

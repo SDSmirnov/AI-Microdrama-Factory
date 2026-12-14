@@ -110,7 +110,7 @@ class LocalFixRoutingTests(unittest.TestCase):
                          'regenerate_with_instructions')
         too_many = [_EDIT] * (critic.ROOM_QA_MAX_LOCAL_EDITS + 1)
         self.assertEqual(self._norm(7, too_many)['action'], 'regenerate_with_instructions')
-        self.assertEqual(self._norm(7, [])['action'], 'regenerate_with_instructions')
+        self.assertEqual(self._norm(7, [])['action'], 'accept')  # nothing reported: nothing to fix
         self.assertEqual(self._norm(4, [_EDIT])['action'], 'regenerate')
 
 
@@ -270,10 +270,13 @@ class QaLoopTests(_ProjectMixin, unittest.TestCase):
                 self.renders.append(prompt)
                 return _png_bytes((99, 99, 99))
 
-        local = _qa(7, edit_instructions=[_EDIT], edit_prompt='Remove the clipboard.')
+        high = {'category': 'architecture', 'severity': 'high', 'object': 'clipboard', 'expected': 'none',
+                'observed': 'one'}  # a high defect: a 7 without one keeps its layout after failed edits
+        local = _qa(7, edit_instructions=[_EDIT], edit_prompt='Remove the clipboard.', issues=[high])
         # attempt 1: local fix → edit scores no better; attempt 2: same verdict
         # must re-render instead of editing again.
-        llm = NoGainLLM([local, _qa(7), local, _qa(7)])
+        no_gain = _qa(7, issues=[high])  # the edit leaves the defect
+        llm = NoGainLLM([local, no_gain, local, no_gain])
         room_qa.run_view_qa_loop(
             self.project, llm, self.vte, config={}, threshold=9,
             max_attempts=3, edit_attempts=1,

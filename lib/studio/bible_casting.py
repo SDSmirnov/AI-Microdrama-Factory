@@ -467,7 +467,7 @@ Role: {entity['role']}
 
 RULES
 1. visual_desc: detailed, for image generation. Every bible feature visible in the entry is drawn, including those first named later in the book — they are already there.
-2. A view entry describes ONE camera angle (its Camera line), with image-left/right for that camera; what is behind the camera is not in frame. No multi-panel layouts.
+2. A view entry describes ONE camera angle (its Camera line) in strict 1-point rectilinear perspective perpendicular to the facing wall, with image-left/right for that camera. CLOSED INVENTORY across views: every view of one place shares the EXACT same set of doors, windows, furniture and wall decor — never invent casual props (coat racks, side consoles, clipboards, extra doors) in one view that are absent from the primary view, and omit visual details of objects behind the camera. No multi-panel layouts.
 3. A variation copies the base look's face, hair, skin and eyes verbatim (aged to its own age, with that age's build, when it is another age) and describes only what changes. Its clothing is its own: what its context gives it, in its own colours and fabrics — nothing of the base outfit, its colour included, unless the bible says the same garment is worn.
 4. video_visual_desc: concise; for characters keep build, clothing, face and what is worn or carried on the body with its placement. A prop taken out and used in one scene has its own ref: not part of a look.
 5. behavioral_signature and physical_vocabulary: characters only, from the excerpts (observable behaviour, together within 60 words); empty for everything else. voice: characters only, from what the excerpts say of their speech and age; a variation keeps its base's voice.

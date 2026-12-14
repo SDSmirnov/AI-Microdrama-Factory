@@ -91,7 +91,7 @@ class RoomScreenTests(unittest.TestCase):
         monitor = (0.5 * 6, 0.76 * 5, 0.38 * 3)
         self.assertGreater(looks_at(b.camera, monitor), 0.999)
         self.assertLess(b.camera.position[1], 0.55 * 5)  # behind his back
-        self.assertEqual(b.suffix, 'View-From-Entrance')
+        self.assertEqual(b.suffix, 'View-Center-To-Far')  # the depth station nearest the camera (2.5 m to its 2.4 m)
 
 
 class CarScreenTests(unittest.TestCase):

@@ -108,7 +108,7 @@ class RoomViewAspectTests(unittest.TestCase):
         block = _anchor_visibility_block(
             anchors, 'View-From-Left-Wall', camera_inset_m=critic.WALL_INSET_M
         )
-        self.assertIn('cut 0.5 m inside the camera wall', block)
+        self.assertIn('Near clip: objects within 0.5 m of the camera wall are behind the lens and excluded', block)
         self.assertIn('MUST NOT APPEAR', block)
         self.assertNotIn('OBJECTS VISIBLE FROM THIS CAMERA ANGLE', block)
 

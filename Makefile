@@ -102,7 +102,7 @@ room-plan:  ## Floor plan first: checked VFE anchors from the description, *.pla
 	python cli.py --llm $(LLM) --style $(STYLE) room-plan $(if $(ROOMS),--rooms $(ROOMS),) $(if $(FORCE),--force,)
 
 room-views:  ## Truth-aware room + outdoor chains: truth view QA → anchors/sketch → derived views + QA (VIEWS=all|truth|used)
-	python cli.py --llm $(LLM) --style $(STYLE) room-views $(if $(ROOMS),--rooms $(ROOMS),) $(if $(VIEWS),--views $(VIEWS),) $(if $(NO_SKETCHES),--no-sketches,) $(if $(FORCE),--force,) $(if $(ALLOW_UNVERIFIED_VTE),--allow-unverified-vte,) $(if $(ALLOW_UNVERIFIED_VFE),--allow-unverified-vfe,)
+	python cli.py --llm $(LLM) --style $(STYLE) room-views $(if $(ROOMS),--rooms $(ROOMS),) $(if $(VIEWS),--views $(VIEWS),) $(if $(NO_SKETCHES),--no-sketches,) $(if $(FORCE),--force,) $(if $(ALLOW_UNVERIFIED_VTE),--allow-unverified-vte,) $(if $(ALLOW_UNVERIFIED_VFE),--allow-unverified-vfe,) $(if $(STRICT_TRUTH),--strict-truth,)
 
 book:  ## Whole book: spirit (once) → split-book into BOOK_RAW (once) → logic → bible → logic on bible conflicts → bible
 	@[ -f custom_prompts/archivist_guide.md ] || $(MAKE) spirit

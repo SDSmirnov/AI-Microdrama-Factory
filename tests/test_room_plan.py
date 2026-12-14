@@ -15,9 +15,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from lib.core.project import Project
 from lib.studio import artist, room_qa
-from lib.studio.artist.view_geometry import _view_rig
-from lib.studio.room_geometry import WALL_INSET_M, entrance_floor_m, flight_facing, underfoot_m, up_a_level
-from lib.studio.room_plan import _level_issues, _out_of_reach, run_room_plans, validate_plan
+from lib.studio.artist.view_geometry import ROOM_LENS_HFOV, _view_rig
+from lib.studio.room_geometry import FUNCTIONAL_LAYOUT, SERVICE_COUNTER, WALL_INSET_M, entrance_floor_m, flight_facing, underfoot_m, up_a_level
+from lib.studio.room_plan import PLAN_RULES, _front_issues, _service_issues, _level_issues, _out_of_reach, run_room_plans, validate_plan
 from lib.studio.room_sketch import _view_meta, build_sketch_spec
 
 W, D = 3.0, 3.5  # the Chiomonte grocery: crates left, counter right with the shopkeeper's aisle behind it
@@ -104,8 +104,9 @@ class ValidateTests(unittest.TestCase):
         # Runaway S01E01 wine shop: a near-square sink facing 90° is drawn turned, its long side into the left wall.
         plan = grocery()
         plan['objects'].append(obj('wash-sink', 'Sink', -0.05, 0.35, 2.5, 3.0, h=0.9, facing=90))
-        [issue] = issues(plan)
-        self.assertIn('wash-sink extends outside the 3 x 3.5 m room (x -0.10–0.40 m', issue)
+        bounds, shelf = issues(plan)  # 0.15 m before the far-wall shelving, it also bars it
+        self.assertIn('wash-sink extends outside the 3 x 3.5 m room (x -0.10–0.40 m', bounds)
+        self.assertIn('wash-sink stands in front of far-wall-shelving', shelf)
 
     def test_openings_off_walls_outside_the_room_and_missing_ids(self):
         plan = grocery()
@@ -187,13 +188,103 @@ class ValidateTests(unittest.TestCase):
         self.assertIn('no door on the entrance wall', issues(plan)[-1])
 
 
+def living_room(side_table_x=4.53, **extra):
+    """Martin-Daphne, 5.5 x 4 m: a TV console along the right wall (its front toward the room, though its facing says
+    the entrance), the TV on it, armchairs angled before it, a coffee table, a train-style rack over a bench."""
+    w, d = 5.5, 4.0
+
+    def o(id, label, x0, x1, y0, y1, h, z=0.1, facing=0):
+        return dict(id=id, label=label, x=(x0 + x1) / 2 / w, y=(y0 + y1) / 2 / d, z=z, width_x=(x1 - x0) / w,
+                    depth_y=(y1 - y0) / d, height_m=h, facing_degrees_y=facing)
+
+    return {'room_m': [w, d], 'room_height_m': 2.7, 'objects': [
+        o('entrance-door', 'Door', 2.3, 3.2, 0, 0, 2.1, z=0.39),
+        o('right-wall-tv-console', 'TV console', 5.05, 5.5, 0.8, 3.1, 0.55),
+        o('right-wall-television', 'Television', 5.23, 5.31, 1.4, 2.5, 0.65, z=0.32, facing=270),
+        o('right-wall-armchair-near', 'Armchair', 3.5, 4.3, 0.75, 1.6, 0.8, facing=225),
+        o('center-coffee-table', 'Coffee table', 2.2, 3.3, 1.7, 2.3, 0.4),
+        o('right-wall-side-table', 'Side table', side_table_x, side_table_x + 0.5, 1.8, 2.3, 0.55),
+        o('left-wall-bench', 'Bench', 0.0, 0.5, 2.0, 3.5, 0.45),
+        o('left-wall-luggage-rack', 'Luggage rack', 0.0, 0.4, 2.0, 3.5, 0.3, z=0.7),
+        o('far-wall-desk', 'Desk', 1.0, 2.5, 3.3, 4.0, 0.75),
+        o('far-wall-monitors', 'Monitors', 1.2, 2.3, 3.9, 4.0, 0.45, z=0.6),
+    ]}
+
+
+class FrontTests(unittest.TestCase):
+    def test_a_lamp_table_before_the_tv_hides_its_screen(self):
+        # the plan carried out its vocabulary: a lamp table 'between the armchairs closer to the console', 0.25 m off
+        # it, square in the sofa's sightline; the armchairs flanking it and the low coffee table do not count
+        plan = living_room()
+        found = _front_issues(build_sketch_spec(plan, ['R-View-From-Entrance'], {}), [])
+        self.assertEqual(len(found), 1, found)
+        self.assertIn('right-wall-side-table stands in front of right-wall-television', found[0])
+
+    def test_a_table_beside_the_seats_rack_and_desk_screens_pass(self):
+        # beside the console, a bench under its rack, a desk under wall screens: all reached or watched over
+        plan = living_room(side_table_x=4.4)
+        plan['objects'][5]['y'] = 0.45 / 4.0
+        self.assertEqual(_front_issues(build_sketch_spec(plan, ['R-View-From-Entrance'], {}), []), [])
+
+    def test_the_story_may_put_it_there(self):
+        vocabulary = [{'id': 'right-wall-side-table', 'description': 'In front of the right-wall-television, '
+                                                                     'hiding it from the sofa.'}]
+        self.assertEqual(_front_issues(build_sketch_spec(living_room(), ['R-View-From-Entrance'], {}), vocabulary), [])
+
+    def test_the_rule_reaches_the_vocabulary_its_critique_and_the_plan(self):
+        from lib.studio.artist import room_detail as rd
+        for prompt in (rd._build_vocabulary_prompt('Living-Room', 'text', {}),
+                       rd._build_vocabulary_critique_prompt('Living-Room', 'text', 'desc', []), PLAN_RULES):
+            self.assertIn(FUNCTIONAL_LAYOUT, prompt)
+
+
+def hotel_bar(counter_x0=0.2, label='Bar counter', counter_id='bar-counter'):
+    """Dahl's hotel bar, 8 x 6 m: bottle shelves on the left wall, the bar counter before them."""
+    w, d = 8.0, 6.0
+
+    def o(id, label, x0, x1, y0, y1, h, z=0.1, facing=90):
+        return dict(id=id, label=label, x=(x0 + x1) / 2 / w, y=(y0 + y1) / 2 / d, z=z, width_x=(x1 - x0) / w,
+                    depth_y=(y1 - y0) / d, height_m=h, facing_degrees_y=facing)
+
+    return {'room_m': [w, d], 'room_height_m': 3.0, 'objects': [
+        o('bottle-shelves', 'Bottle shelves', 0.0, 0.2, 1.6, 4.6, 2.0),
+        o(counter_id, label, counter_x0, counter_x0 + 0.6, 1.2, 5.2, 1.1),
+        o('till', 'Till', counter_x0 + 0.08, counter_x0 + 0.53, 1.17, 1.62, 0.3, z=0.4),
+        o('bar-stool', 'Bar stool', counter_x0 + 0.7, counter_x0 + 1.1, 2.0, 2.4, 0.75),
+    ]}
+
+
+class ServiceCounterTests(unittest.TestCase):
+    def check(self, plan):
+        return _service_issues(plan, build_sketch_spec(plan, ['R-View-From-Entrance'], {}), [])
+
+    def test_a_bar_against_its_shelves_leaves_the_barman_no_floor(self):
+        # Dahl's hotel bar: the vocabulary put the counter 'against the left wall', flush with the bottle shelves
+        [issue] = self.check(hotel_bar())
+        self.assertIn('bar-counter leaves 0.00 m behind it for the barman or cashier', issue)
+
+    def test_a_bar_pulled_out_with_an_aisle_passes(self):
+        self.assertEqual(self.check(hotel_bar(counter_x0=1.1)), [])
+
+    def test_a_kitchen_counter_stands_at_its_wall(self):
+        self.assertEqual(self.check(hotel_bar(label='Kitchen counter', counter_id='kitchen-counter')), [])
+
+    def test_the_rule_reaches_the_vocabulary_its_critique_and_the_plan(self):
+        from lib.studio.artist import room_detail as rd
+        for prompt in (rd._build_vocabulary_prompt('Bar', 'text', {}),
+                       rd._build_vocabulary_critique_prompt('Bar', 'text', 'desc', []), PLAN_RULES):
+            self.assertIn(SERVICE_COUNTER, prompt)
+
+
 class VfeRigTests(unittest.TestCase):
-    def test_vfe_is_a_90_degree_master_from_the_doorway(self):
-        self.assertEqual(_view_rig('View-From-Entrance', [W, D], 2.6), (90.0, WALL_INSET_M))
+    def test_vfe_frames_the_whole_shop_from_behind_the_entrance_wall(self):
+        hfov, back = _view_rig('View-From-Entrance', [W, D], 2.6)
+        self.assertEqual(hfov, ROOM_LENS_HFOV)
+        self.assertGreater(back, WALL_INSET_M)
         spec = build_sketch_spec(grocery(), [VFE], {})
-        self.assertLess(spec['views'][0]['position_m'][1], 0.1)
+        self.assertLess(spec['views'][0]['position_m'][1], 0)
         meta = _view_meta(spec)[VFE]
-        self.assertTrue(meta['produce-crates-stack']['visible'])  # 42° off-axis: a 55° lens loses it
+        self.assertTrue(meta['produce-crates-stack']['visible'])  # by the entrance wall, off-axis
         self.assertLess(meta['produce-crates-stack']['img_x'], 0.5)
 
 
@@ -352,6 +443,9 @@ class RunPlansTests(unittest.TestCase):
         self.json.write_text(json.dumps({'name': VFE, 'type': 'Room', 'room_vocabulary': VOCABULARY,
                                          'visual_desc': 'ROOM SIZE: 3 m wide x 3.5 m deep, 2.6 m ceiling.'}))
         (self.ref_dir / 'grocery-view-from-entrance.png').write_bytes(b'old')
+        classifier = mock.patch('lib.studio.shape_classifier.classify_anchor_shapes', side_effect=lambda a, *_, **__: a)
+        classifier.start()
+        self.addCleanup(classifier.stop)
 
     def plan(self, plans, **kw):
         llm = PlanLLM([{**p, 'zones': p['zones'] or [{}]} for p in plans])
@@ -460,7 +554,7 @@ class PlannedChainTests(unittest.TestCase):
         sketch = str(self.ref_dir / 'grocery-view-from-entrance.sketch.png')
         prompt, refs = llm.renders[0]                       # the new sketch made the old VFE stale
         self.assertEqual(refs[0], sketch)
-        self.assertIn('FLOOR-PLAN SKETCH', refs[1])
+        self.assertIn('3D PERSPECTIVE GEOMETRY LOCK', refs[1])
         self.assertIn('GEOMETRY CONTRACT', prompt)
         vfe_prompt, vfe_images = llm.judged[0]
         self.assertIn('FLOOR-PLAN SKETCH of the same camera comes first', vfe_prompt)

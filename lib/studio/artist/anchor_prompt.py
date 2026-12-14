@@ -1,15 +1,16 @@
 """Anchor prompting: anchor ids, entrance points, spatial visibility block."""
 import json
 import logging
+import math
 
 from lib.core.project import Project
 from lib.core.utils import safe_name
 from lib.studio.artist.view_catalog import _OUTDOOR_VIEW_SUFFIXES, _X_AXIS_VIEWS
 from lib.studio.artist.view_geometry import (
     _VIEW_CAMERA, _VIEW_FACING_WALL, _VIEW_POSITION_LABEL, view_camera,
-    _is_wall_camera, _project_image_x, _view_hfov, _view_rig,
+    CUT_STRADDLE_M, _is_wall_camera, _project_image_x, _view_hfov, _view_rig, view_inset_m,
 )
-from lib.studio.room_geometry import CAMERA_HEIGHT_M, entrance_floor_m, resolve_room_height_m
+from lib.studio.room_geometry import CAMERA_HEIGHT_M, entrance_floor_m, resolve_room_height_m, room_eye_m
 
 logger = logging.getLogger(__name__)
 
@@ -51,7 +52,8 @@ def _anchor_visibility_block(anchor_points: dict, view_suffix: str, camera_ancho
     Objects at or behind the camera plane (depth ≤ 0.02) are listed as NOT VISIBLE.
     Returns empty string when anchor_points is absent or has no objects.
 
-    Wall views measure depth from the cut plane camera_inset_m into the room;
+    Wall views measure depth from the cut plane camera_inset_m into the room, Center and By-* stations from the
+    cut at their spot (view_inset_m);
     the lens and the camera's distance behind that cut come from _view_rig,
     as in the sketch (room_height_m defaults to the anchors' own height).
 
@@ -64,23 +66,24 @@ def _anchor_visibility_block(anchor_points: dict, view_suffix: str, camera_ancho
     if not objects or view_suffix not in _VIEW_CAMERA:
         return ''
 
-    cx, cy, fdx, fdy = view_camera(view_suffix, anchor_points)
+    raw_cx, raw_cy, fdx, fdy = view_camera(view_suffix, anchor_points)
+    cx, cy = raw_cx, raw_cy
     if camera_xy:
         cx, cy = camera_xy
     room_m: list = anchor_points.get('room_m') or []
-    # Match the sketch camera: wall-mounted views step 0.5 m into the room.
-    # This hides wall-mounted objects at the camera (they are behind the lens
-    # and the sketch culls them), instead of telling the model they are visible.
-    inset_applied = bool(
-        camera_inset_m and not camera_xy and _is_wall_camera(cx, cy)
-        and len(room_m) >= 2
-    )
+    # Match the sketch camera: wall-mounted views cut 0.5 m into the room, Center and By-* stations at their spot
+    # (view_inset_m). This hides what lies before the cut (behind the lens; the sketch culls it), instead of telling
+    # the model it is visible.
+    inset = view_inset_m(view_suffix, cx, cy) if camera_inset_m and not camera_xy and len(room_m) >= 2 else None
+    if inset is not None and _is_wall_camera(cx, cy):
+        inset = camera_inset_m
+    inset_applied = inset is not None
     if inset_applied:
         room_w0, room_d0 = float(room_m[0]), float(room_m[1])
         if room_w0 > 0:
-            cx += fdx * camera_inset_m / room_w0
+            cx += fdx * inset / room_w0
         if room_d0 > 0:
-            cy += fdy * camera_inset_m / room_d0
+            cy += fdy * inset / room_d0
     # Depth axis physical dimension: Y-axis views → room depth (room_m[1]); X-axis views → room width (room_m[0])
     depth_dim_m: float | None = (
         float(room_m[1]) if fdy != 0 and len(room_m) >= 2 else
@@ -120,12 +123,22 @@ def _anchor_visibility_block(anchor_points: dict, view_suffix: str, camera_ancho
             return 'background'
         return 'far-background'
 
-    def _z_label(z: float) -> str:
-        if z < 0.15:
+    def _height_label(obj: dict, oz: float, rh: float) -> str:
+        h = obj.get('height_m')
+        if isinstance(h, (int, float)) and h > 0 and rh > 0:
+            low_m = max(0.0, oz * rh - float(h) / 2.0)
+            top_m = min(rh, low_m + float(h))
+            band = ('floor-to-near-ceiling' if low_m < 0.25 and top_m >= 0.72 * rh else
+                    'tall floor-standing' if low_m < 0.25 and top_m >= 1.35 else
+                    'waist/desk-height' if low_m < 0.25 and top_m >= 0.65 else
+                    'low floor-level' if top_m < 0.65 else
+                    'upper-wall/ceiling-mounted' if low_m >= 1.2 else 'mid-wall-mounted')
+            return f"{low_m:.1f}–{top_m:.1f}m ({band})"
+        if oz < 0.15:
             return 'floor-level'
-        if z < 0.45:
-            return 'table-height'
-        if z < 0.75:
+        if oz < 0.45:
+            return 'lower-half'
+        if oz < 0.75:
             return 'mid-height'
         return 'ceiling-level'
 
@@ -146,10 +159,12 @@ def _anchor_visibility_block(anchor_points: dict, view_suffix: str, camera_ancho
     # Apparent size ∝ 1 / distance from the lens, which stands `back` behind depth 0.
     back_frac = back / depth_dim_m if depth_dim_m else 0.0
     size_ratio = (1.0 + back_frac) / (0.25 + back_frac)
+    eye_z = min(0.95, (CAMERA_HEIGHT_M if view_suffix in _OUTDOOR_VIEW_SUFFIXES else room_eye_m(room_height_m))
+                / max(1.5, float(room_height_m or 3.0)))
     perspective_note = (
         f"  Perspective: objects at depth 0.25 appear ~{size_ratio:.1f}× larger than at depth 1.0; "
         "closer objects sit lower in frame, farther objects converge toward the horizon "
-        "(eye-level ≈ z=0.45). Lateral spread widens near camera, compresses toward center at depth."
+        f"(eye-level ≈ z={eye_z:.2f}). Strict 1-point rectilinear perspective: opposite wall horizontal lines run parallel to top/bottom frame edges."
     )
     cam_lines = [
         'CAMERA SETUP:',
@@ -161,12 +176,11 @@ def _anchor_visibility_block(anchor_points: dict, view_suffix: str, camera_ancho
           if (sill := entrance_floor_m(anchor_points) if view_suffix == 'View-From-Entrance' and not camera_xy else 0.0)
           else []),
         *([] if camera_xy else [f'  H-FOV:    ~{hfov:.0f}°']),
-        *([f'  Cut:      the room is cut {camera_inset_m:.1f} m inside the camera wall — that wall '
-           'and everything before the cut are hidden; depth 0 is the cut']
+        *([f'  Near clip: objects within {inset:.1f} m of the camera wall are behind the lens and excluded'] if inset
+          else ['  Near clip: the room is cut at this position; everything behind the cut is removed and excluded']
           if inset_applied else []),
-        *([f'  Camera:   {back - camera_inset_m:.1f} m behind the wall, outside the room (fourth wall '
-           'removed, as on a film set) — natural perspective, no wide-angle distortion']
-          if back > camera_inset_m else
+        *([f'  Optics:   set back {back - (inset or 0.0):.1f} m for natural rectilinear perspective, zero wide-angle or corner distortion']
+          if back > (inset or 0.0) else
           [f'  Camera:   {back:.1f} m behind the cut, inside the room'] if back > 0 else []),
         perspective_note,
     ]
@@ -174,6 +188,13 @@ def _anchor_visibility_block(anchor_points: dict, view_suffix: str, camera_ancho
     # ── Per-object projection ──────────────────────────────────────────────────
     visible: list[str] = []
     hidden: list[str] = []
+    partial: list[str] = []  # straddling a Center or By-* cut: sliced in the sketch (room_sketch._cut)
+    station = inset == 0.0 and bool(depth_dim_m)
+    outside_frustum: list[str] = []
+    use_frustum = bool(not camera_xy and room_w and room_d and hfov > 0)
+    tan_half_hfov = math.tan(math.radians(hfov) / 2.0) if use_frustum else 0.0
+    lens_x_m = (raw_cx * room_w + fdx * (inset - back)) if (use_frustum and inset_applied) else (cx * (room_w or 1.0))
+    lens_y_m = (raw_cy * room_d + fdy * (inset - back)) if (use_frustum and inset_applied) else (cy * (room_d or 1.0))
 
     for obj in objects:
         ox = float(obj.get('x', 0.5))
@@ -195,16 +216,45 @@ def _anchor_visibility_block(anchor_points: dict, view_suffix: str, camera_ancho
                 "foreground edge at most, never in mid or far background"
             )
             continue
-        if depth <= 0.02:
+        if station and depth < 0:  # the sketch's own rule (room_sketch._cut): before the cut, strictly
+            reach_m = (depth + (wx if lateral_is_y else dy) / 2) * depth_dim_m  # its far face past the cut
+            (partial if round(reach_m, 2) > CUT_STRADDLE_M else hidden).append(
+                f"  - {_anchor_title(obj)}")
+            continue
+        if depth <= 0.02 and not station:
             suffix = ' ← CAMERA POSITION: at/behind camera — MUST NOT appear in this view' if is_cam_anchor else ''
             hidden.append(f"  - {_anchor_title(obj)}{suffix}")
             continue
 
-        img_x = _project_image_x(ox, oy, view_suffix)
-        footprint = dy if lateral_is_y else wx
-        half = footprint / 2.0
-        span_lo = max(0.0, img_x - half)
-        span_hi = min(1.0, img_x + half)
+        crop_note = ''
+        if use_frustum:
+            ox_m, oy_m = ox * room_w, oy * room_d
+            z_lens = (ox_m - lens_x_m) * fdx + (oy_m - lens_y_m) * fdy
+            lat_m = (ox_m - lens_x_m) * fdy - (oy_m - lens_y_m) * fdx
+            half_lat_m = ((dy * room_d) if lateral_is_y else (wx * room_w)) / 2.0
+            half_dep_m = ((wx * room_w) if lateral_is_y else (dy * room_d)) / 2.0
+            u_corners = [
+                0.5 + lc / (2.0 * zc * tan_half_hfov)
+                for lc in (lat_m - half_lat_m, lat_m + half_lat_m)
+                for zc in (max(0.2, z_lens - half_dep_m), max(0.2, z_lens + half_dep_m))
+            ]
+            raw_lo, raw_hi = min(u_corners), max(u_corners)
+            if raw_hi <= 0.01 or raw_lo >= 0.99:
+                outside_frustum.append(f"  - {_anchor_title(obj)}")
+                continue
+            img_x = 0.5 + lat_m / (2.0 * max(0.2, z_lens) * tan_half_hfov)
+            span_lo, span_hi = max(0.0, raw_lo), min(1.0, raw_hi)
+            footprint = span_hi - span_lo
+            if raw_lo < -0.02 or raw_hi > 1.02:
+                edge = 'image-left' if raw_lo < -0.02 and raw_hi <= 1.02 else ('image-right' if raw_hi > 1.02 and raw_lo >= -0.02 else 'both')
+                crop_note = f"  [PARTIALLY CROPPED at {edge} border — show only edge slice, do NOT widen or angle camera]"
+            img_x = min(1.0, max(0.0, img_x))
+        else:
+            img_x = _project_image_x(ox, oy, view_suffix)
+            footprint = dy if lateral_is_y else wx
+            half = footprint / 2.0
+            span_lo = max(0.0, img_x - half)
+            span_hi = min(1.0, img_x + half)
 
         dist_str = f', ~{depth * depth_dim_m:.1f}m' if depth_dim_m else ''
         # A shot camera with known metres uses the DEPTH bands of pass2_visual.md (FG ≤1.5 m,
@@ -224,15 +274,17 @@ def _anchor_visibility_block(anchor_points: dict, view_suffix: str, camera_ancho
             f"  - {_anchor_title(obj)}{cam_remark}\n"
             f"    {lateral_str}"
             f"  depth≈{depth:.2f} ({depth_label}{dist_str})"
-            f"  z≈{oz:.2f} ({_z_label(oz)})"
+            f"  height: {_height_label(obj, oz, float(room_height_m or 3.0))}"
         )
         if footprint > 0.02 and not camera_xy:
             line += f"  span img_x {span_lo:.2f}–{span_hi:.2f}"
+        if crop_note:
+            line += crop_note
         if is_cam_anchor:
             line += '  — do NOT render this object in mid or far background'
         visible.append(line)
 
-    if not visible and not hidden:
+    if not visible and not hidden and not partial and not outside_frustum:
         return ''
 
     lines: list[str] = cam_lines + ['']
@@ -242,9 +294,16 @@ def _anchor_visibility_block(anchor_points: dict, view_suffix: str, camera_ancho
             'OBJECTS VISIBLE FROM THIS CAMERA ANGLE (view-space coordinates):'
         )
         lines.extend(visible)
+    if outside_frustum:
+        lines.append('OBJECTS OUTSIDE THIS CAMERA FRUSTUM — DO NOT INCLUDE OR ROTATE CAMERA TO SHOW THEM:')
+        lines.extend(outside_frustum)
     if hidden:
         lines.append('OBJECTS BEHIND THE CAMERA — MUST NOT APPEAR IN THIS IMAGE:')
         lines.extend(hidden)
+    if partial:
+        lines.append('OBJECTS PARTIALLY VISIBLE — CUT BY THE ROOM SECTION AT THE CAMERA; SHOW ONLY THE PART THE 3D '
+                     'SKETCH SHOWS, AT ITS PLACE AND SIZE:')
+        lines.extend(partial)
     return '\n'.join(lines) + '\n'
 
 

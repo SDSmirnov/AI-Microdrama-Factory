@@ -153,7 +153,8 @@ def cmd_room_plan(args):
     project, prompts, config = load_project(style=args.style)
     llm = _make_llm(args.llm, project, system_prompt=prompts['screenplay'])
     rooms = [r for r in (args.rooms or '').split(',') if r.strip()] or None
-    s = run_room_plans(project, llm, config, rooms=rooms, force=args.force)
+    s = run_room_plans(project, llm, config, rooms=rooms, force=args.force,
+                       include_outdoor=not getattr(args, 'no_outdoor', False))
     logger.info(f"\n✅ Plans: {len(s['planned'])} written ({len(s['with_issues'])} with issues), "
                 f"{len(s['skipped'])} kept, {len(s['failed'])} failed. Review *.plan.png in {project.ref_dir}/")
     if s['failed']:
@@ -179,6 +180,7 @@ def cmd_room_views(args):
         edit_attempts=args.edit_attempts,
         allow_unverified_vte=getattr(args, 'allow_unverified_vte', False),
         allow_unverified_vfe=getattr(args, 'allow_unverified_vfe', False),
+        strict_truth=getattr(args, 'strict_truth', False),
         force=getattr(args, 'force', False),
         blender_cmd=getattr(args, 'blender', 'blender'),
         model=QA_JUDGE_MODEL,
@@ -217,8 +219,32 @@ def cmd_room_views(args):
         sys.exit(2)
 
 
+def cmd_classify_shapes(args):
+    from lib.studio.artist import load_character_refs
+    from lib.studio.room_sketch import render_sketches
+    from lib.studio.shape_classifier import ensure_project_shapes
+
+    project, prompts, config = load_project(style=args.style)
+    load_character_refs(project)
+    llm = _make_llm(args.llm, project, system_prompt=prompts['screenplay'])
+    rooms = {r.strip() for r in (args.rooms or '').split(',') if r.strip()} or None
+    updated = ensure_project_shapes(project, llm, room_filter=rooms, force=args.force)
+    logger.info(f"✅ Classified shapes for {updated} anchored place(s) in {project.ref_dir}/")
+    if args.sketches:
+        rendered = render_sketches(project, config, blender_cmd=args.blender, room_filter=rooms)
+        logger.info(f"✅ Re-rendered {len(rendered)} sketch(es)")
+
+
 def register(sub):
     sub.add_parser('init', help='Validate env and create directories').set_defaults(func=cmd_init)
+
+    p = sub.add_parser('classify-shapes',
+                       help='Batch-classify anchor categories via LLM and synthesize compound 3D custom_shape JSONs')
+    p.add_argument('--rooms', default=None, help='Comma-separated room/outdoor base names (default: all)')
+    p.add_argument('--force', action='store_true', help='Ignore .shape_cache and re-classify all objects')
+    p.add_argument('--sketches', action='store_true', help='Re-render 3D room sketches immediately after classifying')
+    p.add_argument('--blender', default='blender', help='Blender executable when --sketches is set (default: blender)')
+    p.set_defaults(func=cmd_classify_shapes)
 
     p = sub.add_parser('styles', help='Generate custom_prompts/ for a style')
     p.add_argument('novel', help='Novel text file')
@@ -272,6 +298,8 @@ def register(sub):
     )
     p.add_argument('--rooms', default=None, help='Comma-separated room base names (default: all)')
     p.add_argument('--force', action='store_true', help='Re-plan rooms that already have anchor_points')
+    p.add_argument('--no-outdoor', action='store_true',
+                   help='Plan interior Rooms only; leave Outdoor anchors to room-views')
     p.set_defaults(func=cmd_room_plan)
 
     p = sub.add_parser(
@@ -288,6 +316,8 @@ def register(sub):
                    help='Render derived views even when the VTE did not pass QA')
     p.add_argument('--allow-unverified-vfe', action='store_true',
                    help='Build VTE/derived views (outdoor: station views) even when the VFE (outdoor: View-Primary) failed description QA')
+    p.add_argument('--strict-truth', action='store_true',
+                   help='Block VTE/anchors/derived views when a truth view finishes as accepted (<9/10) instead of passed')
     p.add_argument('--pass-threshold', type=int, default=ROOM_QA_PASS_THRESHOLD,
                    help=f'Overall score required to accept a view (default: {ROOM_QA_PASS_THRESHOLD})')
     p.add_argument('--max-attempts', type=int, default=3,

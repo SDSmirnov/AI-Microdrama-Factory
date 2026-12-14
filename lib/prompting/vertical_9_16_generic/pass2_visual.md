@@ -511,8 +511,8 @@ Priority order — first rule that matches wins:
    - far wall behind subjects → `View-Center-To-Far`
    - entrance wall behind subjects → `View-Center-To-Entrance`
 6. SPECIAL — use ONLY when the shot explicitly requires wall-proximity framing:
-   - `View-By-Far-Wall` — camera 1m from far wall/window; wall fills frame; silhouette-against-light shots.
-   - `View-By-Entrance` — camera 1m from entrance wall; door fills frame; threshold/doorway close-up shots.
+   - `View-By-Far-Wall` — room cut ~1.5 m before the far wall; far wall framed whole; silhouette-against-light shots.
+   - `View-By-Entrance` — room cut ~1.5 m before the entrance; entrance wall framed whole; threshold/doorway shots.
 
 AVAILABILITY: side-wall, center, and by-wall views may not exist for every room. If the slug does not appear in ROOM ANCHOR POINTS, fall back to `View-From-Entrance` (camera_y ≤ 0.5) or `View-To-Entrance` (camera_y > 0.5). NEVER write a slug that does not appear in the anchor data or its listed counterparts.
 
@@ -523,8 +523,8 @@ AVAILABILITY: side-wall, center, and by-wall views may not exist for every room.
 - `{Room}-View-From-Right-Wall` — lateral axis mirrored; **Y** drives L/R (low Y = entrance side = frame-left). 1−X drives depth.
 - `{Room}-View-Center-To-Far` — center/entrance axis; same L/R as View-From-Entrance. Shallower depth.
 - `{Room}-View-Center-To-Entrance` — center/entrance axis reversed; L/R **swapped** vs View-From-Entrance.
-- `{Room}-View-By-Far-Wall` — 1m from far wall; same L/R as View-From-Entrance. Far wall fills frame; no mid-room furniture.
-- `{Room}-View-By-Entrance` — 1m from entrance; L/R **swapped** (same as View-To-Entrance). Door fills frame; no mid-room furniture.
+- `{Room}-View-By-Far-Wall` — ~1.5 m before the far wall; same L/R as View-From-Entrance. Far wall framed whole; no mid-room furniture.
+- `{Room}-View-By-Entrance` — ~1.5 m before the entrance; L/R **swapped** (same as View-To-Entrance). Entrance wall framed whole; no mid-room furniture.
 
 **Vehicles — three views:** `{Vehicle}-Exterior` / `{Vehicle}-Interior-From-Entrance` (from the rear-view mirror, looking back at the rear seats) / `{Vehicle}-Interior-To-Entrance` (from behind the rear seat, looking forward to the windshield)
 
@@ -553,12 +553,12 @@ The ANCHOR-TO-FRAME-SPACE PROJECTION table (STEP 1 above) already defines the pr
 
 **View-From-Entrance / View-Center-To-Far / View-By-Far-Wall** (camera at y≈0, center, or near far wall; looking toward y=1):
 Entrance axis — lateral = X. `x < 0.35` → frame-left; `x > 0.65` → frame-right. Depth: low-Y foreground → high-Y background.
-View-By-Far-Wall: far wall fills ~80% of frame — no mid-room furniture, characters silhouetted against window.
+View-By-Far-Wall: far wall framed whole, corner to corner — no mid-room furniture, characters silhouetted against window.
 
 **View-To-Entrance / View-Center-To-Entrance / View-By-Entrance** (camera at y≈1, center, or near entrance; looking toward y=0):
 180° turn — **L/R SWAPPED** and **depth reversed**. Derive from negated X: `x_mirrored = 1 − x`.
 `x < 0.35` in room → frame-right in this view. High-Y objects are foreground; entrance is background.
-View-By-Entrance: entrance door fills ~80% of frame — no mid-room furniture.
+View-By-Entrance: entrance wall framed whole, corner to corner — no mid-room furniture.
 If zones have `visual_disposition_hint_to_entrance`, use it as the `visual_start` starting point.
 
 **View-From-Left-Wall** (camera x≈0, looking toward x=1 wall):

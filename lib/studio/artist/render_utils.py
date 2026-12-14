@@ -80,8 +80,10 @@ def _ref_label(name: str, ref_type: str, info: str) -> str:
     if ref_type in ('Location', 'Room', 'Outdoor'):
         # the view was rendered once, in one light: copied, a midnight panel on the post came out in blue dusk and
         # with the village lamps lit after its blackout (CRAB S3P3/P8)
-        return (f"↑ SCENE ENVIRONMENT: \"{name}\" — match this background/location: its layout, architecture and "
-                "materials. Its time of day, sky, light sources and exposure are this reference's own, not the "
+        return (f"↑ SCENE ENVIRONMENT: \"{name}\" — match this location's architecture, wall/door design and surface "
+                "materials ONLY. Do NOT copy its camera distance, room-depth tunnel or apparent door/wall scale when "
+                "a BLOCKING SKETCH is attached — camera distance and object scale in frame come strictly from the "
+                "BLOCKING SKETCH and BLOCKING block. Its time of day, sky, light sources and exposure are not the "
                 "panel's: relight it by the panel's lighting (LIGHT line, lighting_master); a lamp, window or screen the "
                 f"panel does not light stays dark.\n{info}\n")
     if ref_type == 'Vehicle' and '-Interior-' in name:

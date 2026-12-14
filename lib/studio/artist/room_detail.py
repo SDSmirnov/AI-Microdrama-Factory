@@ -17,7 +17,7 @@ from lib.studio import vehicle_templates
 from lib.studio.archivist import complex_of, find_entity, load_bible, place_block, shared_design
 from lib.studio.artist.catalog import load_character_refs
 from lib.studio.artist.view_catalog import _ROOM_VIEWS
-from lib.studio.room_geometry import view_rule
+from lib.studio.room_geometry import FUNCTIONAL_LAYOUT, SERVICE_COUNTER, view_rule
 from lib.studio.room_models import _singular, classify_object, count_before
 
 logger = logging.getLogger(__name__)
@@ -170,6 +170,12 @@ def _build_vocabulary_prompt(base: str, text: str, views: dict, bible: str = '')
         "  is absent is no entry: write the bare wall into the room-wide description.\n"
         f"- {SPOT_RULE}\n"
         f"- {SEAT_ROWS_RULE}\n"
+        f"- {FUNCTIONAL_LAYOUT}\n"
+        f"- {SERVICE_COUNTER}\n"
+        "- Separate distinct visual masses into their own `object` entries so 3D sketches draw them: wall art/posters "
+        "  above a sofa, a TV/monitor on a credenza, and major floor stripes/rugs each get their own entry.\n"
+        "- Baseline state only: NEVER add entries for future-state debris or damage (e.g. a dropped fuse, shattered "
+        "  glass, a blown-off door) — baseline room views show only the initial intact state.\n"
         "- description: furniture type + exact room location (entrance-side / far-side / "
         "  left-wall / right-wall + distance estimate) + orientation + full item list on/near it.\n"
         "  Example: 'amanda-desk: 3rd glossy white plastic desk from the entrance on the "
@@ -203,15 +209,20 @@ def _build_view_prompt(base: str, suffix: str, view_desc: str, vocabulary: list[
         "## YOUR TASK\n"
         "Rewrite the current view description using the shared vocabulary above. Rules:\n"
         "1. Every named position from the vocabulary must appear with its label in backticks, "
-        "placed correctly for THIS camera angle; one behind the camera is named once as "
-        "behind the camera, never placed in frame.\n"
-        "2. image-left / image-right / depth order must match this specific view's perspective.\n"
+        "placed correctly for THIS camera angle. Items behind the camera MUST be listed ONLY at the very end as bare "
+        "backticked IDs ('Behind the camera, not visible: `id-1`, `id-2`.') with ZERO visual details, colours or sub-items. "
+        "Virtual floor `zone` entries describe only clear floor spacing without people or actions.\n"
+        "2. Strict 1-point rectilinear perspective perpendicular (90°) to the opposite wall (never say 'wide shot' on "
+        "side/reverse views). Use screen-space positions (image-left/center/right, foreground/midground/background) — "
+        "do NOT write metric intervals measured from perpendicular walls. Describe objects on side walls near frame "
+        "borders as foreshortened / partially cropped by the frame edge, and objects facing away by their rear/side faces.\n"
         "3. Add any equipment or props from the vocabulary that the current description omits.\n"
         "4. Preserve room dimensions, ceiling height, lighting, flooring, and architectural "
         "features from the current description.\n"
         f"   {DOOR_HANDEDNESS}\n"
         "5. End with: 'Empty room, no people, architectural photography.'\n"
-        "6. Do NOT invent items not in the vocabulary or the current description."
+        "6. CLOSED INVENTORY: include ONLY objects from the shared vocabulary above; drop any unanchored furniture, "
+        "coat racks, side consoles, clipboards or extra openings from the current description, and state bare wall segments explicitly."
     )
 
 
@@ -238,7 +249,7 @@ def _build_vocabulary_critique_prompt(base: str, text: str, entrance_desc: str,
         "2. Contradictions: nothing may contradict the story or the base description "
         "(materials, which wall, who sits where, what is on a desk).\n"
         "3. Physics: entries must fit the room dimensions without overlapping, block no "
-        "door, and face a direction the story allows.\n"
+        f"door, and face a direction the story allows. {FUNCTIONAL_LAYOUT} {SERVICE_COUNTER}\n"
         "4. Duplicates: one id per physical object; no two ids for the same thing.\n"
         "5. Coverage: every prop or station the story uses in this room has an entry, and so does "
         "every STORY BIBLE feature (a later chapter uses it; it must exist from the first frame).\n"
@@ -248,7 +259,9 @@ def _build_vocabulary_critique_prompt(base: str, text: str, entrance_desc: str,
         f"8. Doors: {DOOR_HANDEDNESS} A door entry missing any of the three is a defect.\n"
         "9. Kind: an object has a footprint, a zone is free floor beside furniture, a room-wide entry is the "
         "room itself, its size, light or atmosphere. An entry for something absent is removed.\n"
-        f"10. Spots: {SPOT_RULE} {SEAT_ROWS_RULE}\n\n"
+        f"10. Spots: {SPOT_RULE} {SEAT_ROWS_RULE}\n"
+        "11. Separate wall art, tabletop monitors and floor stripes into distinct object entries; remove any "
+        "future-state debris/damage entry that is not present at scene baseline.\n\n"
         "Return every defect in issues and the corrected named_positions. Typical set "
         "dressing the story does not contradict may stay; invented openings may not."
     )
@@ -270,11 +283,13 @@ def _build_view_critique_prompt(base: str, suffix: str, camera: str, original_de
         f"## DRAFT TO AUDIT\n{draft}\n{missing_note}\n"
         "## CHECK\n"
         "1. Every vocabulary id appears in backticks. One behind the camera is stated as "
-        "behind the camera; describing it in frame is a defect.\n"
+        "a bare backticked id only at the end ('Behind the camera, not visible: `id`.') — describing its look, colour "
+        "or sub-items is a defect because image models draw described hidden objects.\n"
         "2. image-left / image-right / depth order are correct for THIS camera; derive them "
-        "from the room-relative wording, do not copy another view's sides.\n"
+        "from the room-relative wording, do not copy another view's sides, and describe side-wall edge objects as "
+        "foreshortened / partially cropped rather than full frontal.\n"
         f"3. {_ARCHITECTURE_RULE}\n"
-        "4. No object outside the vocabulary or the original description.\n"
+        "4. CLOSED INVENTORY: no furniture, rack, console table, wall item or opening outside the NAMED-POSITION VOCABULARY (drop any unanchored item left over from the original description).\n"
         "5. Dimensions, ceiling height, materials, flooring and lighting from the original "
         "description are preserved.\n"
         "6. It ends with 'Empty room, no people, architectural photography.'\n"

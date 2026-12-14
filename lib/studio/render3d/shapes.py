@@ -351,6 +351,12 @@ def _table(obj, mats):
     top_t = min(sz * 0.14, max(0.025, sz * 0.065))
     _chamfer_box(obj, 'top', mats, 'base', 0, 0, sz / 2 - top_t / 2,
                  sx, sy, top_t, bevel=min(0.008, top_t * 0.25))
+    if obj.get('enclosed'):
+        kick_h = min(0.10, max(0.025, sz * 0.07))
+        body_h = max(0.04, sz - kick_h - top_t)
+        _box(obj, 'plinth', mats, 'dark', 0, 0, -sz / 2 + kick_h / 2, sx * 0.94, sy * 0.84, kick_h)
+        _box(obj, 'body', mats, 'base', 0, 0, -sz / 2 + kick_h + body_h / 2, sx * 0.97, sy * 0.92, body_h)
+        return
 
     # Small square cafe/bistro tables read cleaner with a pedestal & cross base
     if min(sx, sy) < 0.72 and abs(sx - sy) < 0.15 and sz > 0.45:
@@ -421,7 +427,7 @@ def _swivel_chair(obj, mats):
     _chamfer_box(obj, 'back', mats, 'light', 0, back_y, back_z0 + back_h / 2,
                  seat_w * 0.92, back_t, back_h, bevel=0.025, pitch_x=-8.0)
 
-    if sx < 0.5:  # a task stool-chair: no arms
+    if sx < 0.5 or obj.get('armless'):  # a task stool-chair or stated armless: no arms
         return
     arm_x, arm_z = sx / 2 - 0.04, seat_top + 0.22
     for dx in (-1, 1):
@@ -516,7 +522,7 @@ def _sofa(obj, mats):
            0, sy / 2 - back_d / 2, -sz / 2 + leg_h + base_h + back_h / 2,
            sx * 0.98, back_d, sx * 0.96, back_d * 0.78, back_h, shift_top_y=back_d * 0.08)
 
-    pillow_h = max(0.06, sz - seat_top - 0.01)
+    pillow_h = max(0.06, sz / 2 - seat_top - 0.01)
     pillow_d = max(0.04, back_d * 0.65)
     for i in range(n_cush):
         cx = -inner_w / 2 + cush_w / 2 + i * (cush_w + gap)
@@ -1906,6 +1912,154 @@ def build_mannequin(occ, seat_z=0.45, proxy=False):
     return made
 
 
+def _arch_prim(obj, name, mats, mat, lx, ly, z0, sx, sy, sz, border):
+    """Open architectural arch in the X-Z plane: two vertical piers + 7 semicircular voussoir wedges."""
+    b = min(sx * 0.36, max(0.025, border))
+    inner_w = max(0.04, sx - 2 * b)
+    r_in = inner_w / 2
+    r_out = min(sz * 0.65, r_in + b)
+    pier_h = max(0.04, sz - r_out)
+    for side in (-1, 1):
+        _box(obj, f'{name}-pier-{side}', mats, mat,
+             lx + side * (sx / 2 - b / 2), ly, z0 + pier_h / 2, b, sy, pier_h)
+    n_wedges = 7
+    r_mid = (r_in + r_out) / 2
+    thick = max(0.02, r_out - r_in)
+    arc_len = 2 * r_out * math.sin(math.pi / (2 * n_wedges)) * 1.06
+    for k in range(n_wedges):
+        amid = math.pi * (k + 0.5) / n_wedges
+        wx = lx - r_mid * math.cos(amid)
+        wz = z0 + pier_h + r_mid * math.sin(amid)
+        _box(obj, f'{name}-voussoir-{k}', mats, mat,
+             wx, ly, wz, thick, sy, arc_len, roll_y=math.degrees(amid))
+
+
+def _expand_custom_ops(ops: list) -> list[dict]:
+    out = []
+    for raw in ops or []:
+        if not isinstance(raw, dict):
+            continue
+        rep = raw.get('repeat') if isinstance(raw.get('repeat'), dict) else {}
+        count = max(1, min(12, int(raw.get('count') or rep.get('count') or 1)))
+        dx = float(raw.get('dx') if raw.get('dx') is not None else (rep.get('dx') or 0.0))
+        dy = float(raw.get('dy') if raw.get('dy') is not None else (rep.get('dy') or 0.0))
+        dz = float(raw.get('dz') if raw.get('dz') is not None else (rep.get('dz') or 0.0))
+        bx, by, bz = float(raw.get('x') or 0.0), float(raw.get('y') or 0.0), float(raw.get('z') or 0.0)
+        for i in range(count):
+            if len(out) >= 24:
+                break
+            out.append({**raw, 'x': bx + i * dx, 'y': by + i * dy, 'z': bz + i * dz})
+    return out
+
+
+def _custom_shape(obj, mats):
+    """Build a compound 3D silhouette from LLM-generated (metric `dims_m`) or hand-written ([0..1]) primitives."""
+    sx, sy, sz = obj['size_m']
+    cs = obj.get('custom_shape') or {}
+    ops = _expand_custom_ops(cs.get('operations') or [])
+    if not ops:
+        return _generic(obj, mats)
+
+    dims = cs.get('dims_m')
+    has_dims = isinstance(dims, (list, tuple)) and len(dims) == 3 and min(float(v) for v in dims) > 0
+    rw, rd, rh = (float(dims[0]), float(dims[1]), float(dims[2])) if has_dims else (sx, sy, sz)
+    unit_mode = not has_dims and cs.get('units') != 'meters'
+
+    raw_xs = [float(p.get('x') or 0.0) for p in ops]
+    raw_ys = [float(p.get('y') or 0.0) for p in ops]
+    z01_x = unit_mode and min(raw_xs) >= -0.05 and max(raw_xs) > 0.5
+    z01_y = unit_mode and min(raw_ys) >= -0.05 and max(raw_ys) > 0.5
+
+    parsed = []
+    all_x, all_y, all_z = [], [], []
+    for p in ops:
+        kind = str(p.get('type') or p.get('op') or 'box').lower()
+        axis = str(p.get('axis') or 'Z').upper()
+        axis = axis if axis in ('X', 'Y', 'Z') else 'Z'
+        tone = p.get('tone') if p.get('tone') in mats else 'base'
+        xr, yr, zr = float(p.get('x') or 0.0), float(p.get('y') or 0.0), float(p.get('z') or 0.0)
+        if unit_mode:
+            wu = float(p.get('w') if p.get('w') is not None else 1.0)
+            du = float(p.get('d') if p.get('d') is not None else 1.0)
+            hu = float(p.get('h') if p.get('h') is not None else 0.2)
+            ru = float(p.get('r') if p.get('r') is not None else 0.1)
+            if z01_x and kind in ('box', 'prism', 'frame', 'arch') and xr == 0.0 and wu >= 0.8:
+                xr = 0.5  # hand-written [0..1] full-width box at x=0 -> centred at 0.5
+            xm = ((xr - 0.5) if z01_x else xr) * rw
+            ym = ((yr - 0.5) if z01_y else yr) * rd
+            zm = zr * rh
+            rs = min(rw, max(rd, rw * 0.25))
+            wm, dm, hm = wu * rw, du * rd, hu * rh
+            rm = ru * rs
+            rtm = float(p.get('r_top') if p.get('r_top') is not None else ru * 0.5) * rs
+            wtm = float(p.get('w_top') if p.get('w_top') is not None else wu) * rw
+            dtm = float(p.get('d_top') if p.get('d_top') is not None else du) * rd
+            sym = float(p.get('shift_y') or 0.0) * rd
+            bm = float(p.get('border') if p.get('border') is not None else 0.12) * rs
+        else:
+            xm, ym, zm = xr, yr, zr
+            rm = float(p.get('r') if p.get('r') is not None else min(rw, rd) * 0.2)
+            wm = float(p.get('w') if p.get('w') is not None else (2 * rm if kind in ('cyl', 'cone', 'sphere') else rw * 0.8))
+            dm = float(p.get('d') if p.get('d') is not None else (2 * rm if kind in ('cyl', 'cone', 'sphere') else rd * 0.8))
+            hm = float(p.get('h') if p.get('h') is not None else (2 * rm if kind == 'sphere' else rh * 0.5))
+            rtm = float(p.get('r_top') if p.get('r_top') is not None else rm * 0.5)
+            wtm = float(p.get('w_top') if p.get('w_top') is not None else wm)
+            dtm = float(p.get('d_top') if p.get('d_top') is not None else dm)
+            sym = float(p.get('shift_y') or 0.0)
+            bm = float(p.get('border') if p.get('border') is not None else min(wm, hm) * 0.14)
+
+        rmax = max(0.01, rm, rtm if kind == 'cone' else rm)
+        hm = max(0.015, hm)
+        if kind == 'sphere':
+            ex, ey, ez = 2 * max(0.01, rm), 2 * max(0.01, rm), 2 * max(0.01, rm)
+        elif kind in ('cyl', 'cone'):
+            ex, ey, ez = ((hm, 2 * rmax, 2 * rmax) if axis == 'X' else
+                          (2 * rmax, hm, 2 * rmax) if axis == 'Y' else
+                          (2 * rmax, 2 * rmax, hm))
+        elif kind == 'prism':
+            ex, ey, ez = max(0.02, wm, wtm), max(0.02, dm, dtm) + abs(sym), hm
+        else:
+            ex, ey, ez = max(0.02, wm), max(0.02, dm), hm
+
+        all_x += [xm - ex / 2, xm + ex / 2]
+        all_y += [ym - ey / 2, ym + ey / 2]
+        all_z += [zm, zm + ez]
+        parsed.append((kind, tone, axis, xm, ym, zm, wm, dm, hm, rm, rtm, wtm, dtm, sym, bm, ez,
+                       float(p.get('pitch') or 0.0), float(p.get('roll') or 0.0)))
+
+    span_x = max(rw, max(abs(v) for v in all_x) * 2, 1e-3)
+    span_y = max(rd, max(abs(v) for v in all_y) * 2, 1e-3)
+    min_z = min(0.0, min(all_z))
+    span_z = max(rh, max(all_z) - min_z, 1e-3)
+    kx, ky, kz = sx / span_x, sy / span_y, sz / span_z
+    kr = min(kx, ky)
+
+    for idx, (kind, tone, axis, xm, ym, zm, wm, dm, hm, rm, rtm, wtm, dtm, sym, bm, ez, pitch, roll) in enumerate(parsed):
+        lx, ly = xm * kx, ym * ky
+        z_bot = -sz / 2 + (zm - min_z) * kz
+        ez_s = max(0.012, ez * kz)
+        lz = z_bot + ez_s / 2
+        if kind == 'cyl':
+            len_s = hm * (kx if axis == 'X' else ky if axis == 'Y' else kz)
+            _cyl(obj, f'cs-{idx}', mats, tone, lx, ly, lz, max(0.008, rm * kr), max(0.012, len_s), axis=axis)
+        elif kind == 'cone':
+            len_s = hm * (kx if axis == 'X' else ky if axis == 'Y' else kz)
+            _cone(obj, f'cs-{idx}', mats, tone, lx, ly, lz, max(0.0, rm * kr), max(0.0, rtm * kr), max(0.012, len_s), axis=axis)
+        elif kind == 'sphere':
+            _sphere(obj, f'cs-{idx}', mats, tone, lx, ly, lz, max(0.01, rm * min(kr, kz)))
+        elif kind == 'prism':
+            _prism(obj, f'cs-{idx}', mats, tone, lx, ly, lz,
+                   max(0.015, wm * kx), max(0.015, dm * ky), max(0.01, wtm * kx), max(0.01, dtm * ky),
+                   ez_s, shift_top_y=sym * ky, pitch_x=pitch, roll_y=roll)
+        elif kind == 'frame':
+            b_s = max(0.015, bm * min(kr, kz))
+            _frame_box(obj, f'cs-{idx}', mats, tone, lx, ly, lz, max(0.03, wm * kx), max(0.015, dm * ky), ez_s, b_s, b_s)
+        elif kind == 'arch':
+            _arch_prim(obj, f'cs-{idx}', mats, tone, lx, ly, z_bot, max(0.06, wm * kx), max(0.015, dm * ky), ez_s, bm * kr)
+        else:
+            _chamfer_box(obj, f'cs-{idx}', mats, tone, lx, ly, lz,
+                         max(0.015, wm * kx), max(0.015, dm * ky), ez_s, pitch_x=pitch, roll_y=roll)
+
 def _build_objects(spec):
     CREATED.clear()
     materials = {}
@@ -1921,7 +2075,8 @@ def _build_objects(spec):
                 'glass': (*_shade(rgb, 1.32), GLASS_OPACITY),
             }
     for obj in spec['objects']:
-        BUILDERS.get(obj['category'], _generic)(obj, materials[obj['category']])
+        builder = _custom_shape if (obj.get('custom_shape') or {}).get('operations') else BUILDERS.get(obj['category'], _generic)
+        builder(obj, materials[obj['category']])
 
 
 def _build_room(spec):
@@ -1945,16 +2100,28 @@ def _build_room(spec):
     _add_box('far-wall', (width / 2, depth + wall / 2, height / 2),
              (width, wall, height), wall_mat)
 
-    door_width = min(0.9, width * 0.6)
-    door_height = min(2.1, height * 0.8)
-    side_width = (width - door_width) / 2
-    _add_box('entrance-wall-left', (side_width / 2, -wall / 2, height / 2),
-             (side_width, wall, height), wall_mat)
-    _add_box('entrance-wall-right', (width - side_width / 2, -wall / 2, height / 2),
-             (side_width, wall, height), wall_mat)
-    if height > door_height:
-        _add_box('entrance-wall-lintel', (width / 2, -wall / 2, (door_height + height) / 2),
-                 (door_width, wall, height - door_height), wall_mat)
+    # The doorway is cut where the entrance door stands (a centred hole beside it drew a second, open doorway
+    # in View-To-Entrance), centred without one; a closed leaf fills it, so the wall stays whole behind it.
+    door = min((o for o in spec.get('objects', ()) if o['category'] == 'door' and o['center_m'][1] <= ENTRANCE_DOOR_M),
+               key=lambda o: o['center_m'][1], default=None)
+    if door and door.get('opens') not in ('', 'none') and door.get('leaf_state') in ('', 'closed'):
+        _add_box('entrance-wall', (width / 2, -wall / 2, height / 2), (width, wall, height), wall_mat)
+        return
+    if door:
+        (door_x, _, door_z), (door_width, _, door_height) = door['center_m'], door['size_m']
+        bottom, top = max(0.0, door_z - door_height / 2), min(height, door_z + door_height / 2)
+    else:
+        door_x, door_width, bottom, top = width / 2, min(0.9, width * 0.6), 0.0, min(2.1, height * 0.8)
+    left, right = max(0.0, door_x - door_width / 2), min(width, door_x + door_width / 2)
+    for name, x0, x1, z0, z1 in (('entrance-wall-left', 0.0, left, 0.0, height),
+                                 ('entrance-wall-right', right, width, 0.0, height),
+                                 ('entrance-wall-lintel', left, right, top, height),
+                                 ('entrance-wall-sill', left, right, 0.0, bottom)):
+        if x1 > x0 and z1 > z0:
+            _add_box(name, ((x0 + x1) / 2, -wall / 2, (z0 + z1) / 2), (x1 - x0, wall, z1 - z0), wall_mat)
+
+
+ENTRANCE_DOOR_M = 0.3  # a door centred this close to the entrance wall stands in it
 
 
 LENS_CLEAR_M = 0.5  # the camera's own space: its body and this much of its sight line hold no object
@@ -2118,8 +2285,8 @@ def pulled_walls(spec: dict, view: dict) -> set[str]:
     w, d, h = spec['room_m']
     x, y, z = view['position_m']
     return {name for name, behind in (('left-wall', x < 0), ('right-wall', x > w), ('far-wall', y > d),
-                                      ('entrance-wall-left', y < 0), ('entrance-wall-right', y < 0),
-                                      ('entrance-wall-lintel', y < 0), ('ceiling', z > h)) if behind}
+                                      *((f'entrance-wall{p}', y < 0) for p in ('', '-left', '-right', '-lintel', '-sill')),
+                                      ('ceiling', z > h)) if behind}
 
 
 def room_scenes(spec: dict) -> list[Scene]:

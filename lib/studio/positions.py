@@ -376,7 +376,10 @@ def solids(anchors: dict, room_m, level: str = 'station') -> list[tuple[str, flo
         category = classify_object(obj)
         built = category in ('panel', DEFAULT_CATEGORY) and min(fw, fd) <= _WALL_THICK_M and bool(_BUILT.search(
             f"{obj.get('id') or ''} {obj.get('label') or ''}".lower().replace('-', ' ')))
-        if (built or category in FLOOR_STANDING - {'door'}) and walkable_floor_m(obj) is None and fw > 0.1 and fd > 0.1:
+        floor_solid = category in FLOOR_STANDING - {'door'} or (
+            obj.get('placement') == 'floor' and category not in ('door', 'window', 'patch', 'curb', 'sidewalk', 'pool', 'skip')
+        )
+        if (built or floor_solid) and walkable_floor_m(obj) is None and fw > 0.1 and fd > 0.1:
             h = obj.get('height_m')
             height = float(h) if isinstance(h, (int, float)) and h > 0 else DEFAULT_HEIGHT_M.get(category, 3.0)
             out.append((obj.get('id'), float(obj.get('x', 0)) * w, float(obj.get('y', 0)) * d, fw / 2, fd / 2, height))

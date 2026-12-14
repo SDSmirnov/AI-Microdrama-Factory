@@ -1,6 +1,7 @@
 """Reference portrait rendering."""
 import json
 import logging
+import re
 from pathlib import Path
 
 from PIL import Image
@@ -21,6 +22,36 @@ logger = logging.getLogger(__name__)
 STYLE_ANCHOR_RULE = ("match its materials, colours, wear, lighting fixtures, era and design language. Not its layout, "
                      "objects, camera or size: this is a different place.")
 
+# A "BEHIND THE CAMERA:" list: its bullet lines only, never past a blank line.
+_BEHIND_BLOCK_RE = re.compile(
+    r'(?:^|\n\n)[ \t]*(?:BEHIND THE CAMERA|Behind the camera)\b[^\n]*:\n'
+    r'(?:[ \t]*[-*•][^\n]*(?:\n|$))+',
+)
+# One sentence or wall line about what is behind the camera: never crosses a newline or a sentence end (no re.S);
+# a decimal such as 0.5m is not an end (\.(?=\d)).
+_BEHIND_SENTENCE_RE = re.compile(
+    r'(?:^|(?<=[.!?])[ \t]+|\n[ \t]*)'
+    r'(?:(?:ENTRANCE|FAR|LEFT|RIGHT)[ \t]+WALL[^\n.]{0,40}?)?'
+    r'(?:BEHIND THE CAMERA|Behind the camera)\b'
+    r'(?:[^.\n]|\.(?=\d))*\.?',
+)
+_WIDE_SHOT_LEAD_RE = re.compile(r'\b(?:Architectural interior\s+)?[Ww]ide shot\b')
+
+
+def _clean_room_render_desc(desc: str, view_suffix: str | None) -> str:
+    raw = (desc or '').strip()
+    cleaned = _BEHIND_BLOCK_RE.sub('\n\n', raw)
+    cleaned = _BEHIND_SENTENCE_RE.sub('', cleaned)
+    cleaned = re.sub(r'\n{3,}', '\n\n', cleaned).strip()
+    if len(raw) >= 120 and len(cleaned) < max(60, int(len(raw) * 0.35)):
+        logger.warning(
+            "  ⚠️  _clean_room_render_desc stripped too much (%d -> %d chars); keeping original",
+            len(raw), len(cleaned),
+        )
+        cleaned = raw
+    if view_suffix and view_suffix != 'View-From-Entrance':
+        cleaned = _WIDE_SHOT_LEAD_RE.sub('Rectilinear 1-point perspective interior photograph', cleaned, count=2)
+    return cleaned
 
 def _render_single_ref(char: dict, config: dict, project: Project, llm: BaseLLM,
                        force: bool = False, output_path: Path | None = None):
@@ -56,12 +87,19 @@ def _render_single_ref(char: dict, config: dict, project: Project, llm: BaseLLM,
     if is_room:
         # Room views have an explicit truth hierarchy:
         #   VFE  → no refs (base truth)
-        #   VTE  → VFE only (second truth)
+        #   VTE  → VFE only (second truth), plus the VTE sketch when a floor plan exists
         #   rest → sketch + VFE + VTE
         base = name[: -(len(view_suffix) + 1)]
         vfe_png = project.ref_dir / f"{safe_name(base + '-View-From-Entrance')}.png"
         vte_png = project.ref_dir / f"{safe_name(base + '-View-To-Entrance')}.png"
         sketch_png = project.ref_dir / f"{safe_name(name)}.sketch.png"
+        has_plan = bool(char.get('floor_plan'))
+        if not has_plan:
+            vfe_json = project.ref_dir / f"{safe_name(base + '-View-From-Entrance')}.json"
+            try:
+                has_plan = bool(json.loads(vfe_json.read_text(encoding='utf-8')).get('floor_plan'))
+            except (OSError, ValueError):
+                pass
 
         def _attach(path: Path, label: str) -> None:
             img = Image.open(path)
@@ -70,26 +108,43 @@ def _render_single_ref(char: dict, config: dict, project: Project, llm: BaseLLM,
             refs.append(label)
 
         if view_suffix == 'View-To-Entrance':
+            index = 1
+            if has_plan and sketch_png.exists():
+                _attach(
+                    sketch_png,
+                    "IMAGE 1 — 3D PERSPECTIVE GEOMETRY LOCK of this exact 180° camera: strict 1-point rectilinear "
+                    "geometry lock. Match its camera angle, lens, perspective, occlusion and every object's placement "
+                    "and clear floor gaps; replace all wireframe lines and flat fills with photorealistic materials "
+                    "and lighting — NEVER render a floor plan, CAD diagram, dimension lines or text labels.\n",
+                )
+                plan_sketch = True
+                index = 2
             if vfe_png.exists():
                 _attach(
                     vfe_png,
-                    "IMAGE 1 — BASE TRUTH (View-From-Entrance): the same room seen "
+                    f"IMAGE {index} — BASE TRUTH (View-From-Entrance): the same room seen "
                     "from the entrance. Keep every material, fixture, object identity "
                     "and object count identical. Only the camera has turned 180°.\n",
                 )
                 truth_labels.append('View-From-Entrance')
         elif view_suffix == 'View-From-Entrance':
             if plan_sketch := bool(char.get('floor_plan') and sketch_png.exists()):
-                _attach(sketch_png, "IMAGE 1 — FLOOR-PLAN SKETCH of this exact camera: match camera angle, lens, "
-                                    "perspective, occlusion and every object's position, footprint and height; "
-                                    "ignore its lines and flat colours.\n")
+                _attach(
+                    sketch_png,
+                    "IMAGE 1 — 3D PERSPECTIVE GEOMETRY LOCK of this exact camera: match camera angle, lens, "
+                    "perspective, occlusion and every object's position, footprint and height; replace all wireframe "
+                    "lines and flat fills with photorealistic materials and lighting — NEVER render a floor plan, "
+                    "CAD diagram, dimension lines or text labels.\n",
+                )
         else:
             index = 1
             if sketch_png.exists():
                 _attach(
                     sketch_png,
-                    "IMAGE 1 — LAYOUT SKETCH: match camera angle, perspective, "
-                    "occlusion and object placement; ignore its lines and gray fills.\n",
+                    "IMAGE 1 — GEOMETRY & FRAMING LOCK: strict 1-point rectilinear camera perpendicular (90°) to the "
+                    "opposite wall. Match its exact camera frustum, horizon, verticals, frame-edge cropping, occlusion, "
+                    "object placement, and clear floor gaps between furniture; NEVER pull back or rotate into a corner "
+                    "view. Ignore its lines and flat fills.\n",
                 )
                 index = 2
             if vfe_png.exists():
@@ -121,7 +176,7 @@ def _render_single_ref(char: dict, config: dict, project: Project, llm: BaseLLM,
                 refs.append(
                     f"↑ Visual style reference for \"{style_ref}\" — match this aesthetic.\n"
                 )
-    elif aerial and (sketch_png := project.ref_dir / f"{safe_name(name)}.sketch.png").exists():
+    elif (aerial or (is_outdoor_view and view_suffix == 'View-Primary' and char.get('floor_plan'))) and (sketch_png := project.ref_dir / f"{safe_name(name)}.sketch.png").exists():
         img = Image.open(sketch_png)  # an anchored rooftop's aerial: the roof's size and layout from its anchors
         opened_imgs.append(img)
         refs += [img, "IMAGE 1 — PLAN SKETCH of this exact camera: the roof from its anchors. Match camera angle, "
@@ -209,36 +264,51 @@ def _render_single_ref(char: dict, config: dict, project: Project, llm: BaseLLM,
 
     if is_room or is_outdoor_view:
         from lib.studio.room_qa import compose_render_desc, with_sun
-        render_desc = with_sun(project, name, compose_render_desc(char), anchor_points, view_suffix)
+        source_char = (
+            {**char, 'visual_desc': _clean_room_render_desc(char.get('visual_desc', ''), view_suffix)}
+            if is_room else char
+        )
+        render_desc = with_sun(project, name, compose_render_desc(source_char), anchor_points, view_suffix)
     else:
         from lib.studio.room_qa import with_design
         render_desc = with_design(char, char.get('visual_desc', ''))
+
     if char.get('setting'):  # a ref of another era or world (bible casting): the description alone may not say so
         render_desc = f"SETTING: {char['setting']}. {render_desc}"
 
     if ref_type.lower() in ('room', 'vehicle'):
         if is_room and view_suffix == 'View-From-Entrance' and refs:
-            consistency_rules = ("GEOMETRY CONTRACT: the attached sketch is the room's floor plan seen from this "
-                                 "camera. Walls, openings and furniture stand exactly where it draws them; materials, "
-                                 "colours and lighting come from the description. " if plan_sketch else '') + (
-                                 "STYLE CONTRACT: the style anchor gives only the look; the layout is this "
-                                 "description's. " if style_anchor else '')
+            consistency_rules = (
+                "GEOMETRY CONTRACT: IMAGE 1 is a 3D perspective massing guide seen from this exact camera. "
+                "Walls, openings and furniture stand exactly where it places them, rendered as a finished "
+                "photorealistic interior photograph (never a sketch, blueprint or floor plan) with materials, "
+                "colours and lighting from the description. " if plan_sketch else ''
+            ) + (
+                "STYLE CONTRACT: the style anchor gives only the look; the layout is this description's. "
+                if style_anchor else ''
+            )
         elif is_room and view_suffix != 'View-From-Entrance':
             spatial = _VIEW_RENDER_CONSISTENCY.get(view_suffix, '')
             if view_suffix == 'View-To-Entrance':
                 truth_contract = (
                     "TRUTH CONTRACT: the attached View-From-Entrance image is the base truth. "
-                    "This is a 180-degree turn: left and right are SWAPPED. Preserve the identity, "
-                    "material and count of every object. The entrance wall and door are the "
-                    "background. Do not add or remove furniture. "
+                    "Strict 1-point rectilinear perspective perpendicular (90°) to the entrance wall. "
+                    "This is a 180-degree turn: left and right are SWAPPED, and directional floor/rug/ceiling "
+                    "patterns rotate 180°. Preserve the identity, material, door hinge/swing and count of visible "
+                    "objects; keep bare wall segments empty — never invent extra doors, coat racks or side tables. "
+                    + ("Follow IMAGE 1 for exact framing, occlusion and floor spacing. " if plan_sketch else "")
                 )
             else:
                 truth_contract = (
-                    "TRUTH CONTRACT: the attached View-From-Entrance and View-To-Entrance images "
-                    "are the two truths. View-From-Entrance defines materials, colors, lighting "
-                    "and object identity; View-To-Entrance defines the entrance wall and anything "
-                    "hidden behind the base-truth camera. The layout sketch is geometry-only "
-                    "advice. Preserve every object's identity and count; do not invent furniture. "
+                    "TRUTH & FRAMING CONTRACT: IMAGE 1 (sketch) locks the exact 1-point rectilinear camera frustum "
+                    "(optical axis 90° perpendicular to the opposite wall, horizontal wall lines parallel to frame "
+                    "edges, zero diagonal corner yaw) and floor gaps between objects. View-From-Entrance defines "
+                    "materials, colors, lighting and far/side furniture; View-To-Entrance defines only the entrance "
+                    "wall and door. Preserve object identity and count ONLY for items visible inside IMAGE 1's "
+                    "frustum — objects cropped out or absent in IMAGE 1 MUST stay outside the frame (NEVER pull back "
+                    "or angle into a corner to fit them). Rotate directional rug patterns, floor stripes, ceiling "
+                    "beams/lamps and window light by 90°/180° with the camera — never paste 2D screen orientation "
+                    "from View-From-Entrance. Closed inventory: never invent extra doors, racks or tables. "
                 )
             consistency_rules = truth_contract + spatial
         elif refs and view_suffix:

@@ -5,6 +5,9 @@
 A place is several refs, one per camera, all rendered empty.
 
 - **Room**, 8 views (`artist/view_catalog.py`): `View-From-Entrance` (VFE), `View-To-Entrance` (VTE), `View-From-Left-Wall`, `View-From-Right-Wall`, `View-Center-To-Far`, `View-Center-To-Entrance`, `View-By-Far-Wall`, `View-By-Entrance`.
+  - Center and By-* (`view_geometry.CUT_STATIONS`) cut the room at their station, as wall views cut `WALL_INSET_M` in (`view_inset_m`); the reference's lens stands back behind the cut (`_view_rig`), outside the room if it must. A By-* station lies `by_run_m` from its wall (`BY_CUT_M`, `BY_DEPTH_SHARE` of a shallow room).
+  - An object centred before a station's cut whose far face reaches over `CUT_STRADDLE_M` past it is partial: the sketch keeps it sliced (`room_sketch._cut`, `sliced_ids`) and the anchor block lists it under OBJECTS PARTIALLY VISIBLE, pointing at the sketch. Both sides apply the same rule. A wall view's cut still hides whole what stands against its wall.
+  - Panel cameras on a station stand at its spot with its in-room lens (`room_blocking._panel_rig`): the reference's cut would strike people behind the station.
 - **Vehicle**: `Exterior`; `Interior-From-Entrance` (from the rear-view mirror, looking back); `Interior-To-Entrance` (from behind the rear seat, looking at the windshield). These are the cameras of the car shots `mirror-back` and `rear-center-forward`.
 - **Outdoor place**, 4 views:
   - `View-Primary` stands at the anchors' *station* (`anchor_points.station`, about a quarter in), looking ahead.
@@ -64,20 +67,28 @@ A station above the ground around it (rooftop, balcony, bridge deck, cliff edge)
 
 ## QA bands (room views)
 
-- Scores: style, architecture, geometry; the minimum decides (`critic.decide_room_view_action`): `< 5` re-render, `5–7` re-render with corrections, `8` targeted edit, `≥ 9` accept. `≥ 7` with only low-severity issues is accepted too (`critic.normalize_room_view_qa`).
+- Scores: style, architecture, geometry; the minimum decides (`critic.decide_room_view_action`): `< 5` re-render, `5–7` re-render with corrections, `8` targeted edit, `≥ 9` accept. `≥ 7` with only low-severity issues, or with nothing to act on (no issue, edit or re-render asked), is accepted too (`critic.normalize_room_view_qa`). After failed targeted edits, a `≥ 7` view with no high-severity issue keeps its image rather than re-rendering (`room_qa.run_view_qa_loop`).
 - A candidate replaces the live PNG only when it scores better; the live PNG is judged once.
 - A view out of attempts is `accepted` (`qa.warnings: [stop_after_max_attempts]`, best image kept) and not judged again while its PNG is unchanged; `FORCE=1` re-renders. Old `failed` records are settled the same way (`room_qa._settled`).
-- An accepted truth view is not truth: it blocks its place unless `--allow-unverified-*`. An API error marks a view `blocked`.
+- An accepted truth view is not truth. By default an accepted truth view with overall >= `ROOM_QA_FULL_REGEN_BELOW` is treated as usable (`unverified_truth`, warning logged) and does not block the chain; `--strict-truth` blocks any accepted (not passed) truth view. `--allow-unverified-vfe` / `--allow-unverified-vte` continue past a non-usable truth view. An API error marks a view `blocked`.
 - Views along an `axial` room get `room_qa.LONG_SPACE_RULE` (past mid-depth, wall fixtures judged by side, order, presence).
 
 ## 3D sketch
 
 A flat-colour render of the anchors from the view's camera (Blender, or pyvista). It fixes camera, perspective and placement; materials come from truth images. Where it exists (VFE from the plan, derived views, panels) it is image 1 in the render prompt and geometry-only truth in QA. VTE renders from VFE alone.
 
+Camera (`view_geometry._view_rig`):
+
+- A wall view (VFE, VTE, side walls) stands behind its removed wall, level at mid-wall height (`room_geometry.room_eye_m`), far enough back that at the `WALL_INSET_M` cut the frame just fills the room's cross-section: floor, side walls and ceiling enter at the cut, nothing past them. `ROOM_LENS_HFOV` (75°), widened up to 90° when the setback hits `MAX_SETBACK_M`.
+- The entrance wall's doorway is cut at its door anchor; a closed leaf keeps the wall whole (`shapes._build_room`).
+- A floor anchor whose stated foot is within `_RESTING_TOL_M` of a floor piece's stated top under it stands on that top (`room_sketch._resting_top_m`).
+
 Shape rules (`render3d/shapes.py`, `room_models.py`):
 
 - Office, desk, swivel, executive chair or armchair (`room_models.is_swivel`): chair on a five-star base. A sofa under 1 m is one seat.
 - **Bedside tables** (`room_plan._bedside_issues`): stand within `BEDSIDE_GAP_M` of the nearest bed, beside its head half; else the plan is retried.
+- **Fronts** (`room_plan._front_issues`, `room_geometry.FUNCTIONAL_LAYOUT`): `FRONT_CLEAR_M` before a screen, cabinet or shelf against a wall (its front is the side away from that wall) holds nothing taller than `LOW_M` or the face's lower edge; seats, a worktop before storage, the support and an object the vocabulary puts `in front of` it are exempt. The vocabulary, its critique and `PLAN_RULES` state the same rule.
+- **Service counters** (`room_plan._service_issues`, `room_geometry.SERVICE_COUNTER`): a bar, shop, checkout or reception counter (by its id, label or vocabulary; a kitchen worktop is not) keeps `STAFF_AISLE_M` of floor between its long side nearer a wall and that wall or what stands before it; one with a zone behind it is left to the zone's aisle check. The vocabulary, its critique and `PLAN_RULES` ask for `SERVICE_AISLE_M`.
 - **Long seats** (`room_sketch.long_seat_facing`): a bed, sofa or bench turns by its facing (`FACING_ALIGNED`), snapped to its footprint: a bed's foot along its length, a sofa's front across it.
 - The lens clears its space: an object around the lens or across the first 0.5 m toward the subject (stopping 0.15 m short) is struck from sketch, section cut and frame inventory (`shapes.blocks_lens`).
 - A door, archway or portal off every wall indoors is an interior doorway inside a built partition; an opening with no `opens` has no leaf (`room_models.partition_pieces`, `door_opens`).

@@ -93,7 +93,7 @@ For each NEW reference:
 - Name: Full name
 - Visual Description: Photorealistic environment description
 - Distinctive features
-- Typical casual reality details in the current settings, which would usually be there for real, even if they were not mentioned specifically in the source text to avoid sterile 3D-game bare looks
+- Typical casual reality details in the current settings (established ONCE in the primary/entrance inventory and kept as a strict CLOSED INVENTORY across all derived views — never invent extra doors, coat racks, console tables, or wall props in one view that are absent from `View-From-Entrance`)
 
 ## **IMPORTANT Background RULES** TO STATE IN INSTRUCTIONS
 - For characters - use EMPTY BACKGROUND

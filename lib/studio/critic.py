@@ -79,14 +79,16 @@ _VIEW_SPATIAL_RULES: dict[str, str] = {
     ),
     'View-From-Left-Wall': (
         "Camera on the image-left wall (x=0), looking toward the image-right wall (x=1). "
-        "The image-right wall must be the background far wall. "
+        "Strict 1-point rectilinear perspective: the image-right wall must be flat and perpendicular to the lens (if the camera stands in a corner looking diagonally at two walls, geometry_score <= 5). "
         "Entrance-side objects (low Y) appear on image-right; far-side objects (high Y) appear on image-left. "
+        "Directional rug patterns, floor stripes and ceiling beams/lamps must rotate 90° relative to View-From-Entrance. "
         "The entrance wall and the image-left wall are BOTH behind/beside the camera — neither should be visible as a far background."
     ),
     'View-From-Right-Wall': (
         "Camera on the image-right wall (x=1), looking toward the image-left wall (x=0). "
-        "The image-left wall must be the background far wall. "
+        "Strict 1-point rectilinear perspective: the image-left wall must be flat and perpendicular to the lens (if the camera stands in a corner looking diagonally at two walls, geometry_score <= 5). "
         "Entrance-side objects (low Y) appear on image-left; far-side objects (high Y) appear on image-right. "
+        "Directional rug patterns, floor stripes and ceiling beams/lamps must rotate 90° relative to View-From-Entrance. "
         "The entrance wall and the image-right wall are BOTH behind/beside the camera — neither should be visible as a far background."
     ),
     'View-Center-To-Far': (
@@ -102,10 +104,10 @@ _VIEW_SPATIAL_RULES: dict[str, str] = {
         "Far wall must NOT be visible — it is directly behind the camera."
     ),
     'View-By-Far-Wall': (
-        "Camera 1m from the far wall / window side, looking toward the far wall. "
+        "The room is cut ~1.5 m before the far wall / window side; the camera looks at the far wall square-on. "
         "Left/right orientation SAME as View-From-Entrance (no mirroring). "
-        "The far wall must fill ~80% of the frame — window panes and far-wall details are the dominant subject. "
-        "No mid-room furniture should be visible — it is behind the camera. "
+        "The far wall is framed whole, corner to corner and floor to ceiling — window panes and far-wall details are the dominant subject. "
+        "No mid-room furniture should be visible — it is cut away. "
         "Entrance wall/door must NOT be visible."
     ),
     'View-Opposite': (
@@ -132,10 +134,10 @@ _VIEW_SPATIAL_RULES: dict[str, str] = {
            "hatch at its View-Primary place and size, then the far edges. ") + f"{_TURN[f][0].upper()}{_TURN[f][1:]}."
        for s, (e, way, f) in ROOFTOP_EDGE_VIEWS.items()},
     'View-By-Entrance': (
-        "Camera 1m from the entrance wall, looking toward the entrance door. "
+        "The room is cut ~1.5 m before the entrance wall; the camera looks at the entrance wall square-on. "
         "Left/right are SWAPPED vs View-From-Entrance — same mirroring as View-To-Entrance. "
-        "The entrance door must fill ~80% of the frame. "
-        "No mid-room furniture should be visible — it is behind the camera. "
+        "The entrance wall is framed whole, corner to corner and floor to ceiling, the door whole in it. "
+        "No mid-room furniture should be visible — it is cut away. "
         "Far wall must NOT be visible."
     ),
 }
@@ -260,8 +262,12 @@ def normalize_room_view_qa(
     edit_instructions = [i for i in edit_instructions if isinstance(i, dict)]
     if action == 'regenerate_with_instructions' and _is_local_fix(issue_details, edit_instructions):
         action = 'targeted_edit'
+    # Nothing to act on (no issue, edit or re-render asked) is a pass, as only low-severity issues are: re-rendering a
+    # verdict with nothing in it only draws another score. A fix the judge wrote is acted on.
+    actionable = edit_instructions or raw.get('regeneration_prompt') or raw.get('edit_prompt')
     if (action not in ('accept', 'blocked') and overall >= ROOM_QA_INSTRUCTION_UNTIL
-            and issue_details and all(i.get('severity') == 'low' for i in issue_details)):
+            and (not issues and not actionable
+                 or issue_details and all(i.get('severity') == 'low' for i in issue_details))):
         action, status = 'accept', 'passed'
 
     normalized = {
@@ -1109,9 +1115,9 @@ def analyze_room_view(
             "them: furniture pushed against a wall or window the sketch keeps clear of "
             "it is a geometry defect. It carries no "
             "materials, colors or lighting; ignore its lines and fills as style. "
-            f"Wall views are cut {WALL_INSET_M:.1f} m inside the camera wall and the "
-            "sketch camera may stand behind that cut, outside the room (fourth wall "
-            "removed). An object the sketch hides — before the cut, or because the "
+            f"Wall views are cut {WALL_INSET_M:.1f} m inside the camera wall, Center and By "
+            "views at their station, and the sketch camera may stand behind that cut, "
+            "outside the room (fourth wall removed). An object the sketch hides — before the cut, or because the "
             "camera sits inside it — must NOT be reported as missing from the "
             "evaluated image.\n"
         )

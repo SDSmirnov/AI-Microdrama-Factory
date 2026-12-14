@@ -1329,6 +1329,70 @@ ANCHOR_SCHEMA = {
     "required": ["axes", "room_m", "objects", "zones"],
 }
 
+ANCHOR_SHAPE_OP_TYPES = ["box", "cyl", "cone", "sphere", "prism", "frame", "arch"]
+ANCHOR_SHAPE_TONES = ["base", "dark", "light", "accent", "glass"]
+
+ANCHOR_SHAPE_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "objects": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "id": {"type": "string", "description": "Exact object id from the input list."},
+                    "category": {
+                        "type": "string",
+                        "description": "Best-fitting physical role category from the allowed list ('skip' for small loose props <30 cm).",
+                    },
+                    "placement": {
+                        "type": "string",
+                        "enum": ["floor", "wall", "ceiling", ""],
+                        "description": "Where the object rests or mounts: floor (stands on floor/landing), wall (mounted on/recessed in wall), ceiling (hung from ceiling).",
+                    },
+                    "shape": {
+                        "type": "string",
+                        "description": "Empty string '' when the standard built-in 3D model of `category` fits well; short descriptive name (e.g. 'antique 3-column portal', 'Russian brick stove with chimney') when custom `operations` are needed.",
+                    },
+                    "operations": {
+                        "type": "array",
+                        "description": "Empty [] when using the standard built-in model; 2–8 3D primitives in local metres [W, D, H] (x in [-W/2..W/2], y in [-D/2 front .. +D/2 back], z in [0 bottom .. H top]) when building a custom silhouette.",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "type": {"type": "string", "enum": ANCHOR_SHAPE_OP_TYPES},
+                                "x": {"type": "number", "description": "Horizontal centre X in metres within [-W/2, +W/2]."},
+                                "y": {"type": "number", "description": "Horizontal centre Y in metres within [-D/2, +D/2]; -D/2 is the front face, +D/2 is the back."},
+                                "z": {"type": "number", "description": "Bottom/base elevation Z in metres above the object's bottom [0, H]."},
+                                "h": {"type": "number", "description": "Vertical height (or cylinder/cone axial length when axis is X/Y) in metres."},
+                                "w": {"type": "number", "description": "Width along local X in metres (box, prism, frame, arch)."},
+                                "d": {"type": "number", "description": "Depth along local Y in metres (box, prism, frame, arch)."},
+                                "r": {"type": "number", "description": "Base/outer radius in metres (cyl, cone, sphere)."},
+                                "r_top": {"type": "number", "description": "Top/end radius in metres (cone)."},
+                                "w_top": {"type": "number", "description": "Top width in metres (prism)."},
+                                "d_top": {"type": "number", "description": "Top depth in metres (prism)."},
+                                "shift_y": {"type": "number", "description": "Top Y offset in metres (prism)."},
+                                "border": {"type": "number", "description": "Frame bar or arch pier thickness in metres (frame, arch)."},
+                                "axis": {"type": "string", "enum": ["Z", "X", "Y"]},
+                                "pitch": {"type": "number", "description": "Pitch around X in degrees (box, prism)."},
+                                "roll": {"type": "number", "description": "Roll around Y in degrees (box, prism)."},
+                                "tone": {"type": "string", "enum": ANCHOR_SHAPE_TONES},
+                                "count": {"type": "integer", "description": "Optional linear array repeat count (1..12)."},
+                                "dx": {"type": "number", "description": "Step in X metres between repeated copies."},
+                                "dy": {"type": "number", "description": "Step in Y metres between repeated copies."},
+                                "dz": {"type": "number", "description": "Step in Z metres between repeated copies."},
+                            },
+                            "required": ["type", "x", "y", "z", "h"],
+                        },
+                    },
+                },
+                "required": ["id", "category", "placement", "shape", "operations"],
+            },
+        },
+    },
+    "required": ["objects"],
+}
+
 ROOM_VIEW_QA_SCHEMA = {
     "type": "object",
     "properties": {

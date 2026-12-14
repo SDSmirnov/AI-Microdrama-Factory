@@ -16,7 +16,8 @@ from PIL import Image, ImageDraw, ImageFont
 
 from lib.core.utils import atomic_write, safe_name
 from lib.studio.render3d.shapes import HEADROOM_M
-from lib.studio.room_geometry import (LEVEL_M, LEVEL_OPENING, STEP_REACH_M, door_sill_m, flight_facing, reaches, resolve_room_height_m,
+from lib.studio.room_geometry import (FRONT_CLEAR_M, FUNCTIONAL_LAYOUT, LEVEL_M, LEVEL_OPENING, LOW_M, SERVICE_COUNTER, STAFF_AISLE_M, STEP_REACH_M, door_sill_m, flight_facing, reaches, resolve_room_height_m,
+                                     landmark_issues,
                                      underfoot_m, up_a_level)
 from lib.studio.room_models import (CATEGORY_HEX, DEFAULT_HEIGHT_M, FLOOR_STANDING, PARTITION, WALL_TOL_M, ZERO_FOOTPRINT, classify_object,
                                    is_sloped, is_spot, walkable_floor_m)
@@ -24,6 +25,7 @@ from lib.studio.room_models import (CATEGORY_HEX, DEFAULT_HEIGHT_M, FLOOR_STANDI
 logger = logging.getLogger(__name__)
 
 VFE = 'View-From-Entrance'
+OUTDOOR_PRIMARY = 'View-Primary'
 BODY_M = 0.2          # half a person's width: aisles narrower than 0.4 m are walls
 OVERLAP_M = 0.05      # interpenetration both ways beyond this is a clash
 AISLE_M = 0.6  # floor a person stands in: behind a counter, beside a table
@@ -36,6 +38,11 @@ _BEDSIDE = re.compile(r'\b(?:bedside|night ?stand|night ?table)\b')
 SEAT_REACH_M = 0.5  # a seated person works at a desk or console no farther than this past the seat's front edge
 SEAT_FACES_M = 2.0  # a desk or console farther ahead than this is across the room, not the one the seat serves
 TUCK_M = 0.35  # how far a stool slides under a bar top's overhang; deeper, it stands inside the counter
+SEATS = frozenset({'chair', 'sofa', 'bed'})
+WORKTOPS = frozenset({'table', 'counter'})
+STAFF_END_M = 0.3  # a corner shelf or wall piece this far along from a counter's end leaves its staff aisle open
+SERVICE_ISLAND_M = 1.2  # a counter this far from every wall on its staff side is an island
+SEATED_SCREEN_M, SCREEN_DIP_M = 0.9, 0.1  # a screen lower than this is watched from a seat, over what stands before it
 
 PLAN_RULES = (
     "\nPLAN MODE — no image of this room exists yet: this layout is the source of truth every view is rendered "
@@ -50,8 +57,10 @@ PLAN_RULES = (
     "entrance door to every zone and every other door.\n"
     f"- A chair facing a desk, console or terminal it is worked at stands with its front edge within {SEAT_REACH_M:g} m "
     "of it: people press its buttons from the seat.\n"
-    "- If the description puts two objects in the same floor space, shorten or shift the less important one and "
-    "say so in its notes.\n"
+    "- If the description puts two objects in the same floor space, or one where it blocks another as below, shorten "
+    "or shift the less important one (a side table or lamp to an open corner or a flank) and say so in its notes.\n"
+    f"- {FUNCTIONAL_LAYOUT} facing_degrees_y agrees with what the description says each object faces.\n"
+    f"- {SERVICE_COUNTER}\n"
     "- An entrance above the floor (the head of a stair shaft, a gallery door): set its z so its sill stands at that "
     "height, and let a flight or landing reach the sill. A flight's facing_degrees_y points to its foot, so a flight "
     "running down from the entrance faces away from it (180 when it runs toward the far wall). Spots on the steps "
@@ -321,6 +330,124 @@ def _bedside_issues(anchors: dict, spec: dict) -> list[str]:
     return issues
 
 
+def _corners(o: dict) -> list[tuple[float, float]]:
+    """An object's footprint as drawn, turned by its yaw."""
+    (cx, cy, _), (sx, sy, _) = o['center_m'], o['size_m']
+    a = math.radians(o.get('yaw_degrees') or 0)
+    c, s = math.cos(a), math.sin(a)
+    return [(cx + c * u - s * v, cy + s * u + c * v) for v in (-sy / 2, sy / 2) for u in (-sx / 2, sx / 2)]
+
+
+def _overlap(p: list, q: list) -> float:
+    """How far two convex quads (corners in _corners order) interpenetrate along their least axis; <= 0 apart."""
+    depth = math.inf
+    for poly in (p, q):
+        for (x0, y0), (x1, y1) in ((poly[0], poly[1]), (poly[0], poly[2])):
+            n = math.hypot(x1 - x0, y1 - y0) or 1.0
+            ax, ay = (y0 - y1) / n, (x1 - x0) / n
+            pa, qa = [x * ax + y * ay for x, y in p], [x * ax + y * ay for x, y in q]
+            depth = min(depth, min(max(pa), max(qa)) - max(min(pa), min(qa)))
+    return depth
+
+
+def _front_strip(o: dict, w: float, d: float, reach: float) -> list[tuple[float, float]] | None:
+    """The floor `reach` deep before the face of an object against a wall: the side away from that wall, whatever
+    its facing says (a credenza along the right wall 'facing the left wall' carried facing 0); in a corner, the wall
+    behind its facing. None off every wall: no side is its front."""
+    x0, y0, x1, y1 = _footprint(o)
+    a = math.radians(o.get('yaw_degrees') or 0)
+    walls = [((1, 0), x0), ((-1, 0), w - x1), ((0, 1), y0), ((0, -1), d - y1)]  # into the room, gap to the wall
+    against = [n for n, gap in walls if gap < WALL_TOL_M]
+    if len(against) > 1:
+        against = sorted(against, key=lambda n: -(n[0] * math.sin(a) - n[1] * math.cos(a)))[:1]
+    if len(against) != 1:
+        return None
+    (nx, ny), = against
+    lo, hi = ((x1, x1 + reach) if nx > 0 else (x0 - reach, x0)) if nx else ((y1, y1 + reach) if ny > 0 else (y0 - reach, y0))
+    box = (lo, y0, hi, y1) if nx else (x0, lo, x1, hi)
+    return [(box[0], box[1]), (box[2], box[1]), (box[0], box[3]), (box[2], box[3])]
+
+
+def _front_issues(spec: dict, vocabulary: list[dict] | None) -> list[str]:
+    """Something standing within FRONT_CLEAR_M before a screen, cabinet or shelf against a wall, taller than LOW_M:
+    it hides the screen or bars the doors. It counts only above the face's lower edge (a bench under a luggage rack, a
+    sink under a wall cabinet is reached over), and for a screen low on furniture above that edge less SCREEN_DIP_M (a
+    lamp on a side table hides it); before a cabinet or shelf a table or counter is where it is worked at. Seats use it, its support or load is part of it, and an object
+    whose vocabulary puts it in front of that one is the story's."""
+    w, d, _ = spec['room_m']
+    said = {v.get('id'): (v.get('description') or '').lower() for v in vocabulary or []}
+    issues = []
+    for f in spec['objects']:
+        reach = FRONT_CLEAR_M.get(f['category'])
+        if reach is None or not (strip := _front_strip(f, w, d, reach)):
+            continue
+        screen = f['category'] == 'monitor'
+        bottom = f['center_m'][2] - f['size_m'][2] / 2
+        limit = max(LOW_M, bottom - SCREEN_DIP_M * (screen and bottom < SEATED_SCREEN_M))  # under a wall shelf: reached over
+        fx0, fy0, fx1, fy1 = _footprint(f)
+        for o in _obstacles(spec):
+            ox0, oy0, ox1, oy1 = _footprint(o)
+            if (o is f or o['category'] in SEATS or not screen and o['category'] in WORKTOPS
+                    or o['center_m'][2] + o['size_m'][2] / 2 <= limit
+                    or ox0 <= f['center_m'][0] <= ox1 and oy0 <= f['center_m'][1] <= oy1
+                    or fx0 <= o['center_m'][0] <= fx1 and fy0 <= o['center_m'][1] <= fy1
+                    or re.search(rf"\bin front of\b[^.]*\b{re.escape(f['id'])}\b", said.get(o['id'], ''))):
+                continue
+            if _overlap(strip, _corners(o)) > OVERLAP_M:
+                what = 'screen, to be watched' if screen else f"{f['category']}, to be opened"
+                issues.append(f"{o['id']} stands in front of {f['id']}, blocking that {what}: keep {reach:g} m "
+                              f"before it free of anything taller than {limit:.2f} m; move {o['id']} beside it")
+    return issues
+
+
+_SERVED = re.compile(r'\b(?:bar|pub|tavern|saloon|checkout|till|cash(?:ier)?|register|reception|front desk|ticket|kiosk|'
+                     r'shop|store|grocery|market|deli|bakery|pharmacy|caf[eé]|coffee|serv(?:ice|ing)|sales|newsstand)\b')
+_SERVED_DESK = re.compile(r'\b(?:reception|front desk|checkout|cash desk|ticket)\b')  # a desk served across
+_WORKTOP = re.compile(r'\b(?:kitchen|galley|worktop|vanity|sink|bathroom|lab\w*|workbench|wet bar)\b')
+
+
+def _service_issues(anchors: dict, spec: dict, vocabulary: list[dict] | None) -> list[str]:
+    """A counter served across (SERVICE_COUNTER) with under STAFF_AISLE_M of floor between its long side nearer a wall
+    and that wall or what stands before it: the barman or cashier has nowhere to stand. Seats and what sits on the
+    counter are no obstacle; corner pieces within STAFF_END_M of its ends leave the aisle open. A counter with a zone
+    behind it is left to that zone's aisle check."""
+    w, d, _ = spec['room_m']
+    said = {v.get('id'): (v.get('description') or '') for v in vocabulary or []}
+    label = {o.get('id'): o.get('label') or '' for o in anchors.get('objects', [])}
+    issues = []
+    for c in spec['objects']:
+        text = f"{c['id']} {label.get(c['id'], '')} {said.get(c['id'], '')}".lower().replace('-', ' ')
+        if not (c['category'] == 'counter' and _SERVED.search(text) or c['category'] == 'table' and _SERVED_DESK.search(text)) \
+                or _WORKTOP.search(text):
+            continue
+        x0, y0, x1, y1 = _footprint(c)
+        along_x = x1 - x0 >= y1 - y0  # its long sides face the entrance and far walls
+        lo, hi = (x0, x1) if along_x else (y0, y1)
+        lo, hi = lo + STAFF_END_M, hi - STAFF_END_M
+        sides = [(y0, -1), (d - y1, 1)] if along_x else [(x0, -1), (w - x1, 1)]
+        gap, sign = min(sides)  # the staff side: the long side nearer a wall
+        if gap > 2 * SERVICE_ISLAND_M:
+            continue  # an island, served from wherever
+        edge = (y0 if sign < 0 else y1) if along_x else (x0 if sign < 0 else x1)
+        spots = [(_num(z.get('x')) * w, _num(z.get('y')) * d) for z in anchors.get('zones', [])]
+        if any(lo <= (zx if along_x else zy) <= hi and 0 < ((zy if along_x else zx) - edge) * sign < 2 * SERVICE_ISLAND_M
+               for zx, zy in spots):
+            continue  # its staff spot is a zone: the zone's own aisle check measures it
+        for o in _obstacles(spec):
+            ox0, oy0, ox1, oy1 = _footprint(o)
+            olo, ohi, near, far = (ox0, ox1, oy0, oy1) if along_x else (oy0, oy1, ox0, ox1)
+            if o is c or o['category'] in SEATS or min(ohi, hi) - max(olo, lo) <= OVERLAP_M:
+                continue
+            if sign > 0 and near >= edge - OVERLAP_M:
+                gap = min(gap, near - edge)
+            elif sign < 0 and far <= edge + OVERLAP_M:
+                gap = min(gap, edge - far)
+        if gap < STAFF_AISLE_M:
+            issues.append(f"{c['id']} leaves {max(gap, 0.0):.2f} m behind it for the barman or cashier, who needs "
+                          f"{STAFF_AISLE_M:g} m: pull it out from the wall and add a zone behind it")
+    return issues
+
+
 def validate_plan(anchors: dict, spec: dict, vocabulary: list[dict] | None = None) -> list[str]:
     """Plain-language problems a renderer cannot fix: clashes, blocked spots, openings off walls, missing ids."""
     w, d, _ = spec['room_m']
@@ -377,6 +504,8 @@ def validate_plan(anchors: dict, spec: dict, vocabulary: list[dict] | None = Non
 
     issues += _out_of_reach(anchors, w, d)
     issues += _bedside_issues(anchors, spec)
+    issues += _front_issues(spec, vocabulary)
+    issues += _service_issues(anchors, spec, vocabulary)
 
     obstacles = _obstacles(spec)
     for i, a in enumerate(obstacles):
@@ -557,6 +686,12 @@ def _plan_room(project, llm, config: dict, name: str, info: dict, attempts: int)
     extra, best = rules, None
     for attempt in range(1, attempts + 1):
         anchors = _generate_room_anchors(info, llm, extra=extra)
+        if anchors:
+            from lib.studio.shape_classifier import classify_anchor_shapes
+            anchors = classify_anchor_shapes(
+                anchors, llm, ref_dir=project.ref_dir,
+                room_vocabulary=vocabulary, visual_desc=info.get('visual_desc', ''),
+            )
         try:
             spec = build_sketch_spec(anchors, [name], config, info.get('visual_desc', '')) if anchors else None
         except ValueError as exc:
@@ -589,8 +724,44 @@ def _plan_room(project, llm, config: dict, name: str, info: dict, attempts: int)
     return issues
 
 
-def run_room_plans(project, llm, config: dict, rooms=None, force: bool = False, attempts: int = 2) -> dict:
-    """Write a checked floor plan into each room's View-From-Entrance anchors, AI_CONCURRENCY rooms at a time.
+def _plan_outdoor(project, llm, name: str, info: dict, attempts: int):
+    """Text-first anchors for a grounded Outdoor View-Primary ref so screenplay can run before image QA."""
+    from lib.core.utils import rooftop
+    from lib.studio.artist.room_anchors import _generate_outdoor_anchors
+
+    base = name[: -len(OUTDOOR_PRIMARY) - 1]
+    extra, best = '', None
+    for attempt in range(1, attempts + 1):
+        anchors = _generate_outdoor_anchors(info, llm, extra=extra)
+        issues = ([] if rooftop(name) else landmark_issues(anchors)) if anchors else ['no layout returned']
+        logger.info(f"  📐 {base} (outdoor): plan attempt {attempt} — {len(issues)} issue(s)")
+        if anchors and (best is None or len(issues) < len(best[1])):
+            best = (anchors, issues)
+        if anchors and not issues:
+            break
+        prev = f"\nYOUR PREVIOUS ANCHORS:\n{json.dumps(anchors, separators=(',', ':'), ensure_ascii=False)}\n" if anchors else '\n'
+        extra = prev + "THEY FAILED THESE CHECKS — return them corrected:\n" + ''.join(f"- {i}\n" for i in issues)
+    if best is None:
+        logger.warning(f"  ⚠️  {base}: no usable outdoor plan")
+        return None
+    anchors, issues = best
+    json_path = project.ref_dir / f"{safe_name(name)}.json"
+    data = json.loads(json_path.read_text(encoding='utf-8'))
+    data['anchor_points'] = anchors
+    data['floor_plan'] = {'issues': issues, 'generated_at': datetime.now(timezone.utc).isoformat(timespec='seconds')}
+    if (project.ref_dir / f"{safe_name(name)}.png").exists():
+        data['needs_regenerate'] = True
+    atomic_write(json_path, json.dumps(data, indent=2, ensure_ascii=False))
+    project.character_info[name] = data
+    for issue in issues:
+        logger.warning(f"  ⚠️  {base} outdoor plan: {issue}")
+    return issues
+
+
+def run_room_plans(project, llm, config: dict, rooms=None, force: bool = False, attempts: int = 2,
+                   include_outdoor: bool = True) -> dict:
+    """Write a checked text-first layout plan into Room VFE (and grounded Outdoor View-Primary) anchors,
+    AI_CONCURRENCY places at a time, unblocking `screenplay` before any image rendering or vision QA.
 
     Rooms that already carry anchor_points (a plan, or anchors read from rendered views) are kept unless force.
     A plan that still fails its checks after `attempts` is saved with its issues and reported; a room whose
@@ -604,27 +775,31 @@ def run_room_plans(project, llm, config: dict, rooms=None, force: bool = False, 
     summary = {'planned': [], 'with_issues': {}, 'failed': [], 'skipped': []}
     todo = []
     for name, info in sorted(project.character_info.items()):
-        if info.get('type') != 'Room' or not name.endswith(f'-{VFE}'):
+        kind = info.get('type')
+        suffix = VFE if kind == 'Room' else (OUTDOOR_PRIMARY if include_outdoor and kind == 'Outdoor' and info.get('ground') is not False else None)
+        if not suffix or not name.endswith(f'-{suffix}'):
             continue
-        base = name[: -len(VFE) - 1]
+        base = name[: -len(suffix) - 1]
         if wanted and base.lower() not in wanted and name.lower() not in wanted:
             continue
         if info.get('anchor_points') and not force:
             summary['skipped'].append(base)
         else:
-            todo.append((name, info))
+            todo.append((kind, base, name, info))
 
     def plan(item):
+        kind, _base, name, info = item
         try:
-            return _plan_room(project, llm, config, *item, attempts)
+            if kind == 'Outdoor':
+                return _plan_outdoor(project, llm, name, info, attempts)
+            return _plan_room(project, llm, config, name, info, attempts)
         except Exception:  # one room's failure leaves the others' plans saved
-            logger.exception(f"  ❌ {item[0]}: planning failed")
+            logger.exception(f"  ❌ {name}: planning failed")
             return None
 
     with ThreadPoolExecutor(max_workers=max(1, min(len(todo), project.max_workers))) as ex:
         results = list(ex.map(plan, todo))
-    for (name, _), issues in zip(todo, results):
-        base = name[: -len(VFE) - 1]
+    for (_kind, base, _name, _), issues in zip(todo, results):
         if issues is None:
             summary['failed'].append(base)
             continue

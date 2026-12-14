@@ -558,8 +558,8 @@ class CameraTests(unittest.TestCase):
                   actor('Kerk', 'the left-wall station', placement={**on, 'relation': 'left-of'})]
         b = panel_blocking(panel(*seated, ref=bridge), None, refs.get, '16:9')
         self.assertIn('Frame inventory: 2 people (the lines below) besides the background extras a BGD line asks for, '
-                      'and these standing objects, left to right, one entry each (a row of seats seat by seat): [operator-chairs] frame-left, 3.4 m, empty; [operator-chairs] '
-                      'frame-center, 3.4 m; [entrance-door] frame-center, 6.3 m; [operator-chairs] frame-right, 3.4 m.',
+                      'and these standing objects, left to right, one entry each (a row of seats seat by seat): [operator-chairs] frame-left, 4.4 m, empty; [operator-chairs] '
+                      'frame-center, 4.4 m; [entrance-door] frame-center, 7.3 m; [operator-chairs] frame-right, 4.4 m.',
                       blocking_block(b))  # the right-wall chair, frame-left from the far wall
         full = panel(*seated, actor('Yason', 'the right-wall station', placement={**on, 'relation': 'right-of'}),
                      ref=bridge)
@@ -842,7 +842,7 @@ class SingleLineTests(unittest.TestCase):
     def test_a_single_from_across_the_line_turns_to_the_master_side(self):
         b, off = self.single('Montresor', 'View-To-Entrance', ((0.35, 0.6), (0.6, 0.4)))
         self.assertFalse(off)
-        self.assertEqual(b.suffix, 'View-From-Entrance')
+        self.assertEqual(b.suffix, 'View-Center-To-Far')  # the depth station nearest the camera, 4 m in
         self.assertIn('crosses the line between Montresor and Fortunato', b.turned)
         self.assertTrue(_faces(b.camera, b.poses, ['Montresor'], b.room_m))
 

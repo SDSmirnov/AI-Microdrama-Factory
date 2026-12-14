@@ -6,7 +6,7 @@ from lib.studio.artist.view_catalog import (
     ROOFTOP_ALIKE, ROOFTOP_EDGE_VIEWS, _OUTDOOR_VIEW_SUFFIXES, _X_AXIS_VIEWS, _Y_AXIS_VIEWS, rooftop,
 )
 from lib.studio.room_geometry import (
-    CAMERA_HEIGHT_M, FALLBACK_ROOM_HEIGHT_M, WALL_INSET_M, roof_box_m,
+    CAMERA_HEIGHT_M, FALLBACK_ROOM_HEIGHT_M, WALL_INSET_M, roof_box_m, room_eye_m,
 )
 
 
@@ -42,14 +42,17 @@ _SUPPORTED_IMAGE_ASPECTS: tuple[tuple[str, float], ...] = (
     ('3:4', 3.0 / 4.0),
     ('9:16', 9.0 / 16.0),
 )
+_ULTRAWIDE_MIN_RATIO = 2.25  # reserve 21:9 for genuinely elongated halls/corridors, not 5.5 x 2.7 m rooms
 
 
-def _nearest_supported_aspect(target: float) -> str:
+def _nearest_supported_aspect(target: float, *, allow_ultrawide: bool = True) -> str:
     """Snap a physical aspect ratio to the closest backend-supported one."""
     if not math.isfinite(target) or target <= 0:
         return '1:1'
+    pool = (_SUPPORTED_IMAGE_ASPECTS if allow_ultrawide or target >= _ULTRAWIDE_MIN_RATIO
+            else tuple(item for item in _SUPPORTED_IMAGE_ASPECTS if item[0] != '21:9'))
     return min(
-        _SUPPORTED_IMAGE_ASPECTS,
+        pool,
         key=lambda item: abs(math.log(target / item[1])),
     )[0]
 
@@ -95,7 +98,7 @@ def _view_aspect_ratio(view_suffix: str, dims: tuple[float, float] | None, confi
     )
     if target is None:
         return fallback
-    return _nearest_supported_aspect(target)
+    return _nearest_supported_aspect(target, allow_ultrawide=False)
 
 
 # Camera position (cx, cy) and forward direction (fdx, fdy) per view, in normalised room coords.
@@ -158,6 +161,30 @@ def rooftop_rig(view_suffix: str, name: str, anchors: dict | None) -> tuple[tupl
     return None
 
 
+# Center and By-* stations cut the room at their spot, fourth-wall fashion: what lies behind the cut is removed and the
+# view's lens stands back behind it, as a wall view's does behind its WALL_INSET_M cut, so the frame holds the room's
+# cross-section (a lens at the station 2 m from a 5.5 m wall framed 4 m of it and cut its floor line off). A By-* cut
+# lies BY_CUT_M from the wall it faces, BY_DEPTH_SHARE of the depth in a shallow room: the wall whole, corner to
+# corner (0.88 m out at the spot, a 62° lens framed a 1 m slab of the door). Panel cameras stand at the spot.
+CUT_STATIONS = frozenset({'View-Center-To-Far', 'View-Center-To-Entrance', 'View-By-Far-Wall', 'View-By-Entrance'})
+BY_CUT_M, BY_DEPTH_SHARE = 1.5, 0.3
+# An object centred before a station's cut whose far face reaches this far past it is partial: the sketch slices it at
+# the cut and the anchor block lists it apart, never hidden (Martin-Daphne Center-To-Far: the sofa along the left wall,
+# centred 0.1 m short of the cut, vanished whole). A wall view's cut hides what stands against its wall, as before.
+CUT_STRADDLE_M = 0.1
+
+
+def by_run_m(depth_m: float) -> float:
+    """Distance of a By-* station from the wall it faces."""
+    return min(BY_CUT_M, BY_DEPTH_SHARE * depth_m)
+
+
+def view_inset_m(view_suffix: str, cx: float, cy: float) -> float | None:
+    """How far ahead of a view's spot (cx, cy) its section cut lies: WALL_INSET_M off a wall, 0 at a Center or By-*
+    station; None for a view with no cut."""
+    return 0.0 if view_suffix in CUT_STATIONS else WALL_INSET_M if _is_wall_camera(cx, cy) else None
+
+
 def view_camera(view_suffix: str, anchor_points: dict | None = None) -> tuple[float, float, float, float]:
     """(x, y, forward_x, forward_y) of a view's camera, normalized. Outdoors View-Primary stands at the anchors'
     station, where its truth image was shot; the other three stand a quarter into the place, looking across its
@@ -166,6 +193,12 @@ def view_camera(view_suffix: str, anchor_points: dict | None = None) -> tuple[fl
     if view_suffix in ROOFTOP_EDGE_VIEWS:
         return _edge_camera(view_suffix, anchor_points)
     cx, cy, fdx, fdy = _VIEW_CAMERA[view_suffix]
+    room_m = (anchor_points or {}).get('room_m')
+    if view_suffix in ('View-By-Entrance', 'View-By-Far-Wall') and isinstance(room_m, (list, tuple)) and len(room_m) >= 2:
+        depth_m = float(room_m[1])
+        if depth_m > 0:
+            offset = by_run_m(depth_m) / depth_m
+            return cx, offset if view_suffix == 'View-By-Entrance' else 1.0 - offset, fdx, fdy
     if view_suffix not in _OUTDOOR_VIEW_SUFFIXES:
         return cx, cy, fdx, fdy
     anchors = anchor_points or {}
@@ -247,8 +280,8 @@ _VIEW_POSITION_LABEL: dict[str, str] = {
     'View-From-Right-Wall':    'at image-right wall (x=1), looking across room',
     'View-Center-To-Far':      'at room center, facing far wall',
     'View-Center-To-Entrance': 'at room center, facing entrance',
-    'View-By-Far-Wall':        '1m from far wall (y≈0.85), facing far wall — close-up',
-    'View-By-Entrance':        '1m from entrance (y≈0.15), facing entrance — close-up',
+    'View-By-Far-Wall':        'room cut ~1.5 m before the far wall, facing it: the far wall whole',
+    'View-By-Entrance':        'room cut ~1.5 m before the entrance, facing it: the entrance wall whole',
     'View-Primary':            'at the station, facing the primary direction (toward y=1)',
     'View-Opposite':           'three quarters of the way along (y≈0.75), facing back (toward y=0)',
     'View-Ortho-Primary':      'on the left side at mid-depth, looking across toward x=1',
@@ -276,7 +309,7 @@ _VIEW_FACING_WALL: dict[str, str] = {
 }
 
 
-# Horizontal FOV in degrees; wide-angle for by-wall close shots.
+# Horizontal FOV in degrees without room dimensions.
 # Outdoor lenses on the 16:9 plate: along the street a 28 mm (65°) shows both sidewalks receding;
 # across it a 40 mm (48°) holds the facade square without wide-angle stretch.
 OUTDOOR_ASPECT = '16:9'
@@ -290,15 +323,15 @@ _VIEW_HFOV: dict[str, int] = {
     'View-From-Right-Wall':    90,
     'View-Center-To-Far':      75,
     'View-Center-To-Entrance': 75,
-    'View-By-Far-Wall':        110,
-    'View-By-Entrance':        110,
+    'View-By-Far-Wall':        62,
+    'View-By-Entrance':        62,
 }
 
 
 # Wall-facing room views size the lens to frame the opposite wall, like the
 # physical aspect ratio does: 90° (18 mm full-frame) down a narrow room forced
 # the perspective and blew up near furniture; under 60° (31 mm) the room's
-# sides drop out. By-* close shots keep their fixed wide lens. The margin keeps
+# sides drop out. The margin keeps
 # the wall's corners and floor line in frame: the camera stands at 1.55 m, above
 # the wall's mid-height, so an exact fit cuts the floor off.
 _FIT_HFOV_RANGE = (60.0, 90.0)
@@ -307,53 +340,42 @@ _FIT_HFOV_RANGE = (60.0, 90.0)
 _FIT_MARGIN = 1.15
 
 
-# Wall views: the cut WALL_INSET_M into the room fixes what is hidden; the
-# camera stands behind that cut as far as a natural lens needs to frame the
-# opposite wall. Narrow rooms put it outside the room, as on a film set with the
-# fourth wall removed, instead of forcing a wide lens close to the far wall.
-NATURAL_HFOV = 55.0   # ≈35 mm full-frame
+# Wall views and stations (view_inset_m): the cut fixes what is hidden; the
+# camera stands behind it, outside the room as on a set with the fourth wall
+# removed, so far back that at the cut the frame just fills the room's cross-
+# section: floor, side walls and ceiling enter at the cut and the whole room
+# beyond it is in frame. A level lens at the cut's edge saw the floor only
+# 2.7 m (VFE, 90°) to 4.5 m (side views, 55°) out, cropping the furniture.
+ROOM_LENS_HFOV = 75.0  # ≈24 mm full-frame, an interior photographer's lens
 
 
 MAX_SETBACK_M = 3.0   # behind the wall; past it the lens widens instead
 
 
 def _view_rig(view_suffix: str, room_m=None, room_h: float | None = None) -> tuple[float, float]:
-    """(hfov_degrees, back_m) for a room view; back_m = camera distance behind the cut plane.
+    """(hfov_degrees, back_m) for a room view; back_m = camera distance behind the cut plane (view_inset_m).
 
-    Non-wall views (center, By-*, outdoor) keep their lens and stand at their
-    canonical position (back_m = 0).
+    Views without a cut keep their lens and stand at their canonical position (back_m = 0).
     """
     camera = _VIEW_CAMERA.get(view_suffix)
     if view_suffix in _OUTDOOR_VIEW_SUFFIXES:  # fixed lens; an edge camera stands in the facade plane, the cut ahead
         return _view_hfov(view_suffix, room_m), WALL_INSET_M if _is_wall_camera(*camera[:2]) else 0.0
-    if (view_suffix not in _VIEW_HFOV or not camera or not _is_wall_camera(*camera[:2])
+    if (view_suffix not in _VIEW_HFOV or not camera or view_inset_m(view_suffix, *camera[:2]) is None
             or not isinstance(room_m, (list, tuple)) or len(room_m) < 2):
         return _view_hfov(view_suffix, room_m), 0.0
-    if view_suffix == 'View-From-Entrance':  # the inventory master: whole room from the doorway, as VFE renders look
-        return _FIT_HFOV_RANGE[1], WALL_INSET_M
-    width, depth = float(room_m[0]), float(room_m[1])
     room_h = room_h or FALLBACK_ROOM_HEIGHT_M
-    cx, cy, fdx, fdy = camera
-    span, extent, near = ((width, depth, cy if fdy > 0 else 1 - cy) if fdy
-                          else (depth, width, cx if fdx > 0 else 1 - cx))
-    available = extent * (1 - near) - WALL_INSET_M  # cut plane → opposite wall
-    if span <= 0 or available <= 0:
-        return _view_hfov(view_suffix, room_m, WALL_INSET_M), 0.0
+    width, depth = float(room_m[0]), float(room_m[1])
+    span = width if camera[3] else depth
     aw, ah = (int(part) for part in _view_aspect_ratio(view_suffix, (width, depth), {}, room_h).split(':'))
-    # tan(hfov/2) × distance the frame must cover: the wall's width, and its
-    # height around the eye (converted to the horizontal through the aspect).
-    reach = max(span / 2, max(CAMERA_HEIGHT_M, room_h - CAMERA_HEIGHT_M) * aw / ah) * _FIT_MARGIN
-
-    def lens(back: float) -> float:
-        fit = math.degrees(2 * math.atan(reach / (available + back)))
-        return min(_FIT_HFOV_RANGE[1], max(NATURAL_HFOV, fit))
-
-    back = min(max(0.0, reach / math.tan(math.radians(NATURAL_HFOV) / 2) - available),
-               MAX_SETBACK_M + WALL_INSET_M)
-    # The floor before the cut is cut away too: the lowest ray must land past it.
-    while back > 0 and CAMERA_HEIGHT_M * aw / ah / math.tan(math.radians(lens(back)) / 2) < back:
-        back = max(0.0, back - 0.1)
-    return round(lens(back), 1), round(back, 2)
+    eye = room_eye_m(room_h)
+    # Half the frame's width at the cut: the wall's half span, or floor and ceiling around the eye (in horizontal
+    # units through the aspect), whichever is less, so the frame never reaches past the room into the void.
+    fill = min(span / 2, min(eye, room_h - eye) * aw / ah)
+    if fill <= 0:
+        return _view_hfov(view_suffix, room_m, WALL_INSET_M), 0.0
+    back = min(fill / math.tan(math.radians(ROOM_LENS_HFOV) / 2), MAX_SETBACK_M + view_inset_m(view_suffix, *camera[:2]))
+    hfov = min(_FIT_HFOV_RANGE[1], math.degrees(2 * math.atan(fill / back)))
+    return round(hfov, 1), round(back, 2)
 
 
 def _view_hfov(view_suffix: str, room_m=None, inset_m: float = 0.0) -> float:

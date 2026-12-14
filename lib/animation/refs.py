@@ -38,6 +38,7 @@ class RefBite:
     role: str         # "first_frame" | "location" | "character" | "prop"
     name: str         # ref slug as referenced (may be a variant slug)
     descriptor: str   # one-line anchors for the ACTIVE REFERENCES block
+    reveal_direction: str = ""  # spatial/turn reveal direction relative to <IMAGE_0> for extra turn views
 
     @property
     def is_location(self) -> bool:
@@ -72,13 +73,14 @@ class _RefCatalog:
         for p in (project.ref_dir or Path()).glob("*.png"):
             self.images.setdefault(_norm(p.stem), p)
 
-    def lookup(self, slug: str):
-        """Return (ref_json | None, png_path | None). Tries the slug, then its
-        canonical derivation (View-To-Entrance -> View-From-Entrance). A pair is
-        preferred complete; when the exact entry lacks a PNG, the canonical
-        entry's PNG (and its descriptor source) is used instead."""
+    def lookup(self, slug: str, *, fallback_canonical: bool = True):
+        """Return (ref_json | None, png_path | None). Tries the slug, then (when
+        `fallback_canonical` is True) its canonical derivation (View-To-Entrance ->
+        View-From-Entrance). Extra turn views disable canonical fallback so an
+        unrendered reverse/threshold view never attaches View-From-Entrance.png."""
+        names = dict.fromkeys((slug, canonical_ref_name(slug)) if fallback_canonical else (slug,))
         candidates = [(self.info.get(k := _norm(name)), self.images.get(k))
-                      for name in (slug, canonical_ref_name(slug))]
+                      for name in names]
         for info, png in candidates:  # complete entry wins outright
             if info is not None and png is not None:
                 return info, png
@@ -105,10 +107,19 @@ def _descriptor_for(info: dict | None, slug: str) -> str:
     return info.get('video_visual_desc', '')
 
 
-def _location_bites(catalog: _RefCatalog, panel: dict, next_tag) -> tuple[list, int]:
-    """location_references in panel order; carried-state pose lines excluded.
-    Returns (bites, number_allocated)."""
-    bites = []
+def _location_bites(
+    catalog: _RefCatalog,
+    panel: dict,
+    next_tag,
+    *,
+    scene: dict | None = None,
+    project=None,
+    max_turn_refs: int = 2,
+) -> list[RefBite]:
+    """Primary `location_references` plus (under VIDEO_EXTRA_TURN_REFS=1) adjacent turn views."""
+    bites: list[RefBite] = []
+    seen_norms: set[str] = set()
+    seen_pngs: set[Path] = set()
     for slug in panel.get('location_references') or []:
         info, png = catalog.lookup(slug)
         if not info and not png:
@@ -117,8 +128,36 @@ def _location_bites(catalog: _RefCatalog, panel: dict, next_tag) -> tuple[list, 
         if png is None:
             logger.warning("    📍 Location ref has JSON but no PNG, dropped: %s", slug)
             continue
+        seen_norms.add(_norm(slug))
+        seen_pngs.add(png)
         bites.append(RefBite(tag=next_tag(), png=png, role="location",
                              name=slug, descriptor=_descriptor_for(info, slug)))
+
+    if max_turn_refs > 0:
+        from lib.studio.room_blocking import panel_video_turn_refs, video_extra_turn_refs_enabled
+        if video_extra_turn_refs_enabled():
+            lookup = (getattr(project, 'character_info', None) or {}).get
+            aspect = os.getenv('AI_VIDEO_ASPECT', '').strip() or '9:16'
+            turn_slugs, turn_dirs = panel_video_turn_refs(panel, scene, lookup, aspect=aspect)
+            added = 0
+            for slug in turn_slugs:
+                if added >= max_turn_refs or _norm(slug) in seen_norms:
+                    continue
+                info, png = catalog.lookup(slug, fallback_canonical=False)
+                if png is None:
+                    logger.warning("    📍 Turn location ref '%s' has no rendered PNG yet "
+                                   "(run `room-views --views used`), dropped.", slug)
+                    continue
+                if png in seen_pngs:
+                    continue
+                seen_norms.add(_norm(slug))
+                seen_pngs.add(png)
+                bites.append(RefBite(
+                    tag=next_tag(), png=png, role="location", name=slug,
+                    descriptor=_descriptor_for(info, slug),
+                    reveal_direction=turn_dirs.get(slug, ''),
+                ))
+                added += 1
     return bites
 
 
@@ -216,9 +255,15 @@ def assemble_refs(panel: dict, scene: dict, panels_dir: Path, project,
     else:
         logger.warning("    🖼️  First frame missing: %s", static)
 
-    # 2. Locations (carried-state pose lines excluded).
+    # 2. Locations (primary view + up to 2 adjacent turn views without starving primary characters).
+    prelim_locs = set(panel.get('location_references') or [])
+    prelim_chars = _character_region_slugs(panel.get('state'), panel, prelim_locs)
+    primary_count = max(1, len(panel.get('location_references') or []))
+    turn_cap = min(2, max(0, max_refs - primary_count - min(len(prelim_chars), 4)))
     budget_left = [max_refs]
-    loc_bites = _location_bites(catalog, panel, next_tag)
+    loc_bites = _location_bites(
+        catalog, panel, next_tag, scene=scene, project=project, max_turn_refs=turn_cap
+    )
     for b in loc_bites:
         if budget_left[0] <= 0:
             logger.warning("    🎒 Ref budget exhausted, dropped location '%s': "

@@ -110,7 +110,8 @@ def style_anchor_png(project, view_data: dict) -> Path | None:
         return None
     png = project.ref_dir / f"{safe_name(anchor)}.png"
     qa = _qa_block(project.ref_dir / f"{safe_name(anchor)}.json")
-    if png.exists() and qa.get('status') == 'passed' and qa.get('png_sha256') == _png_sha256(png):
+    score = (qa.get('scores') or {}).get('overall', critic.ROOM_QA_PASS_THRESHOLD)
+    if png.exists() and qa.get('status') in DONE and score >= critic.ROOM_QA_FULL_REGEN_BELOW and qa.get('png_sha256') == _png_sha256(png):
         return png
     return None
 
@@ -249,6 +250,12 @@ def _ref_json(project, name: str) -> dict:
         return {}
 
 
+def _has_floor_plan(project, view_name: str, view_suffix: str) -> bool:
+    base = base_name_of(view_name, view_suffix)
+    vfe = _ref_json(project, f"{base}-{VFE_SUFFIX}")
+    return bool(vfe.get('floor_plan'))
+
+
 def evaluate_view(
     project,
     llm,
@@ -308,7 +315,7 @@ def evaluate_view(
             view_img = img.copy()
 
         sketch_img = None
-        if view_suffix != VTE_SUFFIX:
+        if view_suffix != VTE_SUFFIX or _has_floor_plan(project, view_name, view_suffix):
             sketch_path = project.ref_dir / f"{safe_name(view_name)}.sketch.png"
             if sketch_path.exists():
                 sketch_img = Image.open(sketch_path)
@@ -420,7 +427,7 @@ def apply_targeted_edits(
     refs = [str(path) for _, path in truth_ref_paths(
         project.ref_dir, view_name, view_suffix
     )]
-    if view_suffix != VTE_SUFFIX:
+    if view_suffix != VTE_SUFFIX or _has_floor_plan(project, view_name, view_suffix):
         sketch_path = project.ref_dir / f"{safe_name(view_name)}.sketch.png"
         if sketch_path.exists():
             refs.append(str(sketch_path))
@@ -585,6 +592,25 @@ def persist_view_qa(
 # QA loop
 # ---------------------------------------------------------------------------
 
+def _has_high_issue(result: dict | None) -> bool:
+    return any(i.get('severity') == 'high' for i in (result or {}).get('issue_details') or [])
+
+
+def _qa_rank(result: dict | None) -> tuple:
+    """Rank QA verdicts so passing candidates and severity/axis improvements are never discarded on min() plateaus."""
+    if not result or result.get('api_error'):
+        return (-1, -1, 0, 0, -1)
+    details = result.get('issue_details') or []
+    high = sum(1 for i in details if i.get('severity') == 'high')
+    med = sum(1 for i in details if i.get('severity') == 'medium')
+    total = sum((result.get(k) or 0) for k in ('style_score', 'architecture_score', 'geometry_score'))
+    return (1 if result.get('action') == 'accept' else 0, result.get('overall_score') or 0, -high, -med, total)
+
+
+def _candidate_improves(current: dict, candidate: dict) -> bool:
+    return _qa_rank(candidate) > _qa_rank(current)
+
+
 def run_view_qa_loop(
     project,
     llm,
@@ -690,14 +716,14 @@ def run_view_qa_loop(
                 )
                 if candidate_result.get('api_error'):
                     break
-                if candidate_result['overall_score'] > result['overall_score']:
+                if _candidate_improves(result, candidate_result):
                     if _commit_candidate(project, candidate, live):
                         improved = True
-                        last_result = live_verdict = candidate_result
+                        result = last_result = live_verdict = candidate_result
                         last_action = candidate_result['action']
-                    if candidate_result['action'] == 'accept':
-                        status = 'passed'
-                        break
+                        if candidate_result['action'] == 'accept':
+                            status = 'passed'
+                            break
                 else:
                     candidate.unlink(missing_ok=True)
                 if status == 'passed':
@@ -707,6 +733,11 @@ def run_view_qa_loop(
             if not improved:
                 edits_failed = True
                 _set_correction(view_data, _edit_instruction(result))
+            if (last_result and last_result['overall_score'] >= critic.ROOM_QA_INSTRUCTION_UNTIL
+                    and not _has_high_issue(last_result)):
+                logger.info(f"    ℹ️  {view_name}: {last_result['overall_score']}/10 with no high-severity defects "
+                            "after targeted edit — keeping layout without destructive full re-render")
+                break
             continue
 
         if last_action == 'regenerate':
@@ -734,7 +765,7 @@ def run_view_qa_loop(
         if candidate_result.get('api_error'):
             candidate.unlink(missing_ok=True)
             continue
-        if candidate_result['overall_score'] > result['overall_score']:
+        if _candidate_improves(result, candidate_result):
             if _commit_candidate(project, candidate, live):
                 last_result = live_verdict = candidate_result
                 last_action = candidate_result['action']
@@ -902,13 +933,29 @@ def _vfe_changed(project, base: str, vfe_json: Path, suffix: str = VFE_SUFFIX) -
 
 
 def used_views(project) -> set[str]:
-    """Safe names of the views panels name in location_references."""
+    """Safe names of the views panels name in location_references (plus video turn refs when VIDEO_EXTRA_TURN_REFS=1)."""
     path = project.output_dir / 'animation_metadata.json'
     if not path.exists():
         logger.warning(f"  ⚠️  {path} not found: no screenplay, so no derived view is used yet")
         return set()
-    scenes = json.loads(path.read_text(encoding='utf-8')).get('scenes', [])
-    return {safe_name(r) for s in scenes for p in s.get('panels', []) for r in p.get('location_references') or []}
+    meta = json.loads(path.read_text(encoding='utf-8'))
+    scenes = meta.get('scenes', [])
+    used = {safe_name(r) for s in scenes for p in s.get('panels', []) for r in p.get('location_references') or []}
+    from lib.studio.room_blocking import scene_video_turn_refs, video_extra_turn_refs_enabled
+    if video_extra_turn_refs_enabled():
+        for s in scenes:
+            for p in s.get('panels', []):
+                for entry in p.get('video_location_references') or []:
+                    slug = entry.get('ref') if isinstance(entry, dict) else entry
+                    if slug:
+                        used.add(safe_name(slug))
+        if not getattr(project, 'character_info', None):
+            from lib.studio.artist import load_character_refs
+            load_character_refs(project)
+        aspect = ((meta.get('config') or {}).get('image_generation') or {}).get('aspect_ratio', '9:16')
+        for slug in scene_video_turn_refs(scenes, (project.character_info or {}).get, aspect=aspect):
+            used.add(safe_name(slug))
+    return used
 
 
 def _view_is_stale(view_data: dict, png_path: Path, force: bool) -> bool:
@@ -977,7 +1024,8 @@ def style_drift(project, bases: Iterable[str], truth: str) -> list[str]:
 
 
 def _truth_step(project, llm, config: dict, base: str, info: dict, suffix: str, *, force: bool, qa: dict,
-                label: str, aspect: bool = False, changed: bool = True) -> dict:
+                label: str, aspect: bool = False, changed: bool = True,
+                strict_truth: bool = False) -> dict:
     """One place's truth view: render when stale, then the QA loop.
     → {'views': {suffix: result}, 'gate': 'render' | 'qa' | None, ...}; 'render' = no image, 'qa' = not passed."""
     name = f'{base}-{suffix}'
@@ -1001,7 +1049,14 @@ def _truth_step(project, llm, config: dict, base: str, info: dict, suffix: str, 
     entry['views'][suffix] = result
     if changed and png.read_bytes() != before:
         _vfe_changed(project, base, json_path, suffix)
-    entry['gate'] = None if result['status'] == 'passed' else 'qa'
+    overall = (result.get('scores') or {}).get('overall') or 0
+    usable = (result['status'] == 'passed'
+              or (not strict_truth and result['status'] == 'accepted'
+                  and overall >= critic.ROOM_QA_FULL_REGEN_BELOW))
+    if result['status'] == 'accepted' and usable:
+        entry['unverified_truth'] = suffix
+        logger.warning(f"  ⚠️  {name}: accepted at {overall}/10 — proceeding without blocking downstream chain")
+    entry['gate'] = None if usable else 'qa'
     return entry
 
 
@@ -1017,6 +1072,7 @@ def run_room_views(
     edit_attempts: int = 1,
     allow_unverified_vte: bool = False,
     allow_unverified_vfe: bool = False,
+    strict_truth: bool = False,
     force: bool = False,
     blender_cmd: str = 'blender',
     model: str = '',
@@ -1062,6 +1118,8 @@ def run_room_views(
     planned = {base for base, info in targets if info.get('floor_plan')}
     if planned and use_sketches:
         try:
+            from lib.studio.shape_classifier import ensure_project_shapes
+            ensure_project_shapes(project, anchor_llm or llm, room_filter=planned)
             render_sketches(project, config, blender_cmd=blender_cmd, room_filter=planned)
         except Exception as exc:
             logger.warning(f"  ⚠️  Plan sketch rendering failed ({exc}); VFE renders from text and anchors")
@@ -1069,7 +1127,8 @@ def run_room_views(
 
     # 2. Base truth: render VFE when missing/stale, then QA; complex anchors first, their members after.
     targets, entries = _truth_waves(project, targets, VFE_SUFFIX, lambda t: _truth_step(
-        project, llm, config, *t, VFE_SUFFIX, force=force, qa=qa, label='Base truth', aspect=True))
+        project, llm, config, *t, VFE_SUFFIX, force=force, qa=qa, label='Base truth', aspect=True,
+        strict_truth=strict_truth))
     summary['style_drift'] = style_drift(project, [base for base, _ in targets], VFE_SUFFIX)
     for (base, _info), entry in zip(targets, entries):
         entry = entry or {'views': {}, 'gate': 'render', 'error': 'crashed'}
@@ -1098,7 +1157,7 @@ def run_room_views(
             continue
         second.append((base, json.loads(vte_json.read_text(encoding='utf-8'))))
     entries = _parallel(lambda t: _truth_step(project, llm, config, *t, VTE_SUFFIX, force=force, qa=qa,
-                                              label='Second truth', changed=False),
+                                              label='Second truth', changed=False, strict_truth=strict_truth),
                         second, workers, lambda t: f'{t[0]}-{VTE_SUFFIX}')
     for (base, _), entry in zip(second, entries):
         entry = entry or {'views': {}, 'gate': 'render', 'error': 'crashed'}
@@ -1133,6 +1192,8 @@ def run_room_views(
 
         if use_sketches:
             try:
+                from lib.studio.shape_classifier import ensure_project_shapes
+                ensure_project_shapes(project, anchor_llm or llm, room_filter=set(anchor_bases))
                 render_sketches(project, config, blender_cmd=blender_cmd,
                                 room_filter=set(anchor_bases))
             except Exception as exc:
@@ -1147,7 +1208,8 @@ def run_room_views(
     summary['outdoor'] = run_outdoor_views(
         project, llm, config, locations=rooms, use_sketches=use_sketches, pass_threshold=pass_threshold,
         max_attempts=max_attempts, edit_attempts=edit_attempts, allow_unverified=allow_unverified_vfe,
-        force=force, blender_cmd=blender_cmd, model=model, anchor_llm=anchor_llm, wanted=wanted)
+        strict_truth=strict_truth, force=force, blender_cmd=blender_cmd, model=model,
+        anchor_llm=anchor_llm, wanted=wanted)
 
     summary_path = project.ref_dir / QA_SUMMARY_NAME
     atomic_write(summary_path, json.dumps(summary, indent=2, ensure_ascii=False))
@@ -1214,6 +1276,7 @@ def run_outdoor_views(
     max_attempts: int = 3,
     edit_attempts: int = 1,
     allow_unverified: bool = False,
+    strict_truth: bool = False,
     force: bool = False,
     blender_cmd: str = 'blender',
     model: str = '',
@@ -1241,7 +1304,7 @@ def run_outdoor_views(
     targets, entries = _truth_waves(project, candidates,
                                     OUTDOOR_TRUTH, lambda t: _truth_step(
                                         project, llm, config, *t, OUTDOOR_TRUTH, force=force, qa=qa,
-                                        label='Outdoor truth'))
+                                        label='Outdoor truth', strict_truth=strict_truth))
     out['style_drift'] = style_drift(project, [base for base, _ in targets], OUTDOOR_TRUTH)
     for (base, _info), entry in zip(targets, entries):
         entry = entry or {'views': {}, 'gate': 'render', 'error': 'crashed'}
@@ -1273,6 +1336,8 @@ def run_outdoor_views(
         out['failed'].append(base)
     if use_sketches and grounded:
         try:
+            from lib.studio.shape_classifier import ensure_project_shapes
+            ensure_project_shapes(project, anchor_llm or llm, room_filter=set(grounded))
             render_sketches(project, config, blender_cmd=blender_cmd, room_filter=set(grounded))
         except Exception as exc:
             logger.warning(f"  ⚠️  Outdoor sketch rendering failed ({exc}); station views render from View-Primary only")

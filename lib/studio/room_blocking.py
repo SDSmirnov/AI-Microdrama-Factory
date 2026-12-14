@@ -3,6 +3,7 @@ import functools
 import json
 import logging
 import math
+import os
 import re
 import zlib
 from dataclasses import dataclass
@@ -10,7 +11,9 @@ from dataclasses import dataclass
 from lib.core.prompts import MANNEQUIN_LEGEND
 from lib.core.utils import VIEW_CANONICAL, rooftop
 from lib.studio.artist.view_catalog import ROOFTOP_EDGE_VIEWS, _OUTDOOR_VIEW_SUFFIXES, _VIEW_CAMERA_PHRASES
-from lib.studio.artist.view_geometry import _VIEW_CAMERA, _is_wall_camera, _view_rig, rooftop_rig, view_camera
+from lib.studio.artist.view_geometry import (
+    CUT_STATIONS, _VIEW_CAMERA, _is_wall_camera, _view_hfov, _view_rig, rooftop_rig, view_camera,
+)
 from lib.studio import blocking
 from lib.studio.qa_gate import EXTRAS
 from lib.studio.blocking import (
@@ -27,9 +30,9 @@ from lib.studio.positions import (
 from lib.studio.room_geometry import (CAMERA_HEIGHT_M, LANDMARK_GAP_M, LEVEL_M, WALL_INSET_M, WALL_NAMES,
                                      camera_z_scale_m, entrance_floor_m, nearest_landmark, resolve_room_height_m,
                                      underfoot_m, up_a_level)
-from lib.studio.room_models import (FLOOR_STANDING, WALKABLE_CATEGORIES, classify_object, is_sloped, srgb_hex_to_linear,
-                                    walkable_floor_m)
-from lib.studio.room_sketch import _cut, build_sketch_spec
+from lib.studio.room_models import (FLOOR_STANDING, WALKABLE_CATEGORIES, WALL_TOL_M, classify_object, is_sloped,
+                                    srgb_hex_to_linear, walkable_floor_m)
+from lib.studio.room_sketch import _cut, build_sketch_spec, view_lens_m
 from lib.studio import vehicle_geometry
 from lib.studio.vehicle_geometry import MANNEQUIN_COLORS
 
@@ -371,19 +374,59 @@ def requested_view(panel: dict, suffix: str, poses: dict[str, Pose], base: str, 
     sx, sy = poses[subject].metres((w, d))
     for token in re.findall(r'[a-z0-9]+(?:-[a-z0-9]+)+', (panel.get('camera_position') or '').lower()):
         if item := match_anchor(token, anchors, strict=True):
-            ux, uy = sx - float(item.get('x', 0.5)) * w, sy - float(item.get('y', 0.5)) * d
+            ax, ay = float(item.get('x', 0.5)) * w, float(item.get('y', 0.5)) * d
+            ux, uy = sx - ax, sy - ay
             if (n := math.hypot(ux, uy)) < _NAMED_STEP_M:
                 return None
 
             def along(s: str) -> tuple:
-                # of two views with one heading, the one with the subject ahead of its camera: a rooftop's
-                # Rear-Edge-Out and Front-Edge-In both look back, and Opposite-Rooftop S2P7 kept the one behind him
+                # of two views with one heading, the one with the subject ahead of its camera and nearest the anchor
                 cx, cy, fdx, fdy = view_camera(s, anchors)
                 ahead = (sx - cx * w) * fdx + (sy - cy * d) * fdy > 0
-                return round((fdx * ux + fdy * uy) / n, 2), ahead, s == suffix
+                dist = math.hypot(cx * w - ax, cy * d - ay)
+                return round((fdx * ux + fdy * uy) / n, 2), ahead, -round(dist, 2), s == suffix
 
             return max((suffix, *usable_views(base, suffix, lookup)), key=along)
     return None
+
+
+_Y_DEPTH_STATIONS = frozenset({
+    'View-From-Entrance', 'View-Center-To-Far', 'View-By-Far-Wall',
+    'View-To-Entrance', 'View-Center-To-Entrance', 'View-By-Entrance',
+})
+
+
+_STATION_AHEAD_M = 0.5  # a depth station's lens may stand this far ahead of the panel camera, no farther
+
+
+def _panel_rig(suffix: str, room_m, room_h: float) -> tuple[float, float]:
+    """(hfov, back) of a panel camera on a view: a wall view's lens behind its cut; a Center or By-* station's at its
+    spot with its in-room lens, never its reference's set-back one, whose cut would strike the people behind the
+    station."""
+    return (_view_hfov(suffix, list(room_m)), 0.0) if suffix in CUT_STATIONS else _view_rig(suffix, list(room_m), room_h)
+
+
+def panel_lens_m(suffix: str, anchors: dict, room_h: float) -> tuple[float, float]:
+    """Where a panel camera on this view stands before framing, in metres (as _panel_camera places it)."""
+    w, d = anchors['room_m'][:2]
+    cx, cy, fdx, fdy = view_camera(suffix, anchors)
+    step = WALL_INSET_M - _panel_rig(suffix, (w, d), room_h)[1] if _is_wall_camera(cx, cy) else 0.0
+    return cx * w + fdx * step, cy * d + fdy * step
+
+
+def _snap_depth_station(base: str, suffix: str, cam_pos: tuple[float, float, float],
+                        anchors: dict, room_h: float, lookup) -> str:
+    """The Y-axis view of this heading whose lens stands nearest the panel camera in depth, so the background's
+    scale matches (a wall view's lens stands behind its removed wall, not at its canonical spot). Never one whose
+    lens stands past the panel camera: what this camera frames would be behind it (Cafe: Ann 30% in, snapped to
+    Center-To-Far)."""
+    if suffix not in _Y_DEPTH_STATIONS:
+        return suffix
+    heading = view_camera(suffix, anchors)[2:]
+    lens_y = {s: panel_lens_m(s, anchors, room_h)[1] for s in usable_views(base, suffix, lookup)
+              if s in _Y_DEPTH_STATIONS and view_camera(s, anchors)[2:] == heading}
+    behind = [s for s, y in lens_y.items() if (y - cam_pos[1]) * heading[1] <= _STATION_AHEAD_M]
+    return min(behind, key=lambda s: abs(lens_y[s] - cam_pos[1]), default=suffix)
 
 
 SIDE_VIEWS = ('View-From-Left-Wall', 'View-From-Right-Wall')
@@ -957,7 +1000,7 @@ def _panel_camera(panel: dict, suffix: str, poses: dict[str, Pose], room_m, room
     (annotate), never its input. Height comes from camera_angle (_ANGLE_Z)."""
     w, d = room_m
     cx, cy, fdx, fdy = view_camera(suffix, anchors)
-    hfov, back = _view_rig(suffix, list(room_m), room_h)
+    hfov, back = _panel_rig(suffix, room_m, room_h)
     step = WALL_INSET_M - back if _is_wall_camera(cx, cy) else 0.0
     x, y = cx * w + fdx * step, cy * d + fdy * step
     note, cut = None, back if step else 0.0
@@ -1273,11 +1316,47 @@ def prop_lines(b: 'RoomBlocking') -> list[str]:
                     "frame." for name in b.low_props] + [f'- {name}, in frame, meanwhile: {act}.' for name, act in acts.items()]
 
 
-def door_lines(states: dict[str, str]) -> list[str]:
-    return [f"Door [{door}] is {state} in this shot; the location reference shows it "
-            f"{'open' if state == 'closed' else 'closed'} — draw it {state}"
-            f"{': every leaf shut flush in its frame, no light or view through the doorway' if state == 'closed' else ''}."
-            for door, state in states.items()]
+_EXTERIOR_DOOR = re.compile(
+    r'\b(?:exterior|street|outdoors?|outside|garden|yard|courtyard|balcony|terrace|patio|porch|lawn|deck)\b', re.I
+)
+
+
+def _open_door_void_clause(door_id: str, anchors: dict | None, outdoor: bool) -> str:
+    """Guard an open interior-building boundary door against leaking exterior sky or opposite-wall windows."""
+    if outdoor or not anchors or not anchors.get('room_m'):
+        return ''
+    w, d = float(anchors['room_m'][0]), float(anchors['room_m'][1])
+    obj = next((o for o in anchors.get('objects') or [] if o.get('id') == door_id), None)
+    if not obj:
+        return ''
+    x, y = float(obj.get('x', 0.5)) * w, float(obj.get('y', 0.5)) * d
+    if min(x, w - x, y, d - y) > WALL_TOL_M:
+        return ''  # interior partition doorway shows the rest of the same room
+    blob = ' '.join(str(obj.get(k) or '') for k in ('id', 'label', 'notes', 'description'))
+    if _EXTERIOR_DOOR.search(blob):
+        return ''
+    return (': solid opaque door leaf matching its closed material (never glass unless stated); through the open '
+            'doorway show ONLY a dim enclosed interior hallway/vestibule wall — NEVER exterior sky, city buildings, '
+            "or the opposite wall's windows")
+
+
+def door_lines(states: dict[str, str], anchors: dict | None = None, outdoor: bool = False,
+               visible_ids: set[str] | None = None) -> list[str]:
+    lines = [
+        f"Door [{door}] is {state} in this shot; the location reference shows it "
+        f"{'open' if state == 'closed' else 'closed'} — draw it {state}"
+        + (': every leaf shut flush in its frame, no light or view through the doorway'
+           if state == 'closed' else _open_door_void_clause(door, anchors, outdoor)) + '.'
+        for door, state in states.items()
+    ]
+    if anchors and not outdoor and visible_ids:
+        for o in anchors.get('objects') or []:
+            oid = o.get('id') or ''
+            if (oid in visible_ids and oid not in states and classify_object(o) == 'door'
+                    and ((o.get('opens') or '') == 'none' or (o.get('leaf_state') or 'closed') != 'closed')):
+                if guard := _open_door_void_clause(oid, anchors, outdoor):
+                    lines.append(f"Open doorway [{oid}]{guard}.")
+    return lines
 
 
 def view_sun_line(anchors: dict | None, suffix: str | None, light: str, medium: str = 'air') -> str:
@@ -1308,7 +1387,7 @@ def place_block(panel: dict, scene: dict | None, lookup) -> str:
     anchors = location_anchors(ref, lookup) if suffix else None
     if not anchors:
         return ''
-    return '\n'.join(filter(None, [*door_lines(door_states(panel, anchors)),
+    return '\n'.join(filter(None, [*door_lines(door_states(panel, anchors), anchors, suffix in _OUTDOOR_VIEW_SUFFIXES),
                                    view_sun_line(anchors, suffix, _light(panel, scene), terrain(ref, lookup)[1])]))
 
 
@@ -1499,6 +1578,11 @@ def panel_blocking(panel: dict, scene: dict | None, lookup, aspect: str = '9:16'
                 panel, shot, drawn = wide, trial, seen
                 break
     camera, note, cut, ots = shot
+    snapped = _snap_depth_station(base, suffix, camera.position, anchors, room_h, lookup)
+    if snapped != suffix:
+        if turned is None:
+            turned = f'camera dollied to y={camera.position[1]:.1f}m, matching depth station {snapped}'
+        suffix = snapped
     forward = camera.target[0] - camera.position[0], camera.target[1] - camera.position[1]
     sun = sun_line(forward, _light(panel, scene), anchors.get('sun'), terrain(ref, lookup)[1]) \
         if suffix in _OUTDOOR_VIEW_SUFFIXES else ''
@@ -1656,7 +1740,58 @@ def _in_front_of(b: RoomBlocking, name: str, head: tuple) -> str | None:
     return min(near)[1] if near else None
 
 
+_LINTEL_LONG_ROOM_M = 6.0
+_LINTEL_MIN_DEPTH_M = 3.8
+_LINTEL_REACH_M = 2.2
+_LINTEL_CATEGORIES = ('door', 'window', 'shelf', 'cabinet', 'column', 'panel')
+_CROWN_ABOVE_EYE_M = 0.12
+
+
+def _lintel_scale_clause(b: RoomBlocking, name: str, pose: Pose, head: tuple,
+                         spec_objs: list[dict]) -> str:
+    """Projective vertical & floor-contact lock for distant actors in long rooms/corridors (Doppelganger corridor):
+    stops T2I from planting feet mid-corridor while sizing the head to a distant door, or towering over a 2.1m lintel."""
+    if b.suffix in _OUTDOOR_VIEW_SUFFIXES or b.scale in ('ECU', 'CU', 'MCU', *PART_SCALES):
+        return ''
+    _, _, depth = project(b.camera, head)
+    if max(b.room_m) < _LINTEL_LONG_ROOM_M or depth < _LINTEL_MIN_DEPTH_M:
+        return ''
+    px, py = pose.metres(b.room_m)
+    crown_z = pose.head_z + _CROWN_ABOVE_EYE_M
+    candidates = []
+    for o in spec_objs:
+        cat = o.get('category')
+        (cx, cy, cz), (sx, sy, sz) = o['center_m'], o['size_m']
+        top_z, base_z = cz + sz / 2, cz - sz / 2
+        if (cat not in _LINTEL_CATEGORIES or top_z - pose.floor_m < 1.5
+                or (sx >= 0.9 * b.room_m[0] and sy >= 0.9 * b.room_m[1])):
+            continue
+        gap = math.hypot(max(0.0, abs(px - cx) - sx / 2), max(0.0, abs(py - cy) - sy / 2))
+        if gap <= _LINTEL_REACH_M and project(b.camera, (cx, cy, min(top_z, b.room_h - 0.05)))[2] > 0:
+            candidates.append((_LINTEL_CATEGORIES.index(cat), gap, o['id'], base_z, top_z))
+    parts = []
+    if candidates:
+        _, _, oid, base_z, top_z = min(candidates)
+        diff = top_z - crown_z
+        foot_ref = (f"at [{oid}]'s base/threshold" if base_z <= pose.floor_m + 0.15
+                    else f"on the floor directly below [{oid}] (sill {base_z:.1f} m)")
+        head_ref = (f"top of head {diff:.2f} m BELOW [{oid}]'s {top_z:.1f} m top lintel ([{oid}] frame rises above them)"
+                    if diff >= 0.08 else f"top of head level with [{oid}]'s {top_z:.1f} m top edge")
+        parts.append(f"perspective scale lock: feet planted {foot_ref} at {depth:.1f} m depth (never mid-room), {head_ref}")
+    fg = [
+        (d, other) for other, op in b.poses.items()
+        if other != name and other not in b.hidden and op.posture == pose.posture
+        for u, v, d in [project(b.camera, _head(op, b.room_m))]
+        if d > 0.4 and 0 <= u <= 1 and 0 <= v <= 1 and d <= 0.65 * depth
+    ]
+    if fg:
+        fg_d, fg_name = min(fg)
+        parts.append(f"apparent screen height ~{fg_d / depth:.2f}x {fg_name}'s")
+    return '; ' + '; '.join(parts) if parts else ''
+
+
 def actor_lines(b: RoomBlocking, with_sketch: bool = False, colors: dict[str, str] | None = None) -> list[str]:
+    spec_objs = build_sketch_spec(b.anchors, [], {})['objects'] if max(b.room_m) >= _LINTEL_LONG_ROOM_M else []
     lines = []
     for name, pose in b.poses.items():
         feet = b.scale in PART_SCALES
@@ -1689,6 +1824,7 @@ def actor_lines(b: RoomBlocking, with_sketch: bool = False, colors: dict[str, st
         if name == b.ots:  # a deep-focus partner walking out toward the lens shows the face (WWIMF S2P4 drew his back)
             seen = 'face' if 'toward the camera' in _turn(b, pose, head) else 'back'
             turn += f'; over-the-shoulder foreground: their {seen} and shoulder, out of focus'
+        turn += _lintel_scale_clause(b, name, pose, head, spec_objs)
         if act:
             turn += f'; meanwhile: {act}'
         lines.append(f'- {name}{tag} ({where}): {text}{turn}.')
@@ -2009,20 +2145,27 @@ def _pov_line(pov: str) -> str:
             f"to the lens, the face not visible; {what} and what happens there fill the frame beyond them, in focus.")
 
 
-_VIEW_APART_M = 2.0  # a location view camera this far from the panel's frames another picture
+_VIEW_APART_M = 1.6  # a location view camera this far from the panel's frames another picture
 
 
-def view_apart_line(b: RoomBlocking) -> str | None:
-    """A rooftop's location reference is shot from its own rig (an In view hovers 4 m out, 5 m up): its framing is no
-    guide to this panel's (Sniper S2P1: an MS from 1.3 m past the parapet drew a giant on the whole roof)."""
-    if not (rig := rooftop_rig(b.suffix, b.location, b.anchors)):
+def view_apart_line(b: RoomBlocking, sketch_image: int | None = None) -> str | None:
+    """The location reference's camera stands _VIEW_APART_M or more from the panel's: its framing is no guide to this
+    panel's (Sniper S2P1: an MS from 1.3 m past the parapet drew a giant on the whole roof; a long corridor's view
+    sized the people to its distant door). sketch_image: the blocking sketch's image number, when one is attached."""
+    if rig := rooftop_rig(b.suffix, b.location, b.anchors):
+        vx, vy, vz = rig[0]
+    elif b.suffix in _VIEW_CAMERA:
+        vx, vy, vz = view_lens_m(b.suffix, b.anchors, b.room_h)
+    else:
         return None
-    (vx, vy, vz), (x, y, z) = rig[0], b.camera.position
+    x, y, z = b.camera.position
     if (apart := math.dist((vx, vy, vz), (x, y, z))) < _VIEW_APART_M:
         return None
-    return (f'The location reference is this place shot from another camera, {apart:.0f} m from this one and '
-            f'{vz - z:+.1f} m above it: take its materials, light and objects from it, never its framing, lens or '
-            "scale; the frame and people's size are this block's shot size and lens.")
+    follow = f'IMAGE {sketch_image} (the blocking sketch) and ' if sketch_image else ''
+    return (f'The location reference is this place shot from another camera, {apart:.1f} m from this one and '
+            f'{vz - z:+.1f} m above it: take its materials, surface details, colours, light and objects from it, '
+            'never its framing, lens or scale (room depth, door size, perspective); framing, door scale, wall '
+            f"proximity and people's size follow {follow}this block's shot size and lens.")
 
 
 def blocking_block(b: RoomBlocking, with_sketch: bool = False, colors: dict[str, str] | None = None,
@@ -2034,10 +2177,12 @@ def blocking_block(b: RoomBlocking, with_sketch: bool = False, colors: dict[str,
         f"Camera: {b.location}, {_VIEW_CAMERA_PHRASES.get(b.suffix, b.suffix)}; lens ≈ {equivalent_focal_mm(b.camera)} mm full-frame equivalent.",
         (insert_line(b.screen[1], b.screen[0], b.scale, b.insert) if b.insert
          else screen_line(b.screen[1], b.screen[0], b.scale)) if b.screen else shot_size_line(_framed_scale(b)),
-        *filter(None, [_bottom_edge(b), view_apart_line(b)]),
+        *filter(None, [_bottom_edge(b), view_apart_line(b, image if with_sketch else None)]),
         *([_pov_line(b.pov)] if b.pov else []),
         *filter(None, [background_line(b), overhead_line(b)]),
-        *door_lines(dict(b.doors)),
+        *door_lines(dict(b.doors), b.anchors, b.suffix in _OUTDOOR_VIEW_SUFFIXES,
+                    {i for i, pts in _projected(b, {o['id'] for o in b.anchors.get('objects', []) if o.get('id')}).items()
+                     if any(w > 0 and 0 <= u <= 1 and 0 <= v <= 1 for u, v, w in pts)}),
         *filter(None, [b.sun]),
         *([f'Camera roll: dutch tilt {b.roll:g}°, the horizon and verticals lean as in the sketch; keep the tilt.']
           if b.roll else []),
@@ -2194,6 +2339,477 @@ def screen_directions(panel: dict, b: RoomBlocking, nxt: 'RoomBlocking | None') 
                      f'{name} looks up and off-screen to the upper {side}.' if pitch > _LEVEL_DEG else
                      f'{name} looks off-screen to the {side}.')
     return lines
+
+
+VIDEO_EXTRA_TURN_REFS_ENV = 'VIDEO_EXTRA_TURN_REFS'
+MAX_EXTRA_TURN_REFS = 2
+_TURN_COS_THRESHOLD = 0.78  # ~38° off the starting view axis counts as a turn toward another wall
+_THRESHOLD_WALL_M = 2.2     # approaching within this of entrance/far wall unlocks View-By-*
+
+_CAM_DYNAMIC_RE = re.compile(
+    r'\b(?:pans?|panning|tracks?|tracking|trucks?|trucking|follows?|following|orbits?|orbiting|arcs?|arcing|'
+    r'whip[- ]?pans?|pivots?|swings?|dolly[- ]?out|dollies\s+out|pulls?\s+back|widens?|reveals?|revealing)\b',
+    re.I,
+)
+_CAM_PULLBACK_RE = re.compile(r'\b(?:dolly[- ]?out|dollies\s+out|pulls?\s+back|zooms?\s+out|widens?)\b', re.I)
+_PAN_RIGHT_RE = re.compile(r'\b(?:(?:pan|pans|panning|truck|trucks|trucking|turn|turns|turning|orbit|arc)\s+(?:to\s+(?:the\s+)?)?right|toward\s+frame-right|clockwise)\b', re.I)
+_PAN_LEFT_RE = re.compile(r'\b(?:(?:pan|pans|panning|truck|trucks|trucking|turn|turns|turning|orbit|arc)\s+(?:to\s+(?:the\s+)?)?left|toward\s+frame-left|counter-?clockwise)\b', re.I)
+_LOCOMOTION_RE = re.compile(
+    r'\b(?:walks?|walking|steps?|stepping|strides?|striding|runs?|running|rushes?|rushing|dashes?|dashing|'
+    r'crosses?|crossing|moves?|moving|heads?|heading|exits?|exiting|leaves?|leaving|approaches?|approaching|'
+    r'reaches?|reaching|goes|going|retreats?|retreating|advances?|advancing|storms?|storming|slips?|slipping|'
+    r'backs?|backing)\b',
+    re.I,
+)
+_EXIT_VERB_RE = re.compile(
+    r'\b(?:exits?|exiting|leaves?(?:\s+the\s+\w+)?|leaving|walks?\s+out|steps?\s+out|heads?\s+out|'
+    r'storms?\s+out|rushes?\s+out|runs?\s+out|slips?\s+out|goes\s+out|out\s+(?:the|through)\s+door\w*)\b',
+    re.I,
+)
+_TARGET_PREP_RE = re.compile(
+    r'\b(?:to|toward|towards|into|onto|through|out(?:\s+through|\s+of)?|past|across|along|'
+    r'reach(?:es|ing)?|approaches?|approaching|exit(?:s|ing)?(?:\s+through|\s+via)?|'
+    r'leaves?(?:\s+through|\s+via)?|heads?\s+(?:for|to|toward|towards)|'
+    r'walks?\s+(?:to|toward|towards|through|out)|turns?\s+(?:to|toward|towards)|'
+    r'pivots?\s+(?:to|toward|towards)|faces?|facing)\s+(?:the\s+)?\[?([a-z0-9]+(?:-[a-z0-9]+)+)\]?',
+    re.I,
+)
+
+_VIEW_FACING_PHRASE: dict[str, str] = {
+    'View-From-Entrance':      'the far wall',
+    'View-Center-To-Far':      'the far half of the room',
+    'View-By-Far-Wall':        'the far wall, framed whole',
+    'View-To-Entrance':        'the entrance wall',
+    'View-Center-To-Entrance': 'the entrance half of the room',
+    'View-By-Entrance':        'the entrance doorway, framed whole',
+    'View-From-Left-Wall':     "the room's right wall",
+    'View-From-Right-Wall':    "the room's left wall",
+    'View-Primary':            'the primary ahead direction',
+    'View-Opposite':           'the reverse direction',
+    'View-Ortho-Primary':      'the right side of the location',
+    'View-Ortho-Opposite':     'the left side of the location',
+}
+
+
+def video_extra_turn_refs_enabled() -> bool:
+    """True when VIDEO_EXTRA_TURN_REFS enables extra turn/trajectory location views for video generation."""
+    return (os.getenv(VIDEO_EXTRA_TURN_REFS_ENV, '') or '').strip().lower() in ('1', 'true', 'yes', 'on')
+
+
+def _human_anchor_name(item: dict | None) -> str:
+    if not item:
+        return ''
+    raw = str(item.get('id') or item.get('label') or '').strip()
+    clean = re.sub(r'[-_]+', ' ', re.sub(r'\[|\]', '', raw)).strip().lower()
+    for suffix in (' zone', ' spot', ' area', ' position'):
+        if clean.endswith(suffix) and len(clean) > len(suffix) + 2:
+            clean = clean[:-len(suffix)].strip()
+    return f'the {clean}' if clean and not clean.startswith('the ') else clean
+
+
+def _cam_horiz_basis(b: RoomBlocking) -> tuple[tuple[float, float], tuple[float, float]]:
+    """Unit 2D (forward, right) of the panel's starting camera in world XY."""
+    (cx, cy, _), (tx, ty, _) = b.camera.position, b.camera.target
+    fx, fy = tx - cx, ty - cy
+    n = math.hypot(fx, fy)
+    if n < 1e-5:
+        _, _, fx, fy = view_camera(b.suffix, b.anchors)
+        n = math.hypot(fx, fy) or 1.0
+    fx, fy = fx / n, fy / n
+    return (fx, fy), (fy, -fx)
+
+
+def _describe_turn_reveal(
+    b: RoomBlocking,
+    target_suffix: str,
+    *,
+    landmark: str = '',
+    cam_dynamic: bool = False,
+    via_side: str = '',
+) -> str:
+    """Human-readable spatial & temporal reveal label for an adjacent location view <IMAGE_N>."""
+    w, d = b.room_m
+    (cfx, cfy), (crx, cry) = _cam_horiz_basis(b)
+    vcx, vcy, vfx, vfy = view_camera(target_suffix, b.anchors)
+    vn = math.hypot(vfx, vfy) or 1.0
+    tfx, tfy = vfx / vn, vfy / vn
+    dot = max(-1.0, min(1.0, cfx * tfx + cfy * tfy))
+    side_dot = crx * tfx + cry * tfy
+    deg = round(math.degrees(math.acos(dot)))
+    side = 'frame-right' if side_dot >= 0 else 'frame-left'
+
+    if target_suffix in ROOFTOP_EDGE_VIEWS:
+        edge, way, _ = ROOFTOP_EDGE_VIEWS[target_suffix]
+        facing = (f"looking out over the {edge.lower()} edge" if way == 'Out'
+                  else f"looking back onto the roof across the {edge.lower()} edge")
+    else:
+        facing = _VIEW_FACING_PHRASE.get(target_suffix, target_suffix.replace('-', ' ').lower())
+    if landmark and landmark not in facing:
+        facing = f'{facing} and {landmark}'
+
+    is_close = target_suffix.startswith('View-By-')
+    if 35 <= deg <= 145:
+        ang = '90°' if 68 <= deg <= 112 else f'{deg}°'
+        if is_close:
+            return (f"{ang} turn toward {side}, close threshold view ({facing}) — "
+                    f"off-screen {side} at 0s, reveals close wall/doorway detail as the subject approaches it")
+        how = (f"revealed progressively from {side} as the camera turns/tracks"
+               if cam_dynamic else f"off-screen {side} continuation along the subject's trajectory")
+        return f"{ang} turn toward {side} (facing {facing}) — off-screen at 0s, {how}"
+
+    if deg > 145:
+        via = f' via {via_side}' if via_side else ''
+        if is_close:
+            return (f"180° reverse angle{via}, close threshold view ({facing}) behind <IMAGE_0>'s lens — "
+                    "off-screen at 0s, reveals close exit/wall detail as the action reaches it")
+        how = ("revealed only as the shot turns around or cuts to the reverse angle"
+               if cam_dynamic else "reverse-angle space behind <IMAGE_0>'s lens along the subject's exit path")
+        return f"180° reverse angle{via} (facing {facing}) — behind the camera at 0s, {how}"
+
+    cam_shift = (vcx * w - b.camera.position[0]) * tfx + (vcy * d - b.camera.position[1]) * tfy
+    if cam_shift > 0.3 or is_close:
+        return (f"ahead along the same sightline, closer to {facing} — "
+                "reveals close foreground/threshold detail as the subject or camera advances")
+    return (f"wider pullback view along the same sightline ({facing}) — "
+            "reveals surrounding room geometry beyond <IMAGE_0>'s edges as the camera pulls back")
+
+
+def _nearest_exit_door(anchors: dict, start_xy: tuple[float, float], room_m: tuple[float, float],
+                       hint_text: str = '') -> dict | None:
+    doors = [o for o in (anchors.get('objects') or []) if classify_object(o) in ('door', 'gate')]
+    if not doors:
+        return None
+    w, d = room_m
+    low_hint = (hint_text or '').lower()
+    for o in doors:
+        oid = str(o.get('id') or '').lower()
+        if oid and (oid in low_hint or oid.replace('-', ' ') in low_hint):
+            return o
+    return min(
+        doors,
+        key=lambda o: (
+            min(float(o.get('x', 0.5)) * w, w - float(o.get('x', 0.5)) * w,
+                float(o.get('y', 0.5)) * d, d - float(o.get('y', 0.5)) * d) > 0.35,
+            math.dist(start_xy, (float(o.get('x', 0.5)) * w, float(o.get('y', 0.5)) * d)),
+        ),
+    )
+
+
+def _actor_motion_text(panel: dict, name: str, solo: bool) -> str:
+    state = panel.get('state') or {}
+    own = next((str(a.get('motion_action') or '') for a in (state.get('actors') or []) if a.get('name') == name), '')
+    parts = [own] if own else []
+    shots = [s for s in (panel.get('shots') or []) if isinstance(s, dict)]
+    blobs = [
+        str(panel.get('motion_action') or ''),
+        str(panel.get('motion_prompt') or ''),
+        *(' '.join(str(s.get(k) or '') for k in ('description', 'action', 'motion')) for s in shots),
+    ]
+    for blob in blobs:
+        for clause in re.split(r'[.\n;]+', blob):
+            if solo or names_person(name, clause.lower()):
+                parts.append(clause)
+    return ' '.join(parts)
+
+
+def _select_views_for_event(
+    b: RoomBlocking,
+    usable: list[str],
+    origin_xy: tuple[float, float],
+    dest_xy: tuple[float, float],
+    *,
+    is_door: bool = False,
+    is_pullback: bool = False,
+) -> list[str]:
+    """Ordered adjacent view suffixes (excluding `b.suffix`) matching a turn, trajectory or pullback event."""
+    w, d = b.room_m
+    sv_cx, sv_cy, sv_fdx, sv_fdy = view_camera(b.suffix, b.anchors)
+    others = [s for s in usable if s != b.suffix]
+    if not others:
+        return []
+
+    if is_pullback:
+        pull = [
+            s for s in others
+            if view_camera(s, b.anchors)[2:] == (sv_fdx, sv_fdy)
+            and ((sv_cx - view_camera(s, b.anchors)[0]) * w * sv_fdx
+                 + (sv_cy - view_camera(s, b.anchors)[1]) * d * sv_fdy) > 0.8
+        ]
+        if pull:
+            pull.sort(key=lambda s: s not in ('View-From-Entrance', 'View-To-Entrance', 'View-Primary', 'View-Opposite'))
+            return pull[:1]
+
+    vx, vy = dest_xy[0] - origin_xy[0], dest_xy[1] - origin_xy[1]
+    vmag = math.hypot(vx, vy)
+    if vmag < 0.35:
+        vx, vy = dest_xy[0] - b.camera.position[0], dest_xy[1] - b.camera.position[1]
+        vmag = math.hypot(vx, vy)
+    if vmag < 1e-4:
+        return []
+    hx, hy = vx / vmag, vy / vmag
+
+    family = VIEW_CANONICAL.get(b.suffix, b.suffix)
+    picked: list[str] = []
+
+    if family == 'View-From-Entrance':
+        # Evaluate which room axes the trajectory approaches, strongest alignment first.
+        axes = []
+        if hy <= -0.52:
+            axes.append((-hy, 'entrance'))
+        if hy >= 0.52:
+            axes.append((hy, 'far'))
+        if hx >= 0.52:
+            axes.append((hx, 'right'))
+        if hx <= -0.52:
+            axes.append((-hx, 'left'))
+        axes.sort(reverse=True)
+
+        near_thresh_m = min(_THRESHOLD_WALL_M, 0.30 * d)
+        for _, wall in axes:
+            if wall == 'entrance':
+                # 1. Wide architectural turn/reverse bridge first (shows corner junction + whole entrance wall)
+                if sv_fdy >= 0:  # turning onto -Y from From-Left-Wall, From-Right-Wall, or From-Entrance
+                    for cand in ('View-To-Entrance', 'View-Center-To-Entrance'):
+                        if cand in others and cand not in picked:
+                            picked.append(cand)
+                            break
+                elif b.suffix == 'View-To-Entrance' and dest_xy[1] > near_thresh_m and 'View-Center-To-Entrance' in others:
+                    picked.append('View-Center-To-Entrance')
+                # 2. Close threshold view when trajectory reaches the entrance wall / exit door
+                if (dest_xy[1] <= near_thresh_m or (is_door and dest_xy[1] <= 0.35 * d)):
+                    if 'View-By-Entrance' in others and 'View-By-Entrance' not in picked:
+                        picked.append('View-By-Entrance')
+            elif wall == 'far':
+                if sv_fdy <= 0:
+                    for cand in ('View-From-Entrance', 'View-Center-To-Far'):
+                        if cand in others and cand not in picked:
+                            picked.append(cand)
+                            break
+                elif b.suffix == 'View-From-Entrance' and dest_xy[1] < d - near_thresh_m and 'View-Center-To-Far' in others:
+                    picked.append('View-Center-To-Far')
+                if (dest_xy[1] >= d - near_thresh_m or (is_door and dest_xy[1] >= 0.65 * d)):
+                    if 'View-By-Far-Wall' in others and 'View-By-Far-Wall' not in picked:
+                        picked.append('View-By-Far-Wall')
+            elif wall == 'right':
+                if 'View-From-Left-Wall' in others and 'View-From-Left-Wall' not in picked:
+                    picked.append('View-From-Left-Wall')
+            elif wall == 'left':
+                if 'View-From-Right-Wall' in others and 'View-From-Right-Wall' not in picked:
+                    picked.append('View-From-Right-Wall')
+            if len(picked) >= MAX_EXTRA_TURN_REFS:
+                break
+        return picked[:MAX_EXTRA_TURN_REFS]
+
+    # Outdoor streets and rooftop edge rigs: rank by heading alignment and target visibility ahead of the view camera.
+    scored = []
+    for s in others:
+        vcx, vcy, vfx, vfy = view_camera(s, b.anchors)
+        vn = math.hypot(vfx, vfy) or 1.0
+        align = (vfx * hx + vfy * hy) / vn
+        if align < 0.52:
+            continue
+        ahead = (dest_xy[0] - vcx * w) * vfx + (dest_xy[1] - vcy * d) * vfy > -0.5
+        dist = math.hypot(dest_xy[0] - vcx * w, dest_xy[1] - vcy * d)
+        scored.append((round(align, 2), ahead, -round(dist, 2), s))
+    scored.sort(reverse=True)
+    return [s for *_, s in scored[:MAX_EXTRA_TURN_REFS]]
+
+
+def video_turn_refs(
+    panel: dict,
+    b: RoomBlocking | None,
+    nxt: 'RoomBlocking | None',
+    lookup,
+) -> tuple[list[str], dict[str, str]]:
+    """Compute (video_location_references, {slug: reveal_direction}) from actor trajectories and camera movement."""
+    if not b or not b.anchors or 'room_m' not in b.anchors:
+        return [], {}
+    usable = usable_views(b.location, b.suffix, lookup)
+    if len(usable) <= 1:
+        return [], {}
+
+    w, d = b.room_m
+    _, _, sv_fdx, sv_fdy = view_camera(b.suffix, b.anchors)
+    (cfx, cfy), (crx, cry) = _cam_horiz_basis(b)
+
+    intent = ((panel.get('drama_requirements') or {}).get('movement_intent') or {})
+    mtype = str(intent.get('type') or '').strip()
+    traj = str(intent.get('target_trajectory') or '').strip()
+    lac = str(panel.get('lights_and_camera') or '').strip()
+    shots = [s for s in (panel.get('shots') or []) if isinstance(s, dict)]
+    multi_shot = len(shots) > 1
+    shots_text = ' '.join(f"{s.get('description', '')} {s.get('camera', '')}" for s in shots[1:])
+    cam_blob = f'{mtype} {traj} {lac} {shots_text}'
+    is_pullback = mtype == 'Dolly-out' or bool(_CAM_PULLBACK_RE.search(cam_blob))
+    cam_dynamic = mtype in ('Pan', 'Truck', 'Dolly-out') or multi_shot or bool(_CAM_DYNAMIC_RE.search(cam_blob))
+
+    # Each event: (origin_xy, dest_xy, human_landmark, is_door, is_pullback)
+    events: list[tuple[tuple[float, float], tuple[float, float], str, bool, bool]] = []
+    active_names = sorted((b.framed - b.hidden) or (set(b.poses) - b.hidden))
+    solo = len(active_names) == 1
+    near_thresh_m = min(_THRESHOLD_WALL_M, 0.30 * d)
+
+    for name in active_names:
+        pose = b.poses.get(name)
+        if not pose:
+            continue
+        sx, sy = pose.metres(b.room_m)
+        act_text = _actor_motion_text(panel, name, solo)
+        has_loco = bool(_LOCOMOTION_RE.search(act_text))
+        has_exit = bool(_EXIT_VERB_RE.search(act_text))
+        matched_items: list[tuple[dict, bool]] = []
+
+        for m in _TARGET_PREP_RE.finditer(act_text):
+            tok = m.group(1).lower()
+            if item := match_anchor(tok, b.anchors, strict=True):
+                verb_prefix = m.group(0).lower()
+                turn_only = verb_prefix.startswith(('turn', 'pivot', 'face', 'facing')) and not has_loco and not has_exit
+                matched_items.append((item, not turn_only))
+
+        if has_exit and not any(classify_object(it) in ('door', 'gate') for it, _ in matched_items):
+            if door := _nearest_exit_door(b.anchors, (sx, sy), (w, d), act_text):
+                matched_items.append((door, True))
+
+        for item, is_move in matched_items:
+            dx, dy = float(item.get('x', 0.5)) * w, float(item.get('y', 0.5)) * d
+            step = math.hypot(dx - sx, dy - sy)
+            is_door = classify_object(item) in ('door', 'gate')
+            if not is_move and not cam_dynamic and not is_door:
+                continue
+            u, _, zp = project(b.camera, (dx, dy, pose.head_z))
+            edge_or_out = zp <= 0.2 or u < 0.18 or u > 0.82
+            turn_cos = ((dx - sx) * sv_fdx + (dy - sy) * sv_fdy) / step if step > 0.35 else 1.0
+            approaches_thresh = (
+                VIEW_CANONICAL.get(b.suffix, b.suffix) == 'View-From-Entrance'
+                and not b.suffix.startswith('View-By-')
+                and step >= 1.2
+                and (dy <= near_thresh_m or dy >= d - near_thresh_m)
+            )
+            if cam_dynamic or is_door or has_exit or edge_or_out or (step >= 0.9 and turn_cos < _TURN_COS_THRESHOLD) or approaches_thresh:
+                events.append(((sx, sy), (dx, dy), _human_anchor_name(item), is_door or has_exit, False))
+
+        if nxt and nxt.location == b.location and (end_pose := nxt.poses.get(name)):
+            ex, ey = end_pose.metres(b.room_m)
+            step = math.dist((sx, sy), (ex, ey))
+            if step > _MOVED_M:
+                end_item = match_anchor(end_pose.anchor, b.anchors, strict=True) if end_pose.anchor else None
+                is_door = bool(end_item and classify_object(end_item) in ('door', 'gate'))
+                u, _, zp = project(b.camera, (ex, ey, end_pose.head_z))
+                edge_or_out = zp <= 0.2 or u < 0.18 or u > 0.82
+                turn_cos = ((ex - sx) * sv_fdx + (ey - sy) * sv_fdy) / step
+                approaches_thresh = (
+                    VIEW_CANONICAL.get(b.suffix, b.suffix) == 'View-From-Entrance'
+                    and not b.suffix.startswith('View-By-')
+                    and step >= 1.2
+                    and (ey <= near_thresh_m or ey >= d - near_thresh_m)
+                )
+                if cam_dynamic or is_door or edge_or_out or (step >= 0.9 and turn_cos < _TURN_COS_THRESHOLD) or approaches_thresh:
+                    events.append(((sx, sy), (ex, ey), _human_anchor_name(end_item), is_door, False))
+            elif cam_dynamic:
+                turn_gap = abs((end_pose.facing_deg - pose.facing_deg + 180) % 360 - 180)
+                if turn_gap >= 55.0:
+                    rad = math.radians(end_pose.facing_deg)
+                    events.append(((sx, sy), (sx + math.sin(rad) * 3.0, sy - math.cos(rad) * 3.0), '', False, False))
+
+    # Camera-driven targets (explicit pan/truck direction, off-frame visual_end anchor, or dolly-out pullback).
+    if cam_dynamic:
+        cam_xy = (b.camera.position[0], b.camera.position[1])
+        for tok in re.findall(r'[a-z0-9]+(?:-[a-z0-9]+)+', f"{traj} {shots_text} {panel.get('visual_end') or ''}".lower()):
+            if item := match_anchor(tok, b.anchors, strict=True):
+                ax, ay = float(item.get('x', 0.5)) * w, float(item.get('y', 0.5)) * d
+                az = float(item.get('z', 0.3)) * b.room_h
+                if not on_frame(project(b.camera, (ax, ay, az))):
+                    is_door = classify_object(item) in ('door', 'gate')
+                    events.append((cam_xy, (ax, ay), _human_anchor_name(item), is_door, False))
+        if _PAN_RIGHT_RE.search(cam_blob):
+            events.append((cam_xy, (cam_xy[0] + crx * 4.0, cam_xy[1] + cry * 4.0), '', False, False))
+        elif _PAN_LEFT_RE.search(cam_blob):
+            events.append((cam_xy, (cam_xy[0] - crx * 4.0, cam_xy[1] - cry * 4.0), '', False, False))
+        if is_pullback:
+            events.append((cam_xy, cam_xy, '', False, True))
+
+    chosen_suffixes: list[str] = []
+    directions: dict[str, str] = {}
+    for origin_xy, dest_xy, landmark, is_door, pull in events:
+        via_x, _ = _cam_xz(b.camera, (dest_xy[0], dest_xy[1], CAMERA_HEIGHT_M))
+        via_side = 'frame-right' if via_x >= 0 else 'frame-left'
+        for s in _select_views_for_event(b, usable, origin_xy, dest_xy, is_door=is_door, is_pullback=pull):
+            if s not in chosen_suffixes:
+                chosen_suffixes.append(s)
+                slug = f'{b.location}-{s}'
+                directions[slug] = _describe_turn_reveal(
+                    b, s, landmark=landmark, cam_dynamic=cam_dynamic, via_side=via_side
+                )
+            if len(chosen_suffixes) >= MAX_EXTRA_TURN_REFS:
+                break
+        if len(chosen_suffixes) >= MAX_EXTRA_TURN_REFS:
+            break
+
+    slugs = [f'{b.location}-{s}' for s in chosen_suffixes]
+    return slugs, directions
+
+
+def panel_video_turn_refs(
+    panel: dict,
+    scene: dict | None,
+    lookup,
+    aspect: str = '9:16',
+    nxt_panel: dict | None = None,
+) -> tuple[list[str], dict[str, str]]:
+    """Return (slugs, {slug: reveal_direction}) for one panel, honouring stored metadata or computing on the fly."""
+    stored = panel.get('video_location_references')
+    stored_dirs = dict(panel.get('video_location_directions') or {})
+    b = None
+    if isinstance(stored, list) and stored:
+        primary = set(panel.get('location_references') or [])
+        slugs: list[str] = []
+        for entry in stored:
+            if isinstance(entry, dict):
+                slug = str(entry.get('ref') or entry.get('name') or '').strip()
+                if slug and entry.get('direction'):
+                    stored_dirs.setdefault(slug, str(entry['direction']).strip())
+            else:
+                slug = str(entry or '').strip()
+            if slug and slug not in primary and slug not in slugs:
+                slugs.append(slug)
+        missing = [s for s in slugs if not stored_dirs.get(s)]
+        if missing:
+            b = panel_blocking(panel, scene, lookup, aspect)
+            if b:
+                intent = ((panel.get('drama_requirements') or {}).get('movement_intent') or {})
+                cam_blob = f"{intent.get('type') or ''} {intent.get('target_trajectory') or ''} {panel.get('lights_and_camera') or ''}"
+                cam_dyn = (intent.get('type') in ('Pan', 'Truck', 'Dolly-out')
+                           or len(panel.get('shots') or []) > 1 or bool(_CAM_DYNAMIC_RE.search(cam_blob)))
+                prefix = f'{b.location}-'
+                for slug in missing:
+                    if slug.startswith(prefix) and (suf := slug[len(prefix):]) in _VIEW_CAMERA:
+                        stored_dirs[slug] = _describe_turn_reveal(b, suf, cam_dynamic=cam_dyn)
+        return slugs[:MAX_EXTRA_TURN_REFS], stored_dirs
+
+    if nxt_panel is None and scene and isinstance(scene.get('panels'), list):
+        panels = scene['panels']
+        for idx, cand in enumerate(panels):
+            if cand is panel or (cand.get('panel_index') is not None and cand.get('panel_index') == panel.get('panel_index')):
+                if idx + 1 < len(panels):
+                    nxt_panel = panels[idx + 1]
+                break
+    b = panel_blocking(panel, scene, lookup, aspect)
+    if not b:
+        return [], {}
+    nxt_b = panel_blocking(nxt_panel, scene, lookup, aspect) if nxt_panel else None
+    return video_turn_refs(panel, b, nxt_b, lookup)
+
+
+def scene_video_turn_refs(scenes: list[dict], lookup, aspect: str = '9:16') -> set[str]:
+    """All extra turn view slugs referenced or derived across `scenes` (for `room_qa.used_views`)."""
+    found: set[str] = set()
+    for scene in scenes or []:
+        panels = scene.get('panels') or []
+        for idx, panel in enumerate(panels):
+            nxt = panels[idx + 1] if idx + 1 < len(panels) else None
+            slugs, _ = panel_video_turn_refs(panel, scene, lookup, aspect=aspect, nxt_panel=nxt)
+            found.update(slugs)
+    return found
 
 
 def head_pitch(name: str, poses: dict, room_m) -> float:
@@ -2555,6 +3171,9 @@ def _annotate_pass(scenes: list[dict], lookup, aspect: str, cast: dict | None) -
         panels = scene.get('panels', [])
         for panel in panels:
             panel.pop('screen_directions', None)
+            if not video_extra_turn_refs_enabled():
+                panel.pop('video_location_references', None)
+                panel.pop('video_location_directions', None)
             ground, medium = terrain(panel_view(panel, scene, lookup), lookup)
             if ground and medium == 'air':  # a street's: the video prompts' grounded physics stand
                 panel.pop('terrain', None)
@@ -2619,6 +3238,14 @@ def _annotate_pass(scenes: list[dict], lookup, aspect: str, cast: dict | None) -
                                    for c in conflicts(panel, b)]
             if lines := screen_directions(panel, b, nxt):
                 panel['screen_directions'] = lines
+            if video_extra_turn_refs_enabled():
+                extra_slugs, extra_dirs = video_turn_refs(panel, b, nxt, lookup)
+                if extra_slugs:
+                    panel['video_location_references'] = extra_slugs
+                    panel['video_location_directions'] = extra_dirs
+                else:
+                    panel.pop('video_location_references', None)
+                    panel.pop('video_location_directions', None)
             (x, y, z), (tx, ty, tz) = b.camera.position, b.camera.target
             zs = camera_z_scale_m(b.room_h)
             # camera_z: the 3 m ladder, clamped; camera_z_m: the height (Sniper S3P2 read 1.0 as 'on the ceiling')

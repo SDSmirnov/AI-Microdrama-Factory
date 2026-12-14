@@ -83,6 +83,8 @@ A rule that the render, critique and QA prompts must all agree on is one constan
 | `room_geometry.LANDMARKS` | an outdoor place has a distinct landmark every 15 m of each side; zones lie by one (`landmark_issues`) |
 | `prompts.DOOR_HANDEDNESS` | door mechanism, hinge side and state; a wrong-handed door is high severity |
 | `prompts.NO_LABEL_TEXT` | anchor ids never appear as lettering |
+| `room_geometry.FUNCTIONAL_LAYOUT` | nothing hides what is watched or bars what is opened; seats face what they are used with (vocabulary, its critique, `PLAN_RULES`; `room_plan._front_issues`) |
+| `room_geometry.SERVICE_COUNTER` | a counter served across stands out from the wall, a staff aisle and zone behind it (vocabulary, its critique, `PLAN_RULES`; `room_plan._service_issues`) |
 | `prompts.AGENTS` | whatever acts on its own (a person, an animal, a robot) is a Character and an actor; a thing handled or used is an Object and a prop |
 | `prompts.MANNEQUIN_LEGEND` | the mannequin's face and hair cap mark direction only; its pose is neutral, and actions come from the text |
 | `prompts.POSTURE_CLASSES` | a posture is a base class (a runner is standing) |

@@ -65,7 +65,8 @@ CATEGORY_RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
                  'holographic')),
     # Ceiling fixtures: the lamp model is a floor lamp.
     ('batten', ('batten', 'fluorescent', 'light strip', 'ceiling tube', 'ceiling light',
-                'overhead light', 'track light', 'track lighting', 'spotlight', 'downlight')),
+                'ceiling lamp', 'ceiling fixture', 'tube fixture', 'overhead light',
+                'track light', 'track lighting', 'spotlight', 'downlight')),
     # Street lighting before the generic "light" rule turns it into a floor lamp.
     ('lamppost', ('lamppost', 'lamp post', 'light post', 'streetlight', 'street light', 'street lamp')),
     ('lamp', ('lamp', 'lantern', 'sconce', 'chandelier', 'light')),
@@ -330,6 +331,10 @@ CATEGORY_HEX: dict[str, str] = {
     DEFAULT_CATEGORY: '#9aa0a6',
 }
 
+ANCHOR_CATEGORIES: tuple[str, ...] = tuple(
+    sorted((set(DEFAULT_HEIGHT_M) & set(CATEGORY_HEX)) | {SKIP_CATEGORY})
+)
+
 
 _PLURAL_ES = ('ches', 'shes', 'sses', 'xes')
 # "to" is not a link: "floor-to-ceiling window", "archway-to-living-room". "and" is: a group is
@@ -386,6 +391,9 @@ _NAMED_ANYWHERE = 2  # shelving, then props: anywhere in the name ('pepper-strin
 def classify_object(obj: dict) -> str:
     if is_spot(obj):
         return SKIP_CATEGORY
+    explicit = obj.get('category')
+    if isinstance(explicit, str) and explicit in ANCHOR_CATEGORIES:
+        return explicit
     for text in _texts(obj):
         # the head noun, the last keyword, names it ('light-leather-sofa' was a floor lamp, WWIMF); on a tie, the
         # earlier rule and its longer phrase ('light post' over 'post', 'ceiling light' over 'light')
@@ -430,6 +438,22 @@ def is_swivel(obj: dict) -> bool:
     return classify_object(obj) == 'chair' and any(f' {w} ' in t for t in _texts(obj) for w in SWIVEL_WORDS)
 
 
+_ARMLESS_RE = re.compile(r'\b(?:no armrests?|without armrests?|armless)\b', re.I)
+_ENCLOSED_DESK_RE = re.compile(r'\b(?:control (?:desk|console|panel)|console)\b', re.I)
+
+
+def is_armless(obj: dict) -> bool:
+    """An office or operator chair explicitly described without armrests."""
+    blob = ' '.join(str(obj.get(k) or '') for k in ('id', 'label', 'notes', 'description'))
+    return classify_object(obj) == 'chair' and bool(_ARMLESS_RE.search(blob))
+
+
+def is_enclosed_desk(obj: dict) -> bool:
+    """An industrial control desk/console with a solid housing to the floor (keeps 'table' category for plan reach)."""
+    blob = f"{obj.get('id') or ''} {obj.get('label') or ''}".lower().replace('-', ' ')
+    return classify_object(obj) == 'table' and 'console table' not in blob and bool(_ENCLOSED_DESK_RE.search(blob))
+
+
 def _walkable_text(obj: dict) -> str | None:
     if classify_object(obj) not in ({DEFAULT_CATEGORY} | WALKABLE_CATEGORIES):
         return None
@@ -438,13 +462,15 @@ def _walkable_text(obj: dict) -> str | None:
 
 def is_sloped(obj: dict) -> bool:
     """Stairs or a ramp: what one stands on rises along it."""
+    if classify_object(obj) == 'staircase':
+        return True
     return any(_match(text, k) for k in _SLOPED) if (text := _walkable_text(obj)) else False
 
 
 def walkable_floor_m(obj: dict, along: float = 0.5) -> float | None:
     """Height a person standing on this structure (stairs, landing, stage) stands at; None when it is not one.
     along: the share of a sloped flight climbed from its foot (mid-flight by default)."""
-    if _walkable_text(obj) is None:
+    if classify_object(obj) not in WALKABLE_CATEGORIES and _walkable_text(obj) is None:
         return None
     h = obj.get('height_m')
     height = float(h) if isinstance(h, (int, float)) and h > 0 else 0.0

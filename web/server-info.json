@@ -30,52 +30,37 @@
       "scene": 1,
       "current": "cinematic_render/scene_001_grid_combined.png",
       "backups": [
-        "cinematic_render/scene_001_grid_combined_backup-20261209.png"
+        "cinematic_render/scene_001_grid_combined_backup-20261213-1.png",
+        "cinematic_render/scene_001_grid_combined_backup-20261213.png"
       ]
     },
     {
       "scene": 2,
       "current": "cinematic_render/scene_002_grid_combined.png",
       "backups": [
-        "cinematic_render/scene_002_grid_combined_backup-20261209.png"
+        "cinematic_render/scene_002_grid_combined_backup-20261213-1.png",
+        "cinematic_render/scene_002_grid_combined_backup-20261213-2.png",
+        "cinematic_render/scene_002_grid_combined_backup-20261213.png"
       ]
     },
     {
       "scene": 3,
       "current": "cinematic_render/scene_003_grid_combined.png",
       "backups": [
-        "cinematic_render/scene_003_grid_combined_backup-20261209.png"
+        "cinematic_render/scene_003_grid_combined_backup-20261213-1.png",
+        "cinematic_render/scene_003_grid_combined_backup-20261213.png"
       ]
     },
     {
       "scene": 4,
-      "current": "cinematic_render/scene_004_grid_combined.png",
-      "backups": [
-        "cinematic_render/scene_004_grid_combined_backup-20261209.png"
-      ]
-    },
-    {
-      "scene": 5,
-      "current": "cinematic_render/scene_005_grid_combined.png",
-      "backups": [
-        "cinematic_render/scene_005_grid_combined_backup-20261209.png"
-      ]
-    },
-    {
-      "scene": 6,
-      "current": "cinematic_render/scene_006_grid_combined.png",
-      "backups": [
-        "cinematic_render/scene_006_grid_combined_backup-20261209.png"
-      ]
-    },
-    {
-      "scene": 7,
-      "current": "cinematic_render/scene_007_grid_combined.png"
+      "current": "cinematic_render/scene_004_grid_combined.png"
     }
   ],
   "prompts": {
-    "style": "action_movie_16_9_wide",
+    "style": "action_movie_16_9_wide/",
     "custom": [
+      "archivist_guide.md",
+      "screenwriter_guide.md",
       "setting.md",
       "style.md"
     ],
@@ -91,7 +76,7 @@
       "screenplay_episodes.patch.md",
       "style.md"
     ],
-    "base_dir": "lib/prompting/action_movie_16_9_wide"
+    "base_dir": "lib/prompting/action_movie_16_9_wide/"
   },
   "story_bible": {
     "md": true,

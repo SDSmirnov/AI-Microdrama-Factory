@@ -24,7 +24,7 @@ from lib.studio.room_blocking import RoomBlocking
 
 logger = logging.getLogger(__name__)
 
-SKETCH_VERSION = 5  # bump when the sketch geometry or engine output changes for the same spec
+SKETCH_VERSION = 6  # bump when the sketch geometry or engine output changes for the same spec
 _RENDER_LOCK = threading.Lock()  # panel workers share cache files; one render batch at a time
 
 

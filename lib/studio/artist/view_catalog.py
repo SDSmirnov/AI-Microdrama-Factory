@@ -51,7 +51,8 @@ _VIEW_RENDER_CONSISTENCY: dict[str, str] = {
         "MATERIAL MATCH: ALL wall surfaces, floor, ceiling, fixtures, and furniture must be "
         "IDENTICAL to the style reference in material, color, and texture. "
         "SPATIAL RULE: this is a 180-degree turn — left and right are SWAPPED. "
-        "Every object on the LEFT in the reference must appear on the RIGHT here, and vice versa."
+        "Every object on the LEFT in the reference must appear on the RIGHT here, and vice versa; "
+        "directional floor/rug patterns and ceiling beams rotate 180°."
     ),
     'View-Center-To-Entrance': (
         "MATERIAL MATCH: ALL materials must match the style reference exactly. "
@@ -64,17 +65,19 @@ _VIEW_RENDER_CONSISTENCY: dict[str, str] = {
     ),
     'View-From-Left-Wall': (
         "MATERIAL MATCH: ALL materials must match the style reference exactly. "
-        "SPATIAL RULE: camera rotated 90° — now on the image-left wall looking across. "
-        "The reference's image-right wall (x=1) is now the FAR WALL straight ahead. "
+        "SPATIAL RULE: camera rotated 90° — strict 1-point rectilinear view perpendicular to the image-right wall (x=1), "
+        "which is now flat straight ahead (zero diagonal corner angle). "
         "Entrance-side furniture (low Y in reference) appears image-right; "
-        "far-side furniture (high Y in reference) appears image-left."
+        "far-side furniture (high Y in reference) appears image-left. "
+        "Rotate directional rug patterns, floor stripes, ceiling beams/lamps and window light 90°."
     ),
     'View-From-Right-Wall': (
         "MATERIAL MATCH: ALL materials must match the style reference exactly. "
-        "SPATIAL RULE: camera rotated 90° — now on the image-right wall looking across. "
-        "The reference's image-left wall (x=0) is now the FAR WALL straight ahead. "
+        "SPATIAL RULE: camera rotated 90° — strict 1-point rectilinear view perpendicular to the image-left wall (x=0), "
+        "which is now flat straight ahead (zero diagonal corner angle). "
         "Entrance-side furniture (low Y in reference) appears image-left; "
-        "far-side furniture (high Y in reference) appears image-right."
+        "far-side furniture (high Y in reference) appears image-right. "
+        "Rotate directional rug patterns, floor stripes, ceiling beams/lamps and window light 90°."
     ),
     'View-Ortho-Primary': (
         "MATERIAL MATCH: ALL materials must match the style reference exactly. "
@@ -98,7 +101,7 @@ _VIEW_RENDER_CONSISTENCY: dict[str, str] = {
     'View-By-Far-Wall': (
         "MATERIAL MATCH: far-wall materials, window frames, and surface details must match the style reference exactly. "
         "SPATIAL RULE: SAME left/right orientation as reference — no mirroring. "
-        "Far wall fills ~80% of frame; mid-room furniture is behind the camera and NOT visible."
+        "Far wall framed whole, corner to corner, floor to ceiling; mid-room furniture is cut away and NOT visible."
     ),
 }
 
@@ -110,8 +113,8 @@ _VIEW_CAMERA_PHRASES = {
     'View-From-Right-Wall':    'viewed from the image-right wall, looking across the room',
     'View-Center-To-Far':      'viewed from room center, looking toward the far wall',
     'View-Center-To-Entrance': 'viewed from room center, looking toward the entrance',
-    'View-By-Far-Wall':        'viewed from 1m of the far wall/window, looking at the far wall (silhouette position)',
-    'View-By-Entrance':        'viewed from 1m of the entrance, looking at the entrance door (threshold position)',
+    'View-By-Far-Wall':        'the far wall seen whole, the room cut ~1.5 m before it (silhouette position)',
+    'View-By-Entrance':        'the entrance wall seen whole, the room cut ~1.5 m before it (threshold position)',
     'Interior-From-Entrance':  'interior viewed from the rear-view mirror, looking back at the rear seats',
     'Interior-To-Entrance':    'interior viewed from behind the rear seat, looking forward to the windshield',
     'Exterior':                'exterior view',
@@ -150,7 +153,7 @@ _ROOM_VIEWS = [
     ),
     (
         'View-To-Entrance',
-        'Wide shot standing at the far end of the room, camera looking BACK toward the entrance wall and door. '
+        'Rectilinear 1-point perspective shot from the far end of the room, camera perpendicular to and looking BACK toward the entrance wall and door. '
         'CRITICAL SPATIAL RULE — 180-degree turn: left and right walls are SWAPPED relative to View-From-Entrance. '
         'What was on the LEFT when entering is now on the RIGHT. What was on the RIGHT when entering is now on the LEFT. '
         'Example: if the bar was on the IMAGE-LEFT wall in View-From-Entrance, it must appear on the IMAGE-RIGHT side of this image. '
@@ -161,7 +164,7 @@ _ROOM_VIEWS = [
     ),
     (
         'View-From-Left-Wall',
-        'Wide shot camera on the IMAGE-LEFT wall (x=0 as seen in View-From-Entrance), looking across the room toward the IMAGE-RIGHT wall. '
+        'Rectilinear 1-point perspective shot with camera on the IMAGE-LEFT wall (x=0 as seen in View-From-Entrance), optical axis perpendicular (90°) to the IMAGE-RIGHT wall. '
         'SPATIAL RE-MAPPING relative to View-From-Entrance: '
         'IMAGE-RIGHT wall (x=1) is now the FAR WALL straight ahead. '
         'Far wall (straight ahead in View-From-Entrance) is now image-LEFT. '
@@ -173,7 +176,7 @@ _ROOM_VIEWS = [
     ),
     (
         'View-From-Right-Wall',
-        'Wide shot camera on the IMAGE-RIGHT wall (x=1 as seen in View-From-Entrance), looking across the room toward the IMAGE-LEFT wall. '
+        'Rectilinear 1-point perspective shot with camera on the IMAGE-RIGHT wall (x=1 as seen in View-From-Entrance), optical axis perpendicular (90°) to the IMAGE-LEFT wall. '
         'SPATIAL RE-MAPPING relative to View-From-Entrance: '
         'IMAGE-LEFT wall (x=0) is now the FAR WALL straight ahead. '
         'Entrance wall (behind camera in View-From-Entrance) is now image-LEFT. '
@@ -185,7 +188,7 @@ _ROOM_VIEWS = [
     ),
     (
         'View-Center-To-Far',
-        'Wide shot camera at the CENTER of the room, looking toward the FAR wall (high Y, straight ahead in View-From-Entrance). '
+        'Rectilinear 1-point perspective shot at the CENTER of the room, looking straight toward the FAR wall (high Y, straight ahead in View-From-Entrance). '
         'Left/right orientation SAME as View-From-Entrance: image-left wall (x=0) stays image-left, image-right wall (x=1) stays image-right. '
         'Camera is mid-room: far wall fills the mid-background; center-floor furniture dominates the foreground. '
         'Entrance wall is behind the camera and NOT visible. '
@@ -194,7 +197,7 @@ _ROOM_VIEWS = [
     ),
     (
         'View-Center-To-Entrance',
-        'Wide shot camera at the CENTER of the room, looking toward the ENTRANCE wall (low Y, behind camera in View-From-Entrance). '
+        'Rectilinear 1-point perspective shot at the CENTER of the room, looking straight toward the ENTRANCE wall (low Y, behind camera in View-From-Entrance). '
         'CRITICAL: left/right SWAPPED vs View-From-Entrance — image-left wall (x=0) is now image-RIGHT, image-right wall (x=1) is now image-LEFT. '
         'Camera is mid-room: entrance wall and door fill the mid-background; center-floor furniture dominates the foreground. '
         'Far wall is behind the camera and NOT visible. '
@@ -203,22 +206,20 @@ _ROOM_VIEWS = [
     ),
     (
         'View-By-Far-Wall',
-        'Intimate close shot camera 1m from the FAR WALL / WINDOW side, looking toward the far wall (same axis direction as View-From-Entrance). '
+        'The room is cut ~1.5 m before the FAR WALL / WINDOW side; the camera looks at the far wall square-on (same axis direction as View-From-Entrance). '
         'Left/right orientation UNCHANGED vs View-From-Entrance — NO mirroring. '
-        'The far wall fills ~80% of the frame: window panes, far-wall texture, any objects on the far wall dominate. '
-        'CRITICAL: mid-room furniture is behind the camera — NOT visible. Only objects immediately beside the far wall appear. '
-        'A small strip of floor is visible near the base of the far wall. '
+        'The far wall is framed whole, corner to corner and floor to ceiling, side walls, floor and ceiling entering at the frame edges: window panes, far-wall texture, any objects on the far wall dominate. '
+        'CRITICAL: mid-room furniture is cut away — NOT visible. Only objects within ~1.5 m of the far wall appear. '
         'Characters placed at this position will appear silhouetted against window light. '
         'All materials and lighting identical to View-From-Entrance style reference. '
         'Empty room, no people, architectural photography.',
     ),
     (
         'View-By-Entrance',
-        'Intimate close shot camera 1m from the ENTRANCE WALL, looking toward the entrance door (same axis direction as View-To-Entrance). '
+        'The room is cut ~1.5 m before the ENTRANCE WALL; the camera is looking toward the entrance door, square-on to its wall (same axis direction as View-To-Entrance). '
         'CRITICAL: left/right SWAPPED vs View-From-Entrance — same mirroring as View-To-Entrance. '
-        'The entrance door and its frame fill ~80% of the frame. '
-        'CRITICAL: mid-room furniture is behind the camera — NOT visible. Only entrance-wall objects appear. '
-        'A small strip of floor is visible near the base of the entrance wall. '
+        'The entrance wall is framed whole, corner to corner and floor to ceiling, the door whole in it, side walls, floor and ceiling entering at the frame edges. '
+        'CRITICAL: mid-room furniture is cut away — NOT visible. Only objects within ~1.5 m of the entrance wall appear. '
         'All materials and lighting identical to View-From-Entrance style reference. '
         'Empty room, no people, architectural photography.',
     ),

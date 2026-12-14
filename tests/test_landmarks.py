@@ -159,7 +159,8 @@ class PromptTests(unittest.TestCase):
         bare, fixed = json.loads(json.dumps(OCONNELL)), GOOD
         for answers, issues in (([bare, fixed], False), ([bare, bare], True)):
             llm = self.LLM(answers)
-            with mock.patch.object(room_anchors, 'load_character_refs'):
+            with mock.patch.object(room_anchors, 'load_character_refs'), \
+                    mock.patch('lib.studio.shape_classifier.classify_anchor_shapes', side_effect=lambda a, *_, **__: a):
                 self.project.character_info = {name: {'name': name, 'type': 'Outdoor', 'visual_desc': 'A street.'}}
                 self.project.character_images = {}
                 with self.assertLogs('lib.studio.artist.room_anchors', level='INFO'):

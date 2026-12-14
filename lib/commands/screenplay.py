@@ -2,6 +2,7 @@
 import hashlib
 import json
 import logging
+import os
 import sys
 from pathlib import Path
 
@@ -22,15 +23,24 @@ from lib.studio.screenwriter.renumber import renumber
 logger = logging.getLogger(__name__)
 
 
-def _require_anchors(project, args) -> None:
+def _require_anchors(project, args, llm=None, config: dict | None = None) -> None:
     """Exit 2 when a place has no anchors: its scenes would be written with no blocking, which a passing
     run hides (the screenplay only logs a warning per scene). --allow-missing-anchors accepts that."""
     if missing := places_without_anchors(project):
+        auto_plan = getattr(args, 'plan_missing_anchors', False) or os.getenv('AI_AUTO_PLAN_ANCHORS', '').strip() == '1'
+        if auto_plan and llm is not None:
+            from lib.studio.room_plan import run_room_plans
+            logger.info(f"📐 Planning missing text-first anchors before screenplay: {missing}")
+            run_room_plans(project, llm, config or {}, force=False, include_outdoor=True)
+            missing = places_without_anchors(project)
+            if not missing:
+                return
         if getattr(args, 'allow_missing_anchors', False):
             logger.warning(f"⚠️  No anchor_points for {missing}; their scenes get no blocking")
             return
-        logger.error(f"❌ No anchor_points for {missing}. Run room-views, "
-                     "or pass --allow-missing-anchors to write those scenes without blocking.")
+        logger.error(f"❌ No anchor_points for {missing}. Run `room-plan` (fast text-only anchors), "
+                     "pass `--plan-missing-anchors` (`AI_AUTO_PLAN_ANCHORS=1`), run `room-views`, "
+                     "or pass `--allow-missing-anchors` to write those scenes without blocking.")
         sys.exit(2)
 
 
@@ -91,7 +101,7 @@ def cmd_screenplay(args):
     resume = getattr(args, 'resume', False)
     episodes_only = getattr(args, 'episodes_only', False)
     if not episodes_only:
-        _require_anchors(project, args)
+        _require_anchors(project, args, llm=llm, config=config)
     text = Path(args.novel).read_text(encoding='utf-8')
     sha = hashlib.sha256(text.encode('utf-8')).hexdigest()
     bible = load_bible(project.bible_dir)
@@ -138,7 +148,7 @@ def cmd_scenes(args):
     project, prompts, config = load_project(style=args.style)
     llm = _make_llm(args.llm, project, system_prompt=prompts['screenplay'])
     load_character_refs(project)
-    _require_anchors(project, args)
+    _require_anchors(project, args, llm=llm, config=config)
 
     episodes_path = project.output_dir / "animation_episodes.json"
     if not episodes_path.exists():
@@ -432,6 +442,8 @@ def register(sub):
                    help='Skip the script critic and editor between the episode breakdown and the scenes')
     p.add_argument('--allow-missing-anchors', action='store_true',
                    help='Write scenes in places without anchor_points (no blocking) instead of exiting 2')
+    p.add_argument('--plan-missing-anchors', action='store_true',
+                   help='Generate text-first anchor_points on the fly for any Room/Outdoor place lacking them')
     p.set_defaults(func=cmd_screenplay)
 
     p = sub.add_parser('positions', help='Resolve actor positions and panel cameras from anchors (rooms and outdoor)')
@@ -445,6 +457,8 @@ def register(sub):
                    help='Skip episodes whose refined checkpoint is already done')
     p.add_argument('--allow-missing-anchors', action='store_true',
                    help='Write scenes in places without anchor_points (no blocking) instead of exiting 2')
+    p.add_argument('--plan-missing-anchors', action='store_true',
+                   help='Generate text-first anchor_points on the fly for any Room/Outdoor place lacking them')
     p.set_defaults(func=cmd_scenes)
 
     p = sub.add_parser('suno-prompt', help='Generate a Suno instrumental prompt for the current episode')

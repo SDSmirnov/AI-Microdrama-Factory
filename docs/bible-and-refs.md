@@ -95,7 +95,7 @@ The truth chain with the QA loop ([places.md](places.md#truth-chain)).
 - **Order**: places run in parallel (`AI_IMAGE_CONCURRENCY`), step by step: truth views, then anchors and sketches, then every derived view in one pool (`room_qa._parallel`). A place that raises is `crashed` (exit 2).
 - **Truth waves** (`_truth_waves`): complex anchors and lone places first, then members, judged against the anchor's passed image. A member whose anchor failed renders from the design text alone.
 - **Failures**:
-  - A failed truth view leaves the rest of its place unrendered and exits 2, unless `--allow-unverified-vfe` / `--allow-unverified-vte`.
+  - A failed or non-usable truth view leaves the rest of its place unrendered and exits 2, unless `--allow-unverified-vfe` / `--allow-unverified-vte`. An accepted truth view with overall >= `ROOM_QA_FULL_REGEN_BELOW` is usable by default (warned as `unverified_truth`); `--strict-truth` blocks any accepted (not passed) truth view.
   - A failed derived view is only reported.
 - **Views**: `--views` takes `all`, `truth` or `used` (`room_qa.used_views`). `storyboard` and `panel-by-panel-with-qa` exit 2 when a panel's view has no PNG (`render_utils.require_rendered_views`).
 - **Style drift**: a passed member records `qa.style_anchor_sha256`; one judged against another anchor is reported in `style_drift`.
