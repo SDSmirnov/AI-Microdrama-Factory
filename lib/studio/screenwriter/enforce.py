@@ -6,7 +6,8 @@ import re
 
 from lib.studio import ledger, panel_lint, room_blocking
 from lib.studio.blocking import below_frame_props
-from lib.studio.positions import match_anchor, prop_holder
+from lib.studio.positions import prop_holder, ungrounded
+from lib.studio.vehicle_geometry import SEATS
 from lib.studio.screenwriter.cast import name_people, person, resolve, seen_from, thing, unit
 
 logger = logging.getLogger(__name__)
@@ -200,15 +201,13 @@ def _position_issues(p1a: dict | None, p1b: dict | None, scene_spec: dict, chara
                                                                                     scene['scene_local_id'])
     issues += [ledger.Issue(scene['scene_local_id'], p.get('panel_index'), a.get('name'),
                            f"placement {a['placement'].get('anchor') or a['placement'].get('target')!r} matches no "
-                           'ROOM ANCHOR id and no actor')
+                           'ROOM ANCHOR id and no actor placed on one')
               for p in scene['panels']
               for anchors in [ledger.location_anchors(ledger.panel_place(p, scene), character_info.get)
-                              or ledger.location_anchors(scene['location'], character_info.get) or {}]
-              for names in [{x.get('name') for x in p.get('state', {}).get('actors', [])}]
-              for a in p.get('state', {}).get('actors', [])
-              if a.get('in_frame') and a.get('placement') and not a.get('pos')
-              and not match_anchor(a['placement'].get('anchor') or '', anchors)
-              and a['placement'].get('target') not in names]
+                              or ledger.location_anchors(scene['location'], character_info.get)] if anchors
+              for actors in [p.get('state', {}).get('actors', [])]
+              for loose in [ungrounded({x['name']: x['placement'] for x in actors if x.get('placement')}, anchors)]
+              for a in actors if a.get('in_frame') and a.get('name') in loose and a.get('vehicle_position') not in SEATS]
     issues += [ledger.Issue(scene['scene_local_id'], p.get('panel_index'), a.get('name'),
                             f"placement [{anchor}] is not where Pass 1A puts them: {a['position']!r}")
                for p in scene['panels']

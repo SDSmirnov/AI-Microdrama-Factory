@@ -375,8 +375,9 @@ class OpenRouterLLM(BaseLLM):
             "temperature": 0.5,
             "max_tokens": max_tokens + reasoning_tokens,
         }
-        if reasoning_tokens:
-            payload["reasoning"] = {"max_tokens": reasoning_tokens}
+        # if reasoning_tokens:
+        #    payload["reasoning"] = {"max_tokens": reasoning_tokens, "effort": 'medium'}
+        payload["reasoning"] = {"effort": 'medium'}
         if schema:
             payload["response_format"] = {
                 "type": "json_schema",

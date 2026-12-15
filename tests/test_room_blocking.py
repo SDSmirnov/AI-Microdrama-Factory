@@ -731,6 +731,13 @@ class AerialShotTests(unittest.TestCase):
         self.assertIsNotNone(b)
         self.assertLessEqual(b.camera.position[2], 3.0)
 
+    def test_a_crane_with_a_stated_high_angle_keeps_it(self):
+        """Eagan S2P1: a 'High-angle' WS 'crane near entrance-door' lost its sketch; the angle sets the height."""
+        high = {'camera_position': 'crane near entrance-door', 'drama_requirements': {'camera_angle': 'High-angle'}}
+        self.assertFalse(is_aerial(panel(actor('Janet', self.SEATED), **high)))
+        self.assertIsNotNone(self._blocked(**high))
+        self.assertTrue(is_aerial(panel(actor('Janet', self.SEATED), camera_position='crane over the tables')))
+
     def test_annotate_places_people_and_keeps_the_text_camera(self):
         p = panel(actor('Janet', self.SEATED), camera_x=0.5, camera_y=0.1, camera_z=0.9,
                   camera_position='drone over the tables')

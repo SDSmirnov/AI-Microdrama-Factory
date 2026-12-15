@@ -316,7 +316,8 @@ def below_frame_props(panel: dict) -> list[str]:
 
 
 # not inside kebab anchor ids: 'beneath overhead-skylight' (Sniper S3P1)
-_AERIAL_WORDS = re.compile(r"(?<![\w-])(?:aerial|drone|bird'?s[- ]eye|overhead|top[- ]down|crane|helicopter)(?![\w-])", re.I)
+_AERIAL_WORDS = re.compile(r"(?<![\w-])(?:aerial|drone|bird'?s[- ]eye|top[- ]down|helicopter)(?![\w-])", re.I)
+_HIGH_WORDS = re.compile(r"(?<![\w-])(?:overhead|crane)(?![\w-])", re.I)  # only height: a stated angle wins
 
 
 
@@ -324,10 +325,13 @@ _AERIAL_WORDS = re.compile(r"(?<![\w-])(?:aerial|drone|bird'?s[- ]eye|overhead|t
 def is_aerial(panel: dict) -> bool:
     """A wide shot from above: bird's-eye angle or an aerial/crane camera_position. Such a shot gets the text
     disposition, not a sketch. camera_z is the panel camera's output, never read here: a 'High-angle' WS from the
-    screen of a 2.6 m control room with camera_z 0.8 lost its blocking, its sketch, and the third chair (Lincor S1P7)."""
+    screen of a 2.6 m control room with camera_z 0.8 lost its blocking, its sketch, and the third chair (Lincor S1P7).
+    'crane' and 'overhead' are aerial only when no other camera_angle is stated: a 'High-angle' WS 'crane near
+    entrance-door' is the panel camera's high angle, in the room (Eagan S2P1)."""
+    angle = (panel.get('drama_requirements') or {}).get('camera_angle')
+    text = panel.get('camera_position') or ''
     return scale_of(panel) == 'WS' and (
-        (panel.get('drama_requirements') or {}).get('camera_angle') == "Bird's-eye"
-        or bool(_AERIAL_WORDS.search(panel.get('camera_position') or '')))
+        angle == "Bird's-eye" or bool(_AERIAL_WORDS.search(text)) or (not angle and bool(_HIGH_WORDS.search(text))))
 
 
 def tight_fov(fov: float, aspect: tuple[int, int], scale: str, distance: float) -> tuple[float, float]:

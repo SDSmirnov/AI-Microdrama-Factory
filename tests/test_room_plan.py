@@ -717,3 +717,19 @@ class LevelOpeningTests(unittest.TestCase):
         self.assertIn('BEHIND THE CAMERA', view_rule('View-By-Far-Wall'))
         self.assertNotIn(LEVEL_OPENING, view_rule('View-Primary'))
         self.assertIn(LEVEL_OPENING, PLAN_RULES)
+
+
+class OutdoorPlanSketchTests(unittest.TestCase):
+    def test_a_planned_street_sketches_its_view_primary_before_rendering_it(self):
+        street = {'type': 'Outdoor', 'floor_plan': {'w': 18}, 'anchor_points': [{'id': 'curb'}]}
+        unplanned = {'type': 'Outdoor', 'anchor_points': [{'id': 'curb'}]}
+        project = mock.Mock(character_info={'Street-View-Primary': street, 'Park-View-Primary': unplanned})
+        order = []
+        with mock.patch('lib.studio.shape_classifier.ensure_project_shapes'), \
+             mock.patch('lib.studio.room_sketch.render_sketches',
+                        side_effect=lambda *a, room_filter, **k: order.append(('sketch', room_filter))), \
+             mock.patch.object(room_qa, '_truth_waves',
+                               side_effect=lambda p, targets, *a: order.append(('truth',)) or ([], [])), \
+             mock.patch.object(room_qa, 'style_drift'):
+            room_qa.run_outdoor_views(project, mock.Mock(), {})
+        self.assertEqual(order, [('sketch', {'Street'}), ('truth',)])

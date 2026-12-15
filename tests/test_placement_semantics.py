@@ -11,7 +11,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from lib.studio.artist.view_geometry import _VIEW_CAMERA
-from lib.studio.positions import resolve
+from lib.studio.positions import resolve, ungrounded
 from lib.studio.room_blocking import (
     _group, _hidden, _subject, background_line, blocking_block, gaze_target, head_pitch, panel_blocking, sketch_spec,
 )
@@ -716,3 +716,42 @@ class OverheadTests(unittest.TestCase):
 
     def test_the_background_wall_has_its_distance(self):
         self.assertRegex(background_line(self.blocking('CU')), r'the image-left wall, \d+ m behind the subject')
+
+
+# The Shekley sidewalk cafe, cut down: one table, no chair anchors.
+CAFE = {'room_m': [20, 40], 'objects': [
+    {'id': 'janets-table', 'label': 'Janets Table', 'x': 0.84, 'y': 0.38, 'width_x': 0.04, 'depth_y': 0.02,
+     'height_m': 0.75}], 'zones': [{'id': 'cafe-passage-opening', 'x': 0.97, 'y': 0.44}]}
+
+
+class UngroundedPlacementTests(unittest.TestCase):
+    """A placement that reaches no anchor (an id from before a re-plan, a ring of people placed on each other) falls
+    back to the anchor the position text sets the actor at (Shekley S1P3, S8P4-P13 had no blocking sketch)."""
+
+    def test_a_ring_is_ungrounded_until_one_stands_on_an_anchor(self):
+        ring = {'Stenton': {'relation': 'in-front-of', 'target': 'Zhanet'},
+                'Zhanet': {'relation': 'in-front-of', 'target': 'Stenton'}}
+        self.assertEqual(sorted(ungrounded(ring, CAFE)), ['Stenton', 'Zhanet'])
+        self.assertEqual(ungrounded({**ring, 'Zhanet': {'anchor': 'janets-table'}}, CAFE), [])
+        self.assertEqual(ungrounded({'Stenton': {'relation': 'at', 'target': 'Nobody'}}, CAFE), ['Stenton'])
+
+    def test_the_ring_is_grounded_by_whoever_the_text_seats_at_the_table(self):
+        poses = resolve(panel(
+            actor('Stenton', relation='in-front-of', target='Zhanet', distance=0.58, posture='seated',
+                  position='seated on a [bentwood-chairs] chair opposite Zhanet at [janets-table]'),
+            actor('Zhanet', relation='in-front-of', target='Stenton', distance=0.48, posture='seated',
+                  position='seated at [janets-table] nearest the roadway, opposite Stenton')), CAFE)
+        self.assertEqual((poses['Zhanet'].anchor, poses['Zhanet'].source), ('janets-table', 'text'))
+        self.assertEqual(poses['Stenton'].source, 'placement')  # still across the table from her
+        self.assertLess(math.dist((poses['Stenton'].x * 20, poses['Stenton'].y * 40),
+                                  (poses['Zhanet'].x * 20, poses['Zhanet'].y * 40)), 1.0)
+
+    def test_an_anchor_the_place_lacks_falls_back_to_the_text(self):
+        poses = resolve(panel(actor('Zhanet', 'bentwood-chairs', relation='on', posture='seated',
+                                    position='seated at [janets-table] under the canopy')), CAFE)
+        self.assertEqual((poses['Zhanet'].anchor, poses['Zhanet'].posture), ('janets-table', 'seated'))
+
+    def test_an_anchor_the_text_only_aims_at_places_nobody(self):
+        """S1P5: 'at [far-street-corner], toward [cafe-passage-opening]': the corner is gone, the opening is a heading."""
+        self.assertEqual(resolve(panel(actor('Stenton', 'far-street-corner', position=(
+            'stopped against the facade at [far-street-corner], toward [cafe-passage-opening]'))), CAFE), {})

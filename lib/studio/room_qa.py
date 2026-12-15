@@ -1296,11 +1296,15 @@ def run_outdoor_views(
     verified: list[str] = []
     qa = dict(threshold=pass_threshold, max_attempts=max_attempts, edit_attempts=edit_attempts, model=model)
     candidates = _room_targets(project, locations, kind='Outdoor', truth=OUTDOOR_TRUTH)
-    if use_sketches and (planned := {b for b, info in candidates if rooftop(b) and info.get('anchor_points')}):
-        try:  # an anchored rooftop's aerial View-Primary renders from its sketch, as a planned room's VFE does
+    if use_sketches and (planned := {b for b, info in candidates
+                                     if info.get('anchor_points') and (rooftop(b) or info.get('floor_plan'))}):
+        try:  # an anchored rooftop's aerial or a planned street's View-Primary renders from its sketch, as a VFE does
+            from lib.studio.shape_classifier import ensure_project_shapes
+            ensure_project_shapes(project, anchor_llm or llm, room_filter=planned)
             render_sketches(project, config, blender_cmd=blender_cmd, room_filter=planned)
         except Exception as exc:
-            logger.warning(f"  ⚠️  Rooftop sketch rendering failed ({exc}); View-Primary renders from its description")
+            logger.warning(f"  ⚠️  Outdoor plan sketch rendering failed ({exc}); View-Primary renders from its description")
+        candidates = [(b, project.character_info.get(f'{b}-{OUTDOOR_TRUTH}', info)) for b, info in candidates]
     targets, entries = _truth_waves(project, candidates,
                                     OUTDOOR_TRUTH, lambda t: _truth_step(
                                         project, llm, config, *t, OUTDOOR_TRUTH, force=force, qa=qa,

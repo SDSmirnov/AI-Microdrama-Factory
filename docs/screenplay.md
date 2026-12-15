@@ -13,7 +13,7 @@
   - **A film in several chapters** (config `film`): `mode` is `single` (default: the whole source is one film) or `multi-episode` (one chapter of a longer film); the style fills `{{FILM_SCOPE}}` and `{{FILM_SHAPE}}` from it (`prompts.FILM_SCOPE`, `FILM_SHAPE`). `prev_summary_doc` names the `summary` of the chapter before, given as PREVIOUS CHAPTER to the episode plan (`cast.story_block`) and to the first episode's critic (`previously.load`). The summary carries its `source_sha256`; one that is not the bible's previous chapter, or none for a later chapter in `multi-episode` mode, exits 2. Run `make summary NOVEL=<previous chapter>` after its screenplay.
   - OpenRouter JSON replies default to `openrouter.REPLY_TOKENS` (64k): OpenRouter holds that price before answering. Reasoning stays uncapped.
 - **`scenes`** does the same for chosen episodes (`SCENE` is the episode id) and upserts them. It continues from how the previous episode ends.
-- **`positions`** resolves positions and cameras and reports conflicts. An actor without a Pass 1B placement is placed from their Pass 1A `position` (`positions.legacy_placement`). `--write` saves the result.
+- **`positions`** resolves positions and cameras and reports conflicts. An actor without a Pass 1B placement is placed from their Pass 1A `position` (`positions.legacy_placement`). A placement that reaches no anchor falls back to the first anchor the `position` sets them at, not one it aims at ('toward', 'facing'); in a ring, the actor whose text names that anchor before anyone else (`positions._grounded`). `--write` saves the result.
 - **`blocking-sketches`** writes the block and cached sketch per panel. `--dry-run` prints the blocks; `--export DIR` writes A/B packs.
 
 ## Passes
@@ -136,7 +136,7 @@ A pass is retried once, keeping the better answer, on any of the checks below.
   - **Parallel action**: a `parallel_action` that moves the entity, or an actor's that is still or only looks (`state_issues`). A held posture is not a move.
   - **Car seating**: a twisted seated body in a car (`twist_issues`).
 - **After Pass 1B**: the ledger checks resolved positions in metres. Pass 1B is retried when:
-  - a placement is off its anchors;
+  - a placement is off its anchors, or reaches no anchor (`positions.ungrounded`: an id the place lacks, a ring of people placed on each other);
   - the first panel is away from where the previous scene ended or from the entry/exit place;
   - there is a camera conflict (`room_blocking.conflicts`): an unframed or covered focus, or a move to an unreachable anchor (`room_blocking.move_targets`, the `room_plan` walk check);
   - a move runs into the lens (`panel_lint.lens_issues`).

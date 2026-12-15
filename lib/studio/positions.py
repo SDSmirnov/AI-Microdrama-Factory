@@ -587,6 +587,49 @@ def _gazed_anchor(gaze: str, anchors: dict, room_m) -> tuple[tuple[float, float]
     return None, None
 
 
+# 'toward [cafe-passage-opening]', 'facing [roadway]': where they look or go, not where they are
+_AIMED = re.compile(r'\b(?:toward|towards|from|facing|past|beyond)\s+(?:the\s+)?$', re.I)
+
+
+def ungrounded(plans: dict[str, dict], anchors: dict) -> list[str]:
+    """Names whose placement reaches no anchor of the place: an id it lacks ([bentwood-chairs] planned before the
+    room was re-planned), a target no one placed, or people placed on each other in a ring (each 'in-front-of'
+    the other: neither has a spot to start from)."""
+    fixed = {n for n, p in plans.items() if not p.get('target') and match_anchor(p.get('anchor') or '', anchors)}
+    while grown := {n for n, p in plans.items() if p.get('target') in fixed} - fixed:
+        fixed |= grown
+    return [n for n in plans if n not in fixed]
+
+
+def _text_anchor(actor: dict, anchors: dict, names: list[str]) -> tuple[dict, bool] | None:
+    """The first anchor the position text sets this actor at (not one it sends them toward), and whether it comes
+    before anyone else the text names: 'seated at [janets-table], opposite Stenton' holds the table, 'opposite Zhanet
+    at [janets-table]' sits by her at it."""
+    text = actor.get('position') or ''
+    for m in re.finditer(r'\[([^\]]+)\]', text):
+        head = text[:m.start()]
+        if not _AIMED.search(head) and (item := match_anchor(m[1], anchors)):
+            own = not any(names_person(n, head.lower()) for n in names if n != actor.get('name'))
+            return {'anchor': item['id'], 'relation': _relation(text, m.start()), 'target': ''}, own
+    return None
+
+
+def _grounded(stated: list[tuple], anchors: dict, names: list[str]) -> list[tuple]:
+    """(actor, placement, source) with every ungrounded placement set, one at a time, on the anchor its actor's
+    position text names: the text holding its anchor first, so whoever is placed on them keeps their relation.
+    Sidewalk-Cafe S8P4: Stenton in front of Zhanet, Zhanet in front of Stenton; her text seats her at [janets-table]."""
+    stated = list(stated)
+    while loose := set(ungrounded({a['name']: p for a, p, _ in stated}, anchors)):
+        hits = [(i, *hit) for i, (a, _, _) in enumerate(stated)
+                if a['name'] in loose and (hit := _text_anchor(a, anchors, names))]
+        if not hits:
+            break
+        i, p, _ = min(hits, key=lambda h: not h[2])
+        a, old, _ = stated[i]
+        stated[i] = (a, {**old, **p, 'distance_m': 0}, 'text')
+    return stated
+
+
 def resolve(panel: dict, anchors: dict) -> dict[str, Pose]:
     """Character name → pose for every actor whose placement resolves; others are left out, not guessed."""
     room_m = _room_m(anchors)
@@ -594,29 +637,30 @@ def resolve(panel: dict, anchors: dict) -> dict[str, Pose]:
         return {}
     actors = panel.get('state', {}).get('actors', [])
     names = [a.get('name', '') for a in actors]
-    todo = []
+    stated = []
     for a in actors:
         if a.get('vehicle_position') in SEATS or (not a.get('placement') and IN_VEHICLE.search(a.get('position') or '')):
             continue  # inside a vehicle: car blocking owns them, the room has no place for them
         if a.get('in_frame') is False and _OFFSTAGE.search(a.get('position') or ''):
             continue  # left the place ('in the outer hallway beyond [exit-doorway]'): no spot inside it
-        p = a.get('placement') or legacy_placement(a, anchors, [n for n in names if n != a.get('name')])
-        if p:
-            p = _named_seat(a, p, anchors)
-            words = _own_words(a, names)
-            side = {'left': -1, 'right': 1}.get((m := _SEAT_SIDE.search(words)) and m[1].lower(), 0)
-            position = a.get('position') or ''
-            item = match_anchor(p.get('anchor') or '', anchors) if not p.get('target') else None
-            end = match_anchor(seating.end_anchor(position) or '', anchors, strict=True) if seating.end_anchor(position) \
-                else _aisle(position, anchors, item)
-            lies = seating.lies_toward(f"{position}; {a.get('pose') or ''}")
-            lain = match_anchor(lies[0], anchors, strict=True) if lies else None
-            p = {**p, 'toward': _stated_direction(a, p, anchors, room_m), 'seat_side': side,
-                 'relation': _stated_relation(p, words, anchors), 'climbs': bool(_CLIMBING.search(words)),
-                 'end': end and seating.point(end, room_m), 'lies': lain and (seating.point(lain, room_m), lies[1]),
-                 'side': seating.person_side(position, p.get('target'), names),
-                 'row': seating.row_named(position, tiers(item)[0]) if item else None}
-            todo.append((a, p, 'placement' if a.get('placement') else 'text'))
+        if p := a.get('placement') or legacy_placement(a, anchors, [n for n in names if n != a.get('name')]):
+            stated.append((a, _named_seat(a, p, anchors), 'placement' if a.get('placement') else 'text'))
+    todo = []
+    for a, p, source in _grounded(stated, anchors, names):
+        words = _own_words(a, names)
+        side = {'left': -1, 'right': 1}.get((m := _SEAT_SIDE.search(words)) and m[1].lower(), 0)
+        position = a.get('position') or ''
+        item = match_anchor(p.get('anchor') or '', anchors) if not p.get('target') else None
+        end = match_anchor(seating.end_anchor(position) or '', anchors, strict=True) if seating.end_anchor(position) \
+            else _aisle(position, anchors, item)
+        lies = seating.lies_toward(f"{position}; {a.get('pose') or ''}")
+        lain = match_anchor(lies[0], anchors, strict=True) if lies else None
+        p = {**p, 'toward': _stated_direction(a, p, anchors, room_m), 'seat_side': side,
+             'relation': _stated_relation(p, words, anchors), 'climbs': bool(_CLIMBING.search(words)),
+             'end': end and seating.point(end, room_m), 'lies': lain and (seating.point(lain, room_m), lies[1]),
+             'side': seating.person_side(position, p.get('target'), names),
+             'row': seating.row_named(position, tiers(item)[0]) if item else None}
+        todo.append((a, p, source))
     placed: dict[str, _Spot] = {}
     looks: dict[str, str | None] = {}
     landmarks: dict[str, tuple[float, float]] = {}

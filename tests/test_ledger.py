@@ -307,6 +307,19 @@ class PositionEnforcerTests(unittest.TestCase):
         self.assertEqual(self.unnamed('wardrobe-front'), [])  # off the camera's intent and 'beyond': unplaced
         self.assertIn("placement 'moon-crater' matches no ROOM ANCHOR id", ' | '.join(self.unnamed('moon-crater')))
 
+    def test_a_ring_of_people_placed_on_each_other_matches_no_anchor(self):
+        """Sidewalk-Cafe S8P4: each in front of the other, neither on an anchor; one on [step-zone] grounds the ring."""
+        def ring(anchor):
+            p1a = {'panels': [{'panel_index': 1, 'motion_action': '', 'state': {'actors': [
+                actor('Man', 'at [step-zone]'), actor('Evelin', 'at [step-zone]')]}}]}
+            p1b = {'panels': [{'panel_index': 1, 'location_references': [FLAT], 'placements': [
+                {'character': 'Man', 'anchor': anchor, 'relation': 'in-front-of', 'target': '' if anchor else 'Evelin'},
+                {'character': 'Evelin', 'anchor': '', 'relation': 'in-front-of', 'target': 'Man'}]}]}
+            return [str(i) for i in enforce._position_issues(p1a, p1b, {'scene_local_id': 1, 'location': 'Flat'},
+                                                             FLAT_REFS, '9:16') if 'matches no' in str(i)]
+        self.assertEqual(len(ring('')), 2)
+        self.assertEqual(ring('step-zone'), [])
+
     def test_placement_off_the_pass1a_anchor(self):
         issues = ' | '.join(self.issues('leather-sofa'))
         for wanted in ('is not where Pass 1A puts them', 'entry_state declares place step-zone, panel has leather-sofa',
