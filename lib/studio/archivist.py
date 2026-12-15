@@ -69,6 +69,12 @@ def ref_key(name: str) -> str:
     return re.sub(r'[^a-z0-9]+', '-', _unaccent(name.lower().translate(CYR_TO_LAT))).strip('-')
 
 
+def ref_name(name: str) -> str:
+    """Name → a ref's Title-Kebab name in Latin letters: "Martin and Daphne's Apartment" → 'Martin-And-Daphnes-Apartment'
+    (a plan's place name became a card, a file and views with spaces and an apostrophe)."""
+    return '-'.join(w.capitalize() for w in ref_key(re.sub(r"['’`]", '', name)).split('-') if w)
+
+
 def match_ref(name: str, names) -> str | None:
     """The name in `names` that `name` means, or None: exact, else by ref_key, also without a group index
     ('Bodyguard-2' → 'Bodyguard') and with or without a plural s ('Blind-Musician-1' → 'Blind-Musicians')."""

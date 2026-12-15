@@ -8,7 +8,8 @@ import math
 import re
 from dataclasses import dataclass
 
-from lib.core.utils import VIEW_SUFFIX, detour
+from lib.core.utils import VIEW_SUFFIX, detour, timeline
+from lib.studio import seating
 from lib.studio.vehicle_geometry import SEATS, infer_seat, vehicle_kind
 
 logger = logging.getLogger(__name__)
@@ -40,6 +41,7 @@ class Place:
     anchor: str | None
     look: str
     xy: tuple[float, float] | None = None   # metres, from a resolved pos
+    end: str | None = None  # the anchor the end of their seat is toward ('the end toward [entrance-door]')
 
 
 @dataclass(frozen=True)
@@ -149,7 +151,7 @@ def places(panel: dict, scene: dict | None = None) -> dict[str, Place]:
         pos = a.get('pos') or {}
         xy = (pos['x_m'], pos['y_m']) if 'x_m' in pos else None
         out[a.get('name', '')] = Place(area, seat, pos.get('anchor') or (anchor[1] if anchor else None),
-                                       a.get('visual_ref') or '', xy)
+                                       a.get('visual_ref') or '', xy, seating.end_anchor(position))
     return out
 
 
@@ -161,9 +163,22 @@ def _actor_text(panel: dict, name: str) -> str:
 MOVE_M = 0.6  # a resolved position shift beyond this is a move
 
 
+def _end(place: Place, anchors: dict | None) -> object:
+    """The end of their seat they are at: its side along the seat when the anchors measure it, else the end's id."""
+    items = {o.get('id'): o for o in (anchors or {}).get('objects') or []}
+    item, end = items.get(place.anchor), items.get(place.end) or next(
+        (z for z in (anchors or {}).get('zones') or [] if z.get('id') == place.end), None)
+    if item and end and (front := seating.facing(item)) and (room := _room_m(anchors)):
+        return seating.toward(seating.row(front), seating.point(item, room), seating.point(end, room)) or place.end
+    return place.end
+
+
 def _moved(a: Place, b: Place, anchors: dict | None = None) -> str | None:
     if a.seat and b.seat and a.seat != b.seat:
         return f'seat {a.seat} → {b.seat}'
+    if a.area == b.area and a.anchor and a.anchor == b.anchor and a.end and b.end \
+            and _end(a, anchors) != _end(b, anchors):  # Learning S5→S6: Martin and Daphne swapped sofa ends
+        return f'from the [{a.end}] end of [{a.anchor}] to the [{b.end}] end'
     if a.area == b.area and a.xy and b.xy:
         dist = math.dist(a.xy, b.xy)
         return f'{dist:.1f} m' if dist > MOVE_M else None
@@ -228,7 +243,7 @@ def _vehicle_in_play(panel: dict, scene: dict | None, vehicle: str) -> bool:
 
 
 def boundary_issues(prev_last: dict, prev_scene: dict | None, first: dict, scene: dict,
-                    vehicles: set[str] = frozenset()) -> list[Issue]:
+                    vehicles: set[str] = frozenset(), lookup=None) -> list[Issue]:
     """Previous scene's last panel → this scene's first panel, unless the scene declares a cut in time or place."""
     if scene.get('transition_in', 'continuous') != 'continuous':
         return []
@@ -240,7 +255,7 @@ def boundary_issues(prev_last: dict, prev_scene: dict | None, first: dict, scene
         if was:
             if was.seat in SEATS and now.seat in SEATS and was.seat != now.seat:
                 issues.append(Issue(sid, pid, name, f'previous scene ends in seat {was.seat}, this one starts in {now.seat}'))
-            elif not (was.seat or now.seat) and (move := _moved(was, now)):
+            elif not (was.seat or now.seat) and (move := _moved(was, now, _anchors_of(scene, lookup)(now.area))):
                 issues.append(Issue(sid, pid, name, f'moves {move} across a continuous cut'))
             if _changed_look(was, now) and not _changes_look(prev_last, name):
                 issues.append(Issue(sid, pid, name, f'wardrobe {was.look} → {now.look} across a continuous cut'))
@@ -256,17 +271,15 @@ def boundary_issues(prev_last: dict, prev_scene: dict | None, first: dict, scene
 
 def check(scenes: list[dict], vehicles: set[str] = frozenset()) -> list[Issue]:
     issues = []
-    prev = None
+    last: dict[str, tuple] = {}  # timeline → its last scene and panel: a detour chains to itself, the present to it
     for scene in scenes:
         panels = sorted(scene.get('panels', []), key=lambda p: p.get('panel_index', 0))
         if not panels:
             continue
         issues += panel_issues(panels, scene)
-        if detour(scene):
-            continue  # its own time: the next scene resumes from the present one before it
-        if prev:
+        if prev := last.get(line := timeline(scene)):
             issues += boundary_issues(prev[1], prev[0], panels[0], scene, vehicles)
-        prev = (scene, panels[-1])
+        last[line] = (scene, panels[-1])
     return issues
 
 
@@ -398,13 +411,15 @@ def _repeated_narrative(episodes: list) -> list[Issue]:
 
 
 def screenplay_issues(screenplay: dict, refs: dict | None = None, detour_ids: set[str] | None = None) -> list[Issue]:
-    """Declared exit_state of each scene → entry_state of the next continuous scene; a detour is skipped, the
-    present resumes from the scene before it. A pov episode names its pov_character; visual_continuity_rules are not
+    """Declared exit_state of each scene → entry_state of the next continuous scene of its timeline
+    (`utils.timeline`): a detour chains to its own earlier scenes, the present resumes from its own. A pov episode names its pov_character; visual_continuity_rules are not
     cut off before their CHARACTER STATE LEDGER. With refs, a scene stays in its environment (_setting_issue). With
     detour_ids (the bible's), a detour scene names one of them in detour_id: a flashback the book does not tell is
     invented."""
-    scenes = [(ep.get('episode_id'), s) for ep in screenplay.get('episodes', []) for s in ep.get('scenes', [])
-              if not detour(s)]
+    lines: dict[str, list] = {}  # each timeline's scenes in order: a detour is checked against its own scenes
+    for ep in screenplay.get('episodes', []):
+        for s in ep.get('scenes', []):
+            lines.setdefault(timeline(s), []).append((ep.get('episode_id'), s))
     issues = []
     for ep in screenplay.get('episodes', []):
         if ep.get('episode_type') == 'pov' and not (ep.get('pov_character') or '').strip():
@@ -441,11 +456,11 @@ def screenplay_issues(screenplay: dict, refs: dict | None = None, detour_ids: se
             for message in filter(None, (_setting_issue(scene, kinds, complexes), _rider_issue(scene, kinds))):
                 issues.append(Issue(f"{ep.get('episode_id')}.{scene.get('scene_local_id')}", 'scene',
                                     scene.get('location', ''), message))
-    for (_, prev), (ep_id, cur) in zip(scenes, scenes[1:]):
+    for (_, prev), (ep_id, cur) in (pair for line in lines.values() for pair in zip(line, line[1:])):
         sid = f"{ep_id}.{cur.get('scene_local_id')}"
         if cur.get('transition_in') == 'new_location' and _same_place(prev, cur):
             issues.append(Issue(sid, 'entry', cur['location'], 'transition_in new_location, but the previous '
-                                'present-day scene is in the same place: continuous, or time_skip if time passed'))
+                                'scene of its time is in the same place: continuous, or time_skip if time passed'))
         if cur.get('transition_in', 'continuous') != 'continuous':
             continue
         exits = {i.get('character'): i for i in prev.get('exit_state') or []}

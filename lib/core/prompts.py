@@ -46,6 +46,22 @@ POSTURE_CLASSES = (
 # Seated in a vehicle: Pass 1A, 2 and 3 all wrote Ruslan 'torso turned toward backseat, right elbow hooked on
 # seatback', and every render, filmed from the mirror, turned his seat round to fit the twist (Billionaire-fresh S1P4,
 # S1P8, S2P3). The car blocking turns a head at most vehicle_geometry.HEAD_TURN_MAX_DEG; panel_lint holds the text to it.
+# Learning S7: 'Dad sits beside Martin, hand on his shoulder' — which side, which hand, which shoulder? Code places
+# the side (`positions`), the blocking block states it (`room_blocking.side_line`), lint checks the hands
+# (`seating.hand_issues`).
+RAKE_RISE_M = 0.5  # one row of a raked lecture theatre over the one in front
+RAKE_HEADROOM_M = 3.0  # ceiling over a raked hall's top row
+RAKED_SEATING = (f"RAKED SEATING: seats in rows that rise (a lecture theatre, an auditorium, a cinema, a stand) step "
+                 f"up away from what they face, about {RAKE_RISE_M:g} m a row in a lecture theatre (0.3–0.45 m in a "
+                 f"theatre, 0.15–0.25 m in a cinema), aisles stepped with them. The entrance is usually at the top, "
+                 f"onto a landing behind the last row, looking down over the rows to the stage or board. The ceiling "
+                 f"stands about {RAKE_HEADROOM_M:g} m over the top row: a twelve-row lecture theatre is 8–10 m high, "
+                 f"never a 3–4 m room.")
+NEAR_SIDE = ("SIDE BY SIDE: someone beside another person states the side, as that person's own left or right "
+             "('on Martin's left'). The near arm, hand and shoulder are the ones toward the other: an arm around the "
+             "other's back or shoulders is the near arm, and the other's near shoulder is on that side; a far hand "
+             "reaches across the chest only when the text says so.")
+
 CAR_SEATED = (
     "SEATED IN A VEHICLE: a belted passenger keeps hips, torso and shoulders square in a seat that faces the hood, "
     "so their chest faces the windshield. To look at someone beside or behind, only the head turns over the "
@@ -216,8 +232,15 @@ DIALOGUE_ADAPTATION = (
     "joke without its setup. A question kept keeps its answer. A line that states the turn or the reveal (who owns "
     "what, who someone is, what was lost) is never a minor beat. Invent no line the source lacks. Speech the source "
     "reports ('my parents told me there was a jewel inside my skull', 'she ran in, shouting something in Spanish') "
-    "may be staged as the speaker's line, saying only what the report says ('There is a jewel inside your skull.'); "
+    "may be staged as the speaker's line, saying only what the report says in the speaker's own person and tense "
+    "('There is a jewel inside your skull.'; 'to let THEM know who was boss' → 'Let THEM know who's boss.'); "
     "unsaid words a short cry with no new fact ('Carlos! No!'). Narration no one speaks in the story stays voiceover.")
+
+# A scene is the screenplay's unit of place and time, not of length: told to "add scenes" for unvoiced beats, the editor
+# cut Learning E1's tutorial and lecture into 4+2-panel halves, each falsely a new_location (`episodes.fit_scenes`).
+SCENE_GROWS = ("A scene is one place in one continuous time. Beats that need more panels raise its panel_count, up to "
+               "the largest allowed; a new scene starts only where the place or the time cuts, a new episode only when "
+               "its scenes are full.")
 
 # Billionaire S1E1: a 1200-word chapter of two people's alternating thoughts condensed to 122 words, none of its 17
 # thoughts kept; one 9-panel scene matched that summary and every check against it passed (`plan_lint.beat_issues`).
@@ -227,8 +250,8 @@ NARRATIVE_KEPT = (
     "of the other, a reaction to a turn) is a beat like a spoken line: keep it as '<name> думает: «…»' in the source's "
     "words, and give it a panel whose DIALOGUE SEED is a VO condensing it to its point in 4–5 words. When two people "
     "think in turn, both are kept. Code counts the source's spoken lines and thoughts against the seeds: a plan "
-    "whose panels voice fewer than seven in ten is sent back, and too few panels for them means more scenes and "
-    "episodes, never a shorter narrative.")
+    "whose panels voice fewer than seven in ten is sent back; too few panels for them is never a shorter narrative. "
+    + SCENE_GROWS)
 
 # A reveal shown on a body (Dahl's wife reaches for the key with a two-fingered hand) is spoiled or contradicted by any
 # earlier panel that shows that hand whole; the plan must hide it in every earlier panel, across episodes.
@@ -351,6 +374,9 @@ def _substitute(text: str, config: dict | None = None) -> str:
             .replace("{{MINOR_VIOLENCE}}", MINOR_VIOLENCE)
             .replace("{{IMPLIED_PEOPLE}}", IMPLIED_PEOPLE)
             .replace("{{NARRATIVE_KEPT}}", NARRATIVE_KEPT)
+            .replace("{{SCENE_GROWS}}", SCENE_GROWS)
+            .replace("{{NEAR_SIDE}}", NEAR_SIDE)
+            .replace("{{RAKED_SEATING}}", RAKED_SEATING)
             .replace("{{FILM_SCOPE}}", FILM_SCOPE[film_mode(config)])
             .replace("{{FILM_SHAPE}}", FILM_SHAPE[film_mode(config)]))
 

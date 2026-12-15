@@ -14,7 +14,7 @@ import re
 
 from lib.core.prompts import TARGET_LANGUAGE
 from lib.studio.archivist import find_entity, match_ref, ref_key
-from lib.studio.ledger import PLACE_TYPES, area_of
+from lib.studio.ledger import PLACE_TYPES, area_of, environment_kind
 
 logger = logging.getLogger(__name__)
 
@@ -106,15 +106,28 @@ def story_scope(bible: dict | None, chapter: str | None, refs: dict) -> dict:
                                                       'who': names(d['who'])} for d in detours]}
 
 
-def requested_casting(episodes: dict, bible: dict | None, refs: dict) -> dict[str, dict]:
+def place_type(name: str, outdoor: bool = False) -> str:
+    """The ref type a scene's place gets when no card or bible entity names it: casting skips a card without one
+    (Learning: every requested room came out type '', never cast)."""
+    return 'Vehicle' if re.search(r'-Exterior$', name or '') else 'Outdoor' if outdoor else 'Room'
+
+
+def requested_casting(episodes: dict, bible: dict | None, refs: dict, chapter: str | None = None) -> dict[str, dict]:
     """The blank cards a plan needs before its scenes can be written: each scene's cast_requests and each place it
     is set in, when no ref resolves the name. A name the bible knows takes its entity's ref_name, type and key; one it
-    does not keeps the plan's type and source quote. → {ref_name: card}."""
+    does not keeps the plan's type, source quote and, from a detour scene, the detour's period. Each card names the bible chapter asking (`chapter_of`; the
+    plan's own chapter_id is a number), which keeps its ref in scope when the chapter is planned again.
+    → {ref_name: card}."""
     cards = {}
+    periods = {d['id']: d.get('period', '') for d in (bible or {}).get('detours') or []}
     for ep in episodes.get('episodes', []):
         for scene in ep.get('scenes', []):
             at = f"ep{ep.get('episode_id')}/s{scene.get('scene_local_id')}"
-            places = [{'name': p} for p in [scene.get('location'), *(scene.get('environment') or {}).get('places', [])]]
+            period = periods.get(scene.get('detour_id') or '', '')  # a flashback's place is of its time
+            outdoor = environment_kind(scene) == 'area'
+            places = [{'name': area_of(p) if kind == 'Vehicle' else p, 'type': kind}  # a vehicle, not its view
+                      for p in [scene.get('location'), *(scene.get('environment') or {}).get('places', [])]
+                      for kind in [place_type(p or '', outdoor)]]
             for req in [*scene.get('cast_requests', []), *places]:
                 name = (req.get('name') or '').strip()
                 if not name or resolve(name, refs) or resolve(area_of(name), refs):
@@ -122,9 +135,13 @@ def requested_casting(episodes: dict, bible: dict | None, refs: dict) -> dict[st
                 e = find_entity(bible, name)
                 card = cards.setdefault(e['ref_name'] if e else name, {
                     'name': e['ref_name'] if e else name, 'type': e['type'] if e else req.get('type', ''),
-                    'bible_key': e['key'] if e else '', 'needs_cast': True, 'requested_by': []})
+                    'bible_key': e['key'] if e else '', 'needs_cast': True, 'requested_by': [],
+                    'chapter': chapter or ''})
                 if not e and req.get('quote') and 'source_quote' not in card:
-                    card |= {'source_quote': req['quote'], 'chapter': ep.get('chapter_id', '')}
+                    card |= {'source_quote': req['quote']} | ({'period': period} if period else {})
+                if not e:  # what casting has to go on without a bible entity
+                    card |= {k: req[k] for k in ('description', 'reason') if req.get(k) and not card.get(k)}
+                card['type'] = card['type'] or req.get('type', '')  # a place listed before its cast_request
                 card['requested_by'] += [at] if at not in card['requested_by'] else []
     return cards
 

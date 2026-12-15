@@ -75,7 +75,7 @@ SCREENPLAY_SCHEMA = {
                                 "panel_count": {
                                     "type": "integer",
                                     "description": "Number of panels for this scene. Must be one of: 4, 6, 9, 10, 12. Choose based on pacing: 4–6 = travel/smalltalk/gap bridge, 9 = standard confrontation or full dramatic arc, 10–12 = high-density dialogue peak or climactic scene. "
-                                                   f"A detour scene: one of {', '.join(map(str, DETOUR_PANEL_COUNTS))}."
+                                                   f"A detour scene: {', '.join(map(str, DETOUR_PANEL_COUNTS))} for a glimpse, else as any scene."
                                 },
                                 "scene_instructions": {
                                     "type": "string",
@@ -117,9 +117,11 @@ SCREENPLAY_SCHEMA = {
                                         "properties": {
                                             "name": {"type": "string", "description": "The EPISODICS ref_name; for one not listed, a kebab-case name in Latin letters ('Okinawa-Coast')."},
                                             "type": {"type": "string", "enum": ["Character", "Room", "Outdoor", "Vehicle", "Object"]},
-                                            "quote": {"type": "string", "description": "The source sentence that shows it, verbatim."}
+                                            "quote": {"type": "string", "description": "The source sentence that shows it, verbatim."},
+                                            "description": {"type": "string", "description": "One line on what it is, for casting: a person's role, sex and age ('Barista at the street coffee shop, male, young'); a place's kind and use; a thing's kind."},
+                                            "reason": {"type": "string", "description": "Why the scene needs it: named in the text, or implied by what the quote shows ('buying a latte implies a barista')."}
                                         },
-                                        "required": ["name", "type", "quote"],
+                                        "required": ["name", "type", "quote", "description", "reason"],
                                         "additionalProperties": False
                                     }
                                 },
@@ -1260,6 +1262,8 @@ ANCHOR_SCHEMA = {
                     "opens": {"type": "string", "enum": ["inward", "outward", "double-inward", "double-outward", "bifold", "sliding", "pocket", "roll-up", "up-and-over", "revolving", "none", ""], "description": "Doors only, the mechanism: a hinged leaf swinging into the room (inward) or away from it (outward), double leaves, bi-fold, sliding along the wall, sliding into a wall pocket, roll-up or up-and-over (garage), revolving, or none (open doorway, arch, curtain). Empty for everything else."},
                     "leaf_state": {"type": "string", "enum": ["closed", "ajar", "open", "folded", ""], "description": "Doors only: how the leaf stands in the room's establishing look — closed, ajar, open (hinged: at 90°), or folded back flat against the wall. Empty for no leaf and for everything else."},
                     "level": {"type": "string", "enum": ["station", "ground", ""], "description": "Raised station only: 'station' for what stands on the station's floor, 'ground' for what stands on the ground below (its z from the ground)."},
+                    "tiers": {"type": "integer", "description": "Seating blocks in rows only (a lecture theatre, cinema, church, stand): how many rows, front to back. 0 for everything else."},
+                    "tier_rise_m": {"type": "number", "description": "Seating blocks in rows only: how much higher each row stands than the one in front (lecture theatre 0.5–0.7, theatre 0.3–0.45, cinema 0.15–0.25, flat pews or classroom 0); room_height_m is the top row's floor plus about 3 m."},
                 },
                 "required": ["id", "label", "x", "y", "z", "width_x", "depth_y", "facing_degrees_y"],
             },

@@ -8,32 +8,102 @@ import re
 import zlib
 from dataclasses import dataclass
 
-from lib.core.prompts import MANNEQUIN_LEGEND
+from lib.core.prompts import MANNEQUIN_LEGEND, NEAR_SIDE
 from lib.core.utils import VIEW_CANONICAL, rooftop
-from lib.studio.artist.view_catalog import ROOFTOP_EDGE_VIEWS, _OUTDOOR_VIEW_SUFFIXES, _VIEW_CAMERA_PHRASES
+from lib.studio import blocking, room_plan, seating, vehicle_geometry
+from lib.studio.artist.view_catalog import (
+    _OUTDOOR_VIEW_SUFFIXES,
+    _VIEW_CAMERA_PHRASES,
+    ROOFTOP_EDGE_VIEWS,
+)
 from lib.studio.artist.view_geometry import (
-    CUT_STATIONS, _VIEW_CAMERA, _is_wall_camera, _view_hfov, _view_rig, rooftop_rig, view_camera,
+    _VIEW_CAMERA,
+    CUT_STATIONS,
+    _is_wall_camera,
+    _view_hfov,
+    _view_rig,
+    rooftop_rig,
+    view_camera,
 )
-from lib.studio import blocking
-from lib.studio.qa_gate import EXTRAS
 from lib.studio.blocking import (
-    BLOCKING_OVERRIDES, ROOM_BLOCKING_TITLE, _LEVEL_DEG, basis, below_frame_props, eyeline, on_frame, scale_frame_m, Camera, equivalent_focal_mm, facing, part_shot, PART_SCALES,
-    bottom_edge_line, frame_band_line, frame_fovs, insert_line, insert_prop, is_aerial, parse_aspect, placement, project, scale_of, screen_device, screen_line,
-    orientation, shot_size_line, sun_line,
+    _LEVEL_DEG,
+    BLOCKING_OVERRIDES,
+    PART_SCALES,
+    ROOM_BLOCKING_TITLE,
+    Camera,
+    basis,
+    below_frame_props,
+    bottom_edge_line,
+    equivalent_focal_mm,
+    eyeline,
+    facing,
+    frame_band_line,
+    frame_fovs,
+    insert_line,
+    insert_prop,
+    is_aerial,
+    on_frame,
+    orientation,
+    parse_aspect,
+    part_shot,
+    placement,
+    project,
+    scale_frame_m,
+    scale_of,
+    screen_device,
+    screen_line,
+    shot_size_line,
+    sun_line,
 )
-from lib.studio import room_plan
-from lib.studio.render3d import shapes
 from lib.studio.positions import (
-    IN_VEHICLE, Pose, _footprint, location_anchors, match_anchor, panel_place, terrain, names_person, person_named, persons_named, prop_holder, resolve, holder_of, screen_viewer, solids, worn_by,
-    BODY_WORDS, _name_ref,
+    BODY_WORDS,
+    HEAD_Z,
+    IN_VEHICLE,
+    Pose,
+    _footprint,
+    _name_ref,
+    holder_of,
+    location_anchors,
+    match_anchor,
+    names_person,
+    panel_place,
+    person_named,
+    persons_named,
+    prop_holder,
+    resolve,
+    screen_viewer,
+    solids,
+    terrain,
+    worn_by,
 )
-from lib.studio.room_geometry import (CAMERA_HEIGHT_M, LANDMARK_GAP_M, LEVEL_M, WALL_INSET_M, WALL_NAMES,
-                                     camera_z_scale_m, entrance_floor_m, nearest_landmark, resolve_room_height_m,
-                                     underfoot_m, up_a_level)
-from lib.studio.room_models import (FLOOR_STANDING, WALKABLE_CATEGORIES, WALL_TOL_M, classify_object, is_sloped,
-                                    srgb_hex_to_linear, walkable_floor_m)
+from lib.studio.qa_gate import EXTRAS
+from lib.studio.render3d import shapes
+from lib.studio.room_geometry import (
+    CAMERA_HEIGHT_M,
+    LANDMARK_GAP_M,
+    LEVEL_M,
+    WALL_INSET_M,
+    WALL_NAMES,
+    camera_z_scale_m,
+    entrance_floor_m,
+    nearest_landmark,
+    raked_floor_m,
+    resolve_room_height_m,
+    tier_of,
+    underfoot_m,
+    up_a_level,
+)
+from lib.studio.room_models import (
+    FLOOR_STANDING,
+    WALKABLE_CATEGORIES,
+    WALL_TOL_M,
+    classify_object,
+    is_sloped,
+    srgb_hex_to_linear,
+    tiers,
+    walkable_floor_m,
+)
 from lib.studio.room_sketch import _cut, build_sketch_spec, view_lens_m
-from lib.studio import vehicle_geometry
 from lib.studio.vehicle_geometry import MANNEQUIN_COLORS
 
 # camera_angle → height on the camera_z ladder (camera_z_scale_m); eye level is CAMERA_HEIGHT_M
@@ -128,6 +198,7 @@ class RoomBlocking:
     asked: str = ''  # the requested view `turned` left: the panel's stored view is already the turned one
     insert: str = ''  # what `screen` is: '' a screen device, 'prop' an object insert, 'worn' an object on the body
     pov: str = ''  # a point of view past the subject's shoulder: what the lens looks at beyond them
+    audience: tuple = ()  # ((x, y, floor, facing), ...) metres: extras in raked seats, the same every panel
     carried: tuple = ()  # ((prop, zone id, label), ...) lost-and-found props on a zone: boxes in the sketch
 
     def __hash__(self):
@@ -1009,7 +1080,7 @@ def _panel_camera(panel: dict, suffix: str, poses: dict[str, Pose], room_m, room
     angle = (panel.get('drama_requirements') or {}).get('camera_angle')
     z = _ANGLE_Z[angle] * camera_z_scale_m(room_h) if angle in _ANGLE_Z else CAMERA_HEIGHT_M
     sill = entrance_floor_m(anchors) if suffix == 'View-From-Entrance' else 0.0  # the entrance is a level up
-    z += sill
+    z += sill or raked_floor_m(anchors, x, y)  # elsewhere the lens stands on the raked rows under it
     pos, ots = (x, y, z), None
     framed_poses = [poses[a['name']] for a in panel.get('state', {}).get('actors', [])
                     if a.get('in_frame') and a.get('name') in poses]
@@ -1595,7 +1666,10 @@ def panel_blocking(panel: dict, scene: dict | None, lookup, aspect: str = '9:16'
                                       for a in p.get('state', {}).get('actors', []) if (n := a.get('name'))} | set(poses))),
                         framed=drawn, unseen=hide, asked=own, insert=_insert_kind(panel, *screen) if screen else '',
                         pov=f"{who} → {pov[1]}" if pov and _pov_camera(shot[0], poses[who], pov, room_m) else '',
-                        carried=_carried(panel, anchors, lookup), **_parallel_actions(panel, camera, poses, drawn, anchors, room_h))
+                        carried=_carried(panel, anchors, lookup),
+                        audience=tuple(seating.audience(anchors, room_m, ((scene or {}).get('background_activity') or {})
+                                                        .get('density', ''), [q.metres(room_m) for q in poses.values()])),
+                        **_parallel_actions(panel, camera, poses, drawn, anchors, room_h))
 
 
 def _parallel_actions(panel: dict, camera: Camera, poses: dict[str, Pose], drawn: frozenset, anchors: dict,
@@ -2001,6 +2075,34 @@ def order_line(b: RoomBlocking) -> str | None:
     return f"Left to right in frame: {', '.join(n for _, n in sorted(heads))}." if len(heads) > 1 else None
 
 
+_SIDE_BY_SIDE_M = 1.2  # two people this near, each to the other's side, are side by side
+
+
+def _side(pose: Pose, other: Pose, room_m) -> int:
+    """-1/+1: `other` is on pose's own left/right, more beside than ahead or behind; 0 otherwise."""
+    face = math.sin(math.radians(pose.facing_deg)), -math.cos(math.radians(pose.facing_deg))
+    (ax, ay), (bx, by) = pose.metres(room_m), other.metres(room_m)
+    v = bx - ax, by - ay
+    if math.hypot(*v) > _SIDE_BY_SIDE_M:
+        return 0
+    right = seating.right_of(face)
+    lateral, ahead = right[0] * v[0] + right[1] * v[1], face[0] * v[0] + face[1] * v[1]
+    return (lateral > 0) - (lateral < 0) if abs(lateral) > abs(ahead) else 0
+
+
+def side_line(b: RoomBlocking) -> str | None:
+    """Who sits or stands on whose left, from the resolved places: the render, its QA and the hands the panel text
+    names agree on one side (prompts.NEAR_SIDE; Learning S7: an arm around her back from the wrong side)."""
+    people = [(n, p) for n, p in b.poses.items() if n not in b.hidden and p.posture != 'lying']
+    pairs = []
+    for i, (a, pa) in enumerate(people):
+        for c, pc in people[i + 1:]:
+            if (ab := _side(pa, pc, b.room_m)) and (ba := _side(pc, pa, b.room_m)) and ab != ba:
+                word = {-1: 'left', 1: 'right'}
+                pairs.append(f"{c} is on {a}'s {word[ab]}, {a} on {c}'s {word[ba]}")
+    return f"Side by side: {'; '.join(pairs)}. {NEAR_SIDE}" if pairs else None
+
+
 def _crossed(anchors: dict, start, end, w: float, d: float, standing_only: bool = True) -> list[tuple[float, str]]:
     """(distance, id) of the objects whose footprint the segment start→end passes through, none spanning the whole
     place. standing_only: stairs and furniture only (not walls, floors, fixtures or openings)."""
@@ -2186,7 +2288,7 @@ def blocking_block(b: RoomBlocking, with_sketch: bool = False, colors: dict[str,
         *filter(None, [b.sun]),
         *([f'Camera roll: dutch tilt {b.roll:g}°, the horizon and verticals lean as in the sketch; keep the tilt.']
           if b.roll else []),
-        *filter(None, [order_line(b), table_line(b)]),
+        *filter(None, [order_line(b), side_line(b), neighbour_line(b), table_line(b)]),
         *actor_lines(b, with_sketch, colors),
         *prop_lines(b),
         *filter(None, [inventory_line(b)]),
@@ -2831,6 +2933,36 @@ def _mannequin(name: str, pose: Pose, poses: dict[str, Pose], room_m, color=(0.5
             'body_yaw': _model_yaw(pose.axis_deg), 'posture': pose.posture, 'seat_z': 0.45, 'floor_z': pose.floor_m}
 
 
+_EXTRA_GREY = (0.55, 0.55, 0.55)
+_CAMERA_CLEAR_M = 0.6  # no extra drawn this close to the lens: it would fill the frame
+
+
+def _extras(b: RoomBlocking) -> list[dict]:
+    """Grey seated mannequins for the audience, none where the camera stands."""
+    return [{'id': f'extra-{i}', 'color': _EXTRA_GREY, 'hip': [x, y], 'head': [x, y, floor + HEAD_Z['seated']],
+             'yaw_pitch': [_model_yaw(deg), 0.0], 'body_yaw': _model_yaw(deg), 'posture': 'seated', 'seat_z': 0.45,
+             'floor_z': floor}
+            for i, (x, y, floor, deg) in enumerate(b.audience)
+            if math.dist((x, y), b.camera.position[:2]) > _CAMERA_CLEAR_M]
+
+
+def neighbour_line(b: RoomBlocking) -> str | None:
+    """Who sits beside each seated actor in the raked rows: the same extras, the same empty seats, every panel."""
+    if not b.audience:
+        return None
+    word = {'taken': 'an audience member', 'empty': 'an empty seat', 'aisle': 'the aisle'}
+    blocks = [o for o in b.anchors.get('objects', []) if tiers(o)[0]]
+
+    def inside(x: float, y: float) -> bool:
+        return any(tier_of(o, x, y, b.room_m) is not None for o in blocks)
+
+    lines = [f"{n} has {word[near[-1]]} on {n}'s left and {word[near[1]]} on {n}'s right"
+             for n, p in b.poses.items() if p.posture == 'seated' and n not in b.hidden and inside(*p.metres(b.room_m))
+             for near in [seating.neighbours(p.metres(b.room_m), seating.facing({'facing_degrees_y': p.facing_deg}),
+                                             b.audience, inside)]]
+    return f"Rows: the audience keeps its seats every panel; {'; '.join(lines)}." if lines else None
+
+
 def _model_yaw(deg: float) -> float:
     """Anchor facing → model yaw (0 = +y)."""
     rad = math.radians(deg)
@@ -2863,7 +2995,7 @@ def sketch_spec(b: RoomBlocking, max_px: int = 1024) -> dict:
     band = {'frame_width_px': max(1, round(w * scale))} if k > 1 else {}  # unwidened specs keep their cache keys
     colors = palette(b.cast or b.poses)
     mannequins = [_mannequin(name, pose, b.poses, b.room_m, srgb_hex_to_linear(colors[name][1]))
-                  for name, pose in b.poses.items() if name not in b.hidden]
+                  for name, pose in b.poses.items() if name not in b.hidden] + _extras(b)
     view = {'name': f'{b.location}-panel', 'suffix': b.suffix, 'position_m': list(cam.position),
             'target_m': list(cam.target), 'forward': list(forward), 'hfov_degrees': hfov, 'roll_degrees': b.roll,
             'width_px': max(1, round(w * scale * k)), 'height_px': max(1, round(h * scale)), **band,

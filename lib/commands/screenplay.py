@@ -47,11 +47,11 @@ def _require_anchors(project, args, llm=None, config: dict | None = None) -> Non
 NEEDS_CASTING = 3  # an exit code of its own: make runs cast-requested, then resumes the screenplay
 
 
-def _cast_gate(project, bible):
+def _cast_gate(project, bible, chapter):
     """After the plan: a blank card in ref_thriller/.requested/ for each person or place it features with no ref, then
     exit NEEDS_CASTING. A resumed run reads the same plan; a name cast since then no longer stops it."""
     def gate(episodes: dict) -> None:
-        if not (cards := cast.requested_casting(episodes, bible, project.character_info)):
+        if not (cards := cast.requested_casting(episodes, bible, project.character_info, chapter)):
             return
         folder = project.ref_dir / REQUESTED_DIR
         folder.mkdir(parents=True, exist_ok=True)
@@ -124,7 +124,7 @@ def cmd_screenplay(args):
         episodes_only=episodes_only,
         review_script=not getattr(args, 'no_review', False),
         scope=scope,
-        gate=_cast_gate(project, bible),
+        gate=_cast_gate(project, bible, chapter),
     )
     if episodes_only:
         return

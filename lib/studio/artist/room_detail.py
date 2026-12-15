@@ -6,7 +6,7 @@ import re
 from concurrent.futures import ThreadPoolExecutor
 
 from lib.core.project import Project
-from lib.core.prompts import DOOR_HANDEDNESS
+from lib.core.prompts import DOOR_HANDEDNESS, RAKED_SEATING
 from lib.core.schemas import (
     ROOM_DETAIL_CRITIQUE_SCHEMA, ROOM_DETAIL_SCHEMA, ROOM_VOCABULARY_CRITIQUE_SCHEMA,
     ROOM_VOCABULARY_SCHEMA,
@@ -170,6 +170,7 @@ def _build_vocabulary_prompt(base: str, text: str, views: dict, bible: str = '')
         "  is absent is no entry: write the bare wall into the room-wide description.\n"
         f"- {SPOT_RULE}\n"
         f"- {SEAT_ROWS_RULE}\n"
+        f"- {RAKED_SEATING}\n"
         f"- {FUNCTIONAL_LAYOUT}\n"
         f"- {SERVICE_COUNTER}\n"
         "- Separate distinct visual masses into their own `object` entries so 3D sketches draw them: wall art/posters "

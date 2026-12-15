@@ -55,6 +55,14 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(len(issues), 1)
         self.assertIn('13 panel blocks but panel_count is 12', str(issues[0]))
 
+    def test_a_panel_cutting_in_time_ends_its_scene(self):  # Learning E02 EP5: 'CUT TO a later time', 'a year later'
+        s = scene(['— silence —'] * 3)
+        s['scene_instructions'] = (s['scene_instructions'].replace('ACTION: x', 'ACTION: Months later, Martin lies', 1)
+                                   .replace('P3 [dialogue_exchange | MS | Room]:\nACTION: x',
+                                            'P3 [revelation | MS | Room]:\nACTION: CUT TO a later time in a bay'))
+        issues = plan_lint.cut_issues(plan('', s))
+        self.assertEqual([(i.panel_index, 'CUT TO' in i.message) for i in issues], [(3, True)])  # P1 opens on its time
+
     def test_a_kept_question_without_its_answer_is_an_error(self):
         narrative = 'Женщина говорит: «Он, наверное, поставил машину?» Юноша говорит: «Да. „Кадиллак“». «кадиллак» стоит.'
         issues = plan_lint.coverage_issues(plan(narrative, scene(['Женщина: «Он, наверное, поставил машину?»'])))
@@ -246,7 +254,7 @@ class BeatTests(unittest.TestCase):
         squeezed = duel('Руслан: "Как тебе ночная Москва?"', 'Алиса: "Пойдём."')
         issues = plan_lint.beat_issues(squeezed, DUEL, episodes_count=3)
         self.assertIn('2 panels for 8 spoken and thought paragraphs', str(issues[0]))
-        self.assertIn('(configured: 3)', str(issues[0]))
+        self.assertIn('(episodes configured: 3)', str(issues[0]))
         self.assertEqual(len(issues), 1 + 6)
         self.assertIn('a VO condensing it to its point in 4–5 words', str(issues[1]))
 

@@ -662,21 +662,29 @@ def requested_cards(project: Project) -> dict[Path, dict]:
 
 def requested_keys(bible: dict, cards: dict[Path, dict], texts: dict[str, str], project: Project) -> dict[str, Path]:
     """The bible key each card asks for. A name the bible lacks enters it as an entity of origin 'screenplay' with the
-    plan's quote as its one ref, and the bible is saved: it stays the one source casting and later stages read."""
+    plan's quote as its one ref; one it has gains the asking chapter, so the chapter's next plan sees its ref (Learning
+    E02 re-requested every room under a new name). The bible is saved: it stays the one source casting and later
+    stages read."""
     keys, added = {}, False
+    chapters = {c['id'] for c in bible.get('chapters', [])}
     for path, card in cards.items():
+        chapter = card['chapter'] if card.get('chapter') in chapters else ''
         if e := bible['entities'].get(card.get('bible_key') or '') or find_entity(bible, card.get('name', '')):
             keys[e['key']] = path
+            if chapter and chapter not in e['chapters']:
+                e['chapters'], added = [*e['chapters'], chapter], True
             continue
         if card.get('type') not in ENTITY_TYPES or not card.get('name'):
             logger.error(f"  ❌ {path.name}: requested card needs a name and a type of {ENTITY_TYPES} — not cast")
             continue
-        key, chapter, quote = ref_key(card['name']), card.get('chapter', ''), card.get('source_quote', '')
-        period = next(iter(c['periods'] for c in bible.get('chapters', []) if c['id'] == chapter), [''])[:1] or ['']
+        key, quote = ref_key(card['name']), card.get('source_quote', '')
+        period = [card['period']] if card.get('period') else next(
+            iter(c['periods'] for c in bible.get('chapters', []) if c['id'] == chapter), [''])[:1] or ['']
         at = (texts.get(chapter) or '').find(quote) if quote else -1
         bible['entities'][key] = {
             'key': key, 'ref_name': card['name'], 'type': card['type'], 'aliases': [], 'origin': 'screenplay',
-            'role': f"requested by the screenplay ({', '.join(card.get('requested_by', []))})",
+            'role': '; '.join(filter(None, [card.get('description'), card.get('reason'),
+                                            f"requested by the screenplay ({', '.join(card.get('requested_by', []))})"])),
             'chapters': [chapter] if chapter else [], 'periods': period,
             'refs': [{'id': f"screenplay/{key}", 'key': key, 'chunk': '', 'chapter': chapter, 'period': period[0],
                       'kind': 'appearance', 'fact': quote, 'quote': quote, 'explicit': True, 'origin': 'screenplay',
@@ -684,7 +692,7 @@ def requested_keys(bible: dict, cards: dict[Path, dict], texts: dict[str, str], 
             'visual_desc': '', 'features': [], 'variants': [], 'conflicts': [], 'parts': 1, 'setting': ''}
         keys[key], added = path, True
         logger.info(f"  📝 {card['name']}: not in the bible — added from the screenplay's request")
-    if added:
+    if added:  # a new entity, or a known one in one more chapter
         atomic_write(project.bible_dir / 'story_bible.json', json.dumps(bible, ensure_ascii=False, indent=1))
         atomic_write(project.bible_dir / 'story_bible.md', render_markdown(bible))
     return keys

@@ -17,7 +17,7 @@ A mixed episode uses the type that covers most of its panels. Never use "standar
 
 A sequence that changes location becomes one scene per location, in order. Each scene carries its own `location` and `initial_disposition`.
 
-Panel count per scene (allowed: __PANEL_COUNT_OPTIONS__): 4 panels = a brief beat or a single exchange; 9 panels = standard sequence (default); 12 panels = a sustained engagement or dense dialogue.
+Panel count per scene (allowed: __PANEL_COUNT_OPTIONS__): one panel per beat the scene keeps (an action, a spoken line, a reaction), as many as it needs — a single exchange may take 2, a long conversation the most allowed. Never pad a scene to a round count. {{SCENE_GROWS}}
 
 **Silence is a valid choice.** Where the source has no speech and no stated thought, write "— silence —" in DIALOGUE SEED and assign NO voiceover. This overrides the instruction further below to give silent panels a mood voiceover.
 

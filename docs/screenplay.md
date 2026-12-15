@@ -52,13 +52,14 @@
   - Riders' scenes may cut outside to the vehicle as an `area`, with no one out there.
   - The bible makes open air or water an Outdoor place (`archivist._RULES` 5, 7).
 - **Detours** (`detour`: `flashback` | `foresight` | `vision`; older `flashback: true`, read by `utils.detour`):
-  - A detour is its own scene with `new_location` and 2–4 panels (`DETOUR_PANEL_COUNTS`), outside the 1–3 scene limit.
+  - A detour is its own scene with `new_location`, outside the 1–3 scene limit: a glimpse of 2–4 panels (`DETOUR_PANEL_COUNTS`) or a remembered scene of any style count.
   - A memory the source shows in images is a detour, one per event, its thought as voiceover; an event only named stays voiceover in the present scene.
   - Every scene names its place (`ledger.screenplay_issues`): an empty `location` or `environment.places` entry is an issue; a place without a card keeps its own name.
   - With a bible that lists detours (`bible['detours']`), a detour scene names one in `detour_id` and is set in its `where`; `ledger.screenplay_issues(..., detour_ids)` flags any other detour scene. An older bible: no check.
-  - The ledger and scene chaining skip it.
+  - Each detour is its own timeline (`utils.timeline`): its scenes chain and are ledger-checked against each other; the present resumes from its own last scene.
 - **`setting`** plus the detour kind becomes SCENE SETTING (`prompts.scene_setting`) in the screenplay passes, renders and grok-openrouter video prompts, replacing `AI_ERA_LOCK`.
-- A panel count with no grid layout is rendered panel by panel.
+- A panel count with no grid layout is rendered panel by panel. `format.panel_count_range` `[lo, hi]` allows any count in it (`utils.panel_counts`); without it, `panel_count_options`.
+- **`episodes.fit_scenes`** (plan and editor): `panel_count` follows the scene's P-blocks when allowed; a scene continuing the previous one in the same place, world and timeline, with no `time_skip`, is joined to it when the sum is allowed; a `new_location` in the same setting becomes `continuous`. A scene is a unit of place and time (`prompts.SCENE_GROWS`).
 - **Numbering**:
   - `scene_id` is global, 1..N in story order.
   - A changed scene count renumbers later scenes and renames their files.
@@ -77,7 +78,10 @@
   - Contract units, mentioned units (Russian inflections too) and units carried over from the previous scene outrank the chapter.
   - Checks still see every ref.
 - **Episodics** (`cast.story_scope`, `cast.story_block`): the chapter's bible entities with no ref, and the chapter's bible detours, go to the episode plan and the script editor. An episodic is background unless a detour scene features it.
-- **Casting requests** (`cast.requested_casting`, `screenplay._cast_gate`): a plan scene lists in `cast_requests` who and what it features with no ref; those, and every place with no ref, get a blank card in `ref_thriller/.requested/` (outside `ref_jsons`, so no stage loads it) and `screenplay` exits 3 after the checkpointed plan. A name the bible lacks keeps the plan's `source_quote` and `chapter`.
+- **Time cuts** (`plan_lint.cut_issues`): a panel after a scene's first whose ACTION cuts in time ('CUT TO', 'a year later') is a plan issue; the scene ends before it (`prompts.SCENE_GROWS`).
+- **Casting requests** (`cast.requested_casting`, `screenplay._cast_gate`): a plan scene lists in `cast_requests` who and what it features with no ref; those, and every place with no ref, get a blank card in `ref_thriller/.requested/` (outside `ref_jsons`, so no stage loads it) and `screenplay` exits 3 after the checkpointed plan. Every card names the bible chapter asking (`cast.chapter_of`, never the plan's numeric `chapter_id`); a name the bible lacks keeps the plan's `source_quote` and, from a detour scene, the detour's `period`. A place gets a type (`cast.place_type`): its `cast_requests` entry's, else `Vehicle` for `<X>-Exterior` (the card is `X`), `Outdoor` in an `area`, else `Room`. A request carries a one-line `description` (a person's role, sex and age; a place's kind and use) and the `reason` it is needed (named, or implied by the quote: `prompts.IMPLIED_PEOPLE`); a card the bible lacks keeps both, and casting puts them in its entity's `role`.
+- **Place names** (`episodes.canonical_places`, run with `canonical_people` and before the casting gate): a place no ref resolves takes a ref's Title-Kebab form (`archivist.ref_name`: "Martin and Daphne's Apartment" → `Martin-And-Daphnes-Apartment`) in locations, environments and `cast_requests` alike, so the card, its file and its views carry the name the scenes use; a resumed plan is rewritten once. A name a ref resolves is kept.
+- **Ledger seat ends** (`ledger._moved`): a person at another end of the same seat ("the end toward [anchor]") across panels or a continuous cut has moved; with anchors the ends are compared along the seat, so two anchors at one end are one end.
 - Place descriptions lose their empty-plate sentences (`cast.baseline`, `cast.EMPTY_PLATES`).
 - **Name rewriting**: code rewrites people, props, `references` and `location_references` to ref names; extras keep their names. Scene `location` stays free text.
 - **Implied people** (`prompts.IMPLIED_PEOPLE`, episode plan and Pass 1A): an act done with someone the text does not name shows them as a role-word extra (`visual_ref` ''), in `entry_state` and the panels of the act; a public place in use has its staff. Place views are rendered empty, so nobody else puts them there.

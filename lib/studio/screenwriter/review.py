@@ -6,11 +6,11 @@ import logging
 from concurrent.futures import ThreadPoolExecutor
 
 from lib.core.schemas import SCRIPT_CRITIQUE_SCHEMA
-from lib.core.utils import PANEL_COUNT_OPTIONS
+from lib.core.utils import panel_counts
 from lib.llm.base import BaseLLM
 from lib.studio import ledger
 from lib.studio.screenwriter import plan_lint
-from lib.studio.screenwriter.episodes import _clamp_panel_counts, canonical_people, detour_ids_of, episodes_brief
+from lib.studio.screenwriter.episodes import canonical_people, detour_ids_of, episodes_brief, fit_scenes
 
 logger = logging.getLogger(__name__)
 
@@ -49,7 +49,7 @@ def review(screenplay: dict, prompts: dict, config: dict, llm: BaseLLM, characte
         return screenplay, []
     brief, schema = episodes_brief(prompts, config, character_info, scope)
     detour_ids = detour_ids_of(scope)
-    options = config['format'].get('panel_count_options', PANEL_COUNT_OPTIONS)
+    options = panel_counts(config)
     item = copy.deepcopy(schema['properties']['episodes']['items'])  # the source passage is kept, not retyped
     item['properties'].pop('raw_narrative', None)
     item['required'] = [r for r in item.get('required', []) if r != 'raw_narrative']
@@ -78,7 +78,7 @@ def review(screenplay: dict, prompts: dict, config: dict, llm: BaseLLM, characte
             logger.warning(f"  ⚠️  Episode {draft['episode_id']}: the editor returned no episode, the draft stands")
             return draft
         got |= {'episode_id': draft['episode_id'], 'raw_narrative': draft.get('raw_narrative', '')}
-        got = canonical_people(_clamp_panel_counts({'episodes': [got]}, options), character_info or {})['episodes'][0]
+        got = canonical_people(fit_scenes({'episodes': [got]}, options), character_info or {})['episodes'][0]
         if added := plan_lint.added_lines(draft, got, source):
             logger.warning(f"  ⚠️  Episode {draft['episode_id']}: the rewrite invents {added}, the draft stands")
             return draft

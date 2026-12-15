@@ -1,14 +1,16 @@
 """Checks on the episode plan that code can see and a weak model gets wrong: a scene whose P-blocks are not its
 panel_count (the scene passes write exactly panel_count panels, so the rest is lost), a line the episode's
-rewritten_condensed_narrative keeps that no DIALOGUE SEED speaks, a seed cut off mid-sentence, and a source line or
+rewritten_condensed_narrative keeps that no DIALOGUE SEED speaks, a seed cut off mid-sentence, a time cut inside a
+scene, and a source line or
 thought no panel voices (a narrative squeezed to a summary passes every check against itself: `beat_issues`). The script editor
 must not add lines: `added_lines` finds one neither the draft nor the source has."""
 import math
 import re
 
+from lib.core.prompts import SCENE_GROWS
 from lib.studio.ledger import Issue
 
-_P_BLOCK = re.compile(r'^P(\d+) \[', re.M)
+P_BLOCK = re.compile(r'^P(\d+) \[', re.M)
 _SEED = re.compile(r'DIALOGUE SEED:([^\n]*)')
 _SENTENCE = re.compile(r'(?<=[.!?…])\s+')
 _DASH = re.compile(r'\s+[—–]\s+')
@@ -18,6 +20,10 @@ _VO_WORDS = 3  # a voiceover this long that opens a narrative line speaks it
 _WHOLE_BEFORE = re.compile(r'(котор\w*|и|а|но|which|who|whom|whose|that|and|but)\b')
 _NEAR, _NEAR_WORDS = 0.8, 6  # a long narrative sentence whose words the seeds keep this much is spoken
 _LISTED = 8  # missing lines named in one issue
+# a panel past a scene's first that jumps in time: 'CUT TO a later time in a separate bay', 'ECU a year later at the
+# desk' (Learning E02 EP5); the first panel may open on 'months later', the scene's own time
+_TIME_CUT = re.compile(r'\bCUT TO\b|\b(?:a|some) later (?:time|day|date)\b|'
+                       r'\b(?:hours|days|weeks|months|years|an hour|a day|a week|a month|a year) later\b', re.I)
 
 
 def norm(text: str) -> str:
@@ -96,7 +102,7 @@ def _seeds(scene: dict) -> list[tuple[int, str, bool]]:
     """(panel, line, voiceover) per spoken line of each panel's DIALOGUE SEED, quoted or after its speaker."""
     out = []
     for block in re.split(r'(?=^P\d+ \[)', scene.get('scene_instructions') or '', flags=re.M):
-        panel = int(m.group(1)) if (m := _P_BLOCK.match(block)) else 0
+        panel = int(m.group(1)) if (m := P_BLOCK.match(block)) else 0
         for seed in _SEED.findall(block):
             out += [(panel, line, bool(re.search(r'\bVO\b[^:]*:\s*$', before))) for before, line in _lines(seed)]
     return out
@@ -106,13 +112,27 @@ def count_issues(screenplay: dict) -> list[Issue]:
     issues = []
     for ep in screenplay.get('episodes') or []:
         for scene in ep.get('scenes') or []:
-            blocks = len(_P_BLOCK.findall(scene.get('scene_instructions') or ''))
+            blocks = len(P_BLOCK.findall(scene.get('scene_instructions') or ''))
             if blocks and blocks != scene.get('panel_count'):
                 issues.append(Issue(f"{ep.get('episode_id')}.{scene.get('scene_local_id')}", 'scene', '',
                                     f"scene_instructions has {blocks} panel blocks but panel_count is "
                                     f"{scene.get('panel_count')}: the scene is drawn with panel_count panels and the "
-                                    "rest is lost — write exactly panel_count blocks, or take a larger panel_count "
-                                    "option, or split the scene"))
+                                    "rest is lost — write exactly panel_count blocks. " + SCENE_GROWS))
+    return issues
+
+
+def cut_issues(screenplay: dict) -> list[Issue]:
+    """A panel after a scene's first whose ACTION cuts to another time: the scene has to end there."""
+    issues = []
+    for ep in screenplay.get('episodes') or []:
+        for scene in ep.get('scenes') or []:
+            for block in re.split(r'(?=^P\d+ \[)', scene.get('scene_instructions') or '', flags=re.M):
+                m = P_BLOCK.match(block)
+                action = re.search(r'ACTION:([^\n]*)', block)
+                if m and int(m[1]) > 1 and action and (cut := _TIME_CUT.search(action[1])):
+                    issues.append(Issue(f"{ep.get('episode_id')}.{scene.get('scene_local_id')}", int(m[1]), '',
+                                        f"cuts in time ('{cut[0]}'): end the scene before this panel and open a new "
+                                        "scene with it. " + SCENE_GROWS))
     return issues
 
 
@@ -271,16 +291,16 @@ def _beat_issue(paras: list[str], i: int, kind: str) -> Issue:
 def beat_issues(screenplay: dict, source: str, episodes_count: int | None = None) -> list[Issue]:
     """Up to where the plan gets (the rest is a continuation's), the spoken and thought paragraphs no seed voices,
     one issue each, when fewer than _KEEP of them are voiced: a condensed narrative squeezed to a summary loses the
-    story while every check against it passes. Too few panels for them is an issue of its own: take more scenes."""
+    story while every check against it passes. Too few panels for them is an issue of its own: grow the scenes."""
     found, lost = _lost(screenplay, source)
     if not lost:
         return []
     need = math.ceil(len(found) * _KEEP)
     panels = sum(s.get('panel_count') or 0 for e in screenplay.get('episodes') or [] for s in e.get('scenes') or [])
     budget = [Issue('*', 'plan', '', f"{panels} panels for {len(found)} spoken and thought paragraphs of the text: "
-                                     f"voice at least {need} of them — add scenes (up to 3 per episode) and "
-                                     f"episodes{f' (configured: {episodes_count})' if episodes_count else ''}; "
-                                     "never squeeze the text into fewer panels")] if panels < need else []
+                                     f"voice at least {need} of them, never squeezing the text into fewer panels"
+                                     f"{f' (episodes configured: {episodes_count})' if episodes_count else ''}. "
+                                     + SCENE_GROWS)] if panels < need else []
     paras = _paras(source)
     return budget + [_beat_issue(paras, i, kind) for i, kind in lost]
 
@@ -307,8 +327,9 @@ def last_told(screenplay: dict, source: str) -> str:
 
 
 def form_issues(screenplay: dict | None, source: str) -> list[Issue]:
-    """What a plan gets wrong in the panels it has: P-blocks, unspoken kept lines, cut seeds."""
-    return count_issues(screenplay or {}) + coverage_issues(screenplay or {}) + fragment_issues(screenplay or {}, source)
+    """What a plan gets wrong in the panels it has: P-blocks, time cuts in a scene, unspoken kept lines, cut seeds."""
+    return (count_issues(screenplay or {}) + cut_issues(screenplay or {}) + coverage_issues(screenplay or {})
+            + fragment_issues(screenplay or {}, source))
 
 
 def plan_issues(screenplay: dict | None, source: str, episodes_count: int | None = None) -> list[Issue]:

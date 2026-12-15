@@ -67,7 +67,7 @@ docker compose up webserver                  # viewer: http://localhost:5005/web
 - **3D sketch**: a flat-colour render of the anchors from a camera. It fixes geometry; materials come from the truth images.
 - **Story bible**: `story_bible/story_bible.json`, every entity with facts and looks per story period. Refs cast from it carry `bible_hash`.
 - **Complex**: a building or vessel grouping several places, with one shared `design` and a style anchor.
-- **Panel**: one shot. Panels per scene come from the style's `panel_count_options`.
+- **Panel**: one shot. Panels per scene come from the style's `panel_count_range` (any count, panel-by-panel styles) or `panel_count_options` (grid layouts).
 - **Blocking**: who stands where and the camera, computed in code. The screenplay never writes coordinates, lens or view.
 - **Ledger** (`ledger.py`): tracks each character's place, seat and wardrobe across panels and flags unexplained changes.
 - **Lost and found** (`lost_found.py`): a prop with a ref left lying at an anchor, or a body, stays at its place in later panels until picked up; `positions` writes `ref_thriller/.lost_and_found/<Place>.json`, renders inject it.
@@ -90,11 +90,14 @@ A rule that the render, critique and QA prompts must all agree on is one constan
 | `prompts.POSTURE_CLASSES` | a posture is a base class (a runner is standing) |
 | `prompts.JUST_BEFORE` / `JUST_BEFORE_QA` | `visual_start` is the moment before the motion (the fist raised, not the punch landed); Pass 3 performs it; QA accepts the anticipation pose |
 | `prompts.DIALOGUE_ADAPTATION` | drop a minor beat whole, keep each kept line whole, never a fragment; a speech over the word cap splits at sentence ends over panels, only a single over-cap sentence is condensed; a question keeps its answer; a reveal's line is never minor; speech the source reports may be staged as the line it reports (`plan_lint.reported`) |
-| `prompts.NARRATIVE_KEPT` | the condensed narrative is the passage tightened, never a summary; a thought that drives the story is a beat, kept and voiced by a 4–5 word VO; too few panels means more scenes, not less text (`plan_lint.beat_issues`) |
+| `prompts.NARRATIVE_KEPT` | the condensed narrative is the passage tightened, never a summary; a thought that drives the story is a beat, kept and voiced by a 4–5 word VO; too few panels is never less text (`plan_lint.beat_issues`) |
+| `prompts.SCENE_GROWS` | a scene is one place in one continuous time: more beats raise its panel_count; a new scene only at a cut of place or time (`episodes.fit_scenes`) |
 | `prompts.FULL_TEXT` | said after the chapter text: the plan covers it to its last line, which it quotes; a plan that stops short is asked for the rest (`plan_lint.uncovered`) |
 | `prompts.IMPLIED_PEOPLE` | an act done with an unnamed someone (buying, being served) shows them as a role-word extra; a public place in use has its staff |
 | `prompts.SECRET_KEPT` | what a reveal shows on a body stays hidden in every earlier panel of its bearer, across episodes |
 | `prompts.CAR_SEATED` | car seat posture: body square, only the head turns |
+| `prompts.RAKED_SEATING` | rows rise ~0.5 m in a lecture theatre, entrance at the top, ceiling ~3 m over the top row (casting, vocabulary, `PLAN_RULES`; `room_geometry.resolve_room_height_m`) |
+| `prompts.NEAR_SIDE` | beside someone states whose left or right; the near arm goes around the other's back (Pass 1A, `room_blocking.side_line`, `seating.hand_issues`) |
 | `prompts.REVEAL_REACTION` | a revelation is followed by the face that recognises it |
 | `prompts.MINOR_VIOLENCE` | a child struck is staged around the blow (threat, reaction, aftermath), never the blow landing nor a held wide shot |
 | `blocking.BLOCKING_OVERRIDES` | the blocking block wins over any lens, shot-size or side wording |

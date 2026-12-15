@@ -463,7 +463,7 @@ class CameraTests(unittest.TestCase):
     def test_close_up_camera_never_inside_a_lying_body(self):
         b = panel_blocking(panel(actor('Alisa', 'lying on the [guest-bed]'), scale='CU'), None, REFS.get)
         pose, (x, y, z) = b.poses['Alisa'], b.camera.position
-        self.assertTrue(_inside_body((x, y, 0.35), pose, ANCHORS['room_m']))  # at head height: the old bug
+        self.assertEqual(round(pose.body_deg) % 360, 0)  # head by the headboard: the bed faces (its foot) 180
         self.assertFalse(_inside_body((x, y, z), pose, ANCHORS['room_m']))
 
     def test_refs_follow_the_framing(self):
@@ -777,7 +777,8 @@ class OutdoorSketchTests(unittest.TestCase):
         cam = SimpleNamespace(position=(4.0, 1.0, 1.6), target=(4.0, 6.0, 1.6), hfov=60)
         for suffix in [*_OUTDOOR_VIEW_SUFFIXES, 'View-From-Entrance']:
             b = SimpleNamespace(anchors={'room_m': [8, 8]}, camera=cam, aspect=(9, 16), poses={}, room_m=[8, 8],
-                                location='Street', suffix=suffix, cut_back=False, roll=0.0, cast=(), view_aspect=0.0, carried=())
+                                location='Street', suffix=suffix, cut_back=False, roll=0.0, cast=(), view_aspect=0.0, carried=(),
+                                audience=())
             self.assertEqual(sketch_spec(b)['outdoor'], suffix in _OUTDOOR_VIEW_SUFFIXES, suffix)
 
 

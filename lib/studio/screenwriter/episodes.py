@@ -4,13 +4,15 @@ import json
 import logging
 import re
 
-from lib.core.prompts import FULL_TEXT, TARGET_LANGUAGE
+from lib.core.prompts import FULL_TEXT, SCENE_GROWS, TARGET_LANGUAGE
 from lib.core.schemas import (
     SCREENPLAY_SCHEMA,
 )
-from lib.core.utils import DETOUR_PANEL_COUNTS, PANEL_COUNT_OPTIONS, detour
+from lib.core.utils import DETOUR_PANEL_COUNTS, detour, panel_counts, panel_counts_text, timeline
 from lib.llm.base import BaseLLM
 from lib.studio import ledger
+from lib.studio.archivist import ref_name
+from lib.studio.ledger import area_of
 from lib.studio.screenwriter import cast, plan_lint
 
 logger = logging.getLogger(__name__)
@@ -47,7 +49,9 @@ DETOUR_RULE = (
     "place where it happens (from the references below; '' when none fits: a place with no reference is still a "
     "detour, never voiceover over a present face); setting = its world when it differs from "
     "the book's (era or year, place, technology, dress, rules of reality), else ''; transition_in \"new_location\"; "
-    f"panel_count one of {', '.join(map(str, DETOUR_PANEL_COUNTS))}; everyone in their look of that time (a younger, "
+    f"panel_count as its beats need: {', '.join(map(str, DETOUR_PANEL_COUNTS))} for a glimpse, a remembered scene as "
+    "many as any scene; consecutive scenes of one detour continue each other like present scenes; everyone in their "
+    "look of that time (a younger, "
     "older or other variation when one is listed). Detour scenes do not count toward the episode's scene limit. The "
     "present scene after a detour continues from the last present scene before it: its transition_in and entry_state "
     "follow that scene, not the detour. An event the source shows in images (people, a place, what happens there) is a "
@@ -216,11 +220,30 @@ def _scope_refs_to_scene(character_info: dict, scene_text: str) -> dict:
 # ---------------------------------------------------------------------------
 # Episode-level screenplay — verbatim from 01_cinematic_preroll.py:529-592
 # ---------------------------------------------------------------------------
+def canonical_places(screenplay: dict | None, refs: dict) -> dict | None:
+    """Each place the plan names and no ref resolves, in a ref's Title-Kebab form (archivist.ref_name) in the scenes'
+    locations, environments and cast_requests alike: its card, file and views are named from it. A name a ref
+    resolves stays as written."""
+    def kebab(name: str) -> str:
+        return name if not name or cast.resolve(name, refs) or cast.resolve(area_of(name), refs) else ref_name(name)
+
+    for ep in (screenplay or {}).get('episodes') or []:
+        for scene in ep.get('scenes') or []:
+            if scene.get('location'):
+                scene['location'] = kebab(scene['location'])
+            if env := scene.get('environment'):
+                env['places'] = [kebab(p) for p in env.get('places') or []]
+            for req in scene.get('cast_requests') or []:
+                if req.get('type') not in ('Character', 'Object'):
+                    req['name'] = kebab(req.get('name') or '')
+    return screenplay
+
+
 def canonical_people(screenplay: dict | None, refs: dict) -> dict | None:
     """The screenplay's characters, pov_character and scene contracts named by base ref, as the scene passes
     expect; extras keep their names. A contract visual_ref that is another person's look becomes the character's
-    base ref."""
-    if not screenplay:
+    base ref. Its places too (canonical_places)."""
+    if not canonical_places(screenplay, refs):
         return screenplay
     def who(name: str) -> str:
         return cast.person(name, refs) or name
@@ -248,7 +271,7 @@ def episodes_brief(prompts: dict, config: dict, character_info: dict = None, sco
     transitions_enabled = transitions_cfg.get('enabled', True)
     gap_threshold = transitions_cfg.get('gap_threshold', '4h')
     transition_style = transitions_cfg.get('style', 'visual_rhyme')
-    panel_count_options = config['format'].get('panel_count_options', PANEL_COUNT_OPTIONS)
+    panel_count_options = panel_counts(config)
 
     transitions_instruction = (
         f'7. TRANSITION EPISODES (episode_type: "transition"): When a significant time gap (>{gap_threshold}) exists between chapters, insert one Transition episode BEFORE the next episode. Transitions bridge the gap using {transition_style} technique — parallel environmental shots from each character\'s space during the time gap (e.g. both characters\' environments at dawn, rain on two different windows). Rules: no dialogue, no voiceover, no character close-ups, panel_type "narrative", panel durations 2–3s. pov_character: "". Transition episodes use 4–6 panels (brief atmospheric bridge).'
@@ -262,8 +285,10 @@ def episodes_brief(prompts: dict, config: dict, character_info: dict = None, sco
     )
     schema = copy.deepcopy(SCREENPLAY_SCHEMA)
     panel_count_field = schema['properties']['episodes']['items']['properties']['scenes']['items']['properties']['panel_count']
-    panel_count_field['description'] = panel_count_field['description'].replace(
-        ', '.join(map(str, PANEL_COUNT_OPTIONS)), ', '.join(map(str, panel_count_options)))
+    panel_count_field['description'] = (
+        f"Number of panels for this scene: {panel_counts_text(config)}. One panel per beat it keeps (an action, a "
+        f"spoken line, a reaction), never padded. {SCENE_GROWS} "
+        f"A detour scene: {', '.join(map(str, DETOUR_PANEL_COUNTS))} for a glimpse, else as any scene.")
     ep_required = schema['properties']['episodes']['items']['required']
     for field in ('chapter_id', 'episode_type', 'pov_character'):
         if field in ep_required:
@@ -282,7 +307,7 @@ def episodes_brief(prompts: dict, config: dict, character_info: dict = None, sco
     episodes_rules = (
         episodes_rules
         .replace('__EPISODES_COUNT__', str(episodes_count))
-        .replace('__PANEL_COUNT_OPTIONS__', str(panel_count_options))
+        .replace('__PANEL_COUNT_OPTIONS__', panel_counts_text(config))
         .replace('__ARC_DURATION__', arc_duration)
         .replace('__DUEL_INSTRUCTION__', duel_instruction)
     )
@@ -317,7 +342,7 @@ def analyze_episodes_master(text: str, prompts: dict, config: dict, llm: BaseLLM
     """The episode plan, retried once on its continuity and script errors; a plan that stops before the end of the
     text (`plan_lint.uncovered`) is asked for the rest, up to CONTINUATIONS times, and the episodes appended."""
     logger.info("\n🎥 MASTER SCREENWRITER: Preparing screenplay...")
-    panel_count_options = config['format'].get('panel_count_options', PANEL_COUNT_OPTIONS)
+    panel_count_options = panel_counts(config)
     brief, schema = episodes_brief(prompts, config, character_info, scope)
     detour_ids = detour_ids_of(scope)
     episodes_count = config.get('episodes_count')
@@ -325,7 +350,7 @@ def analyze_episodes_master(text: str, prompts: dict, config: dict, llm: BaseLLM
     def plan(story: str, note: str = '') -> dict | None:
         prompt = (f"{brief}{note}Respond in specified JSON format.\n\nTEXT TO ADAPT:\n<STORY>{story}</STORY>\n\n"
                   + FULL_TEXT.format(last=plan_lint.last_line(story)))
-        screenplay = canonical_people(_clamp_panel_counts(llm.make_json(prompt, schema), panel_count_options),
+        screenplay = canonical_people(fit_scenes(llm.make_json(prompt, schema), panel_count_options),
                                       character_info or {})
         issues = ledger.screenplay_issues(screenplay or {}, character_info, detour_ids)
         script = plan_lint.plan_issues(screenplay, story, episodes_count)
@@ -337,7 +362,7 @@ def analyze_episodes_master(text: str, prompts: dict, config: dict, llm: BaseLLM
             logger.warning(f"  ⚠️  Script: {issue}")
         blocks = '\n\n'.join(filter(None, (issues and ledger.issues_block(issues), plan_lint.block(script))))
         retry = llm.make_json(f"{prompt}\n\n{blocks}", schema)
-        retry = retry and canonical_people(_clamp_panel_counts(retry, panel_count_options), character_info or {})
+        retry = retry and canonical_people(fit_scenes(retry, panel_count_options), character_info or {})
 
         def other(sp: dict | None) -> int:
             return len(ledger.screenplay_issues(sp or {}, character_info, detour_ids)) + len(plan_lint.form_issues(sp, story))
@@ -380,16 +405,68 @@ def detour_ids_of(scope: dict | None) -> set[str] | None:
     return None if detours is None else {d['id'] for d in detours}
 
 
-def _clamp_panel_counts(screenplay: dict, panel_count_options: list[int]) -> dict:
-    """The grid renderer has layouts only for the style's panel counts; a detour is a short insert."""
-    for episode in screenplay.get('episodes', []):
-        for scene in episode.get('scenes', []):
-            count = scene.get('panel_count')
-            options = DETOUR_PANEL_COUNTS if detour(scene) else panel_count_options
-            if count is not None and count not in options:
-                scene['panel_count'] = min(options, key=lambda option: (abs(option - count), -option))
-                logger.warning(f"  ⚠️  Episode {episode.get('episode_id')} scene {scene.get('scene_local_id')}: "
-                               f"panel_count {count} not in {options} → {scene['panel_count']}")
+def _clamp(scene: dict, counts: list[int], where: str) -> None:
+    """panel_count: its P-blocks' count when allowed (an editor that adds a panel block forgets the count), else the
+    nearest allowed count (a grid style has layouts only for its own). A detour may also be a short insert; a long
+    one (Learning: most of the chapter a flashback) is a scene like any other, never cut to an insert's count."""
+    options = sorted({*DETOUR_PANEL_COUNTS, *counts}) if detour(scene) else counts
+    blocks = len(plan_lint.P_BLOCK.findall(scene.get('scene_instructions') or ''))
+    count = blocks if blocks in options else scene.get('panel_count')
+    if count is not None and count not in options:
+        count = min(options, key=lambda option: (abs(option - count), -option))
+        logger.warning(f"  ⚠️  {where}: panel_count {scene.get('panel_count')} not in {options} → {count}")
+    if count is not None:
+        scene['panel_count'] = count
+
+
+def _setting(scene: dict) -> tuple:
+    """What makes two scenes one: place, places, world and time (the present, or one detour)."""
+    return (scene.get('location'), tuple((scene.get('environment') or {}).get('places') or ()),
+            scene.get('setting') or '', timeline(scene))
+
+
+_P_REF = re.compile(r'\bP(\d+)\b')
+
+
+def _joined(a: dict, b: dict, counts: list[int]) -> dict | None:
+    """b continues a — same setting, no time cut — as one scene of their panels together, when that count is allowed:
+    b's P-blocks renumbered after a's, its header (opening disposition, sonic arc of its own panels) dropped."""
+    n, m = a.get('panel_count') or 0, b.get('panel_count') or 0
+    text = b.get('scene_instructions') or ''
+    first = plan_lint.P_BLOCK.search(text)
+    if (b.get('transition_in') == 'time_skip' or _setting(a) != _setting(b) or n + m not in counts
+            or not first or len(plan_lint.P_BLOCK.findall(a.get('scene_instructions') or '')) != n):
+        return None
+    tail = _P_REF.sub(lambda r: f"P{int(r[1]) + n}", text[first.start():])
+    requests = {json.dumps(r, sort_keys=True): r for r in [*(a.get('cast_requests') or []),
+                                                           *(b.get('cast_requests') or [])]}
+    return {**a, 'panel_count': n + m, 'scene_instructions': f"{(a.get('scene_instructions') or '').rstrip()}\n{tail}",
+            'exit_state': b.get('exit_state', a.get('exit_state')), 'cast_requests': list(requests.values())}
+
+
+def fit_scenes(screenplay: dict | None, counts: list[int]) -> dict | None:
+    """Each scene's panel_count fitted (`_clamp`); a scene that continues the one before it in the same setting
+    joined to it (`_joined`); a new_location that stays where it was is continuous (else the ledger skips the cut).
+    A scene is a unit of place and time, not of length (`prompts.SCENE_GROWS`)."""
+    for episode in (screenplay or {}).get('episodes') or []:
+        where = f"Episode {episode.get('episode_id')}"
+        scenes: list[dict] = []
+        for scene in episode.get('scenes') or []:
+            _clamp(scene, counts, f"{where} scene {scene.get('scene_local_id')}")
+            prev = scenes[-1] if scenes else None
+            if prev and (joined := _joined(prev, scene, counts)):
+                logger.info(f"  🔗 {where}: scene {scene.get('scene_local_id')} continues scene "
+                            f"{prev.get('scene_local_id')} at {prev.get('location')}: one scene of "
+                            f"{joined['panel_count']} panels")
+                scenes[-1] = joined
+                continue
+            if prev and scene.get('transition_in') == 'new_location' and _setting(prev) == _setting(scene):
+                logger.warning(f"  ⚠️  {where} scene {scene.get('scene_local_id')}: new_location at the same "
+                               f"{scene.get('location')} → continuous")
+                scene['transition_in'] = 'continuous'
+            scenes.append(scene)
+        if 'scenes' in episode:
+            episode['scenes'] = [{**s, 'scene_local_id': i} for i, s in enumerate(scenes, 1)]
     return screenplay
 
 
@@ -464,14 +541,14 @@ def state_changes(rules: str) -> str:
     return m[1].strip() if m else ''
 
 
-def _extract_episode_exit(scenes_data: dict) -> dict | None:
+def _extract_episode_exit(scenes_data: dict, line: str = '') -> dict | None:
     """
     Extract exit context from the last panel of the last scene of an episode data dict.
     Returns {'visual_end': str, 'state': dict | None} or None if no panels found.
     visual_end → injected into Pass 1 (visual continuity anchor).
     state      → injected into Pass 1A (structural state bootstrap: actor positions, poses, props).
     """
-    scenes = [s for s in scenes_data.get('scenes', []) if not detour(s)]  # the present resumes after a detour
+    scenes = [s for s in scenes_data.get('scenes', []) if timeline(s) == line]  # the present resumes after a detour
     if not scenes:
         return None
     last_panel = max(

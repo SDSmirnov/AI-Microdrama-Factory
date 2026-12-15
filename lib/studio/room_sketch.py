@@ -17,9 +17,11 @@ from lib.studio.render3d.shapes import blocks_lens, lens_blockers, room_scenes
 from lib.studio.artist import _ROOM_VIEWS, _VIEW_CAMERA, _view_aspect_ratio, _view_rig
 from lib.studio.artist.view_geometry import CLEAR_M, CUT_STATIONS, CUT_STRADDLE_M, rooftop_rig, view_camera, view_inset_m
 from lib.studio.artist.view_catalog import _OUTDOOR_VIEW_SUFFIXES, _STREET_VIEW_SUFFIXES, outdoor_views, rooftop
-from lib.studio.room_geometry import (CAMERA_HEIGHT_M, STEP_REACH_M, WALL_INSET_M, entrance_floor_m, flight_base_m, flight_facing,
-                                     on_level, rebased, resolve_room_height_m, room_eye_m, station_mass, underfoot_m)
+from lib.studio.room_geometry import (CAMERA_HEIGHT_M, LEVEL_M, STEP_REACH_M, WALL_INSET_M, entrance_floor_m, flight_base_m,
+                                     flight_facing, on_level, rake_rail_m, raked_floor_m, rebased, resolve_room_height_m, room_eye_m,
+                                     station_mass, stepped_by_rake, underfoot_m)
 from lib.studio.room_models import (
+    tiers,
     CATEGORY_HEX,
     DEFAULT_FOOTPRINT_M,
     DEFAULT_HEIGHT_M,
@@ -240,7 +242,7 @@ def build_sketch_spec(anchor_points: dict, view_names: list[str], config: dict,
         width_x = _fraction(obj.get('width_x'))
         depth_y = _fraction(obj.get('depth_y'))
         category = classify_object(obj)
-        if category == SKIP_CATEGORY:
+        if category == SKIP_CATEGORY or stepped_by_rake(obj, anchor_points, (width_m, depth_m)):
             continue
         ground = level and obj.get('level') == 'ground'
         floor_anchors = on_level(anchor_points, obj.get('level') or 'station') if level else anchor_points
@@ -249,6 +251,8 @@ def build_sketch_spec(anchor_points: dict, view_names: list[str], config: dict,
         has_explicit_h = isinstance(explicit_h, (int, float)) and explicit_h > 0
         height_m = (float(explicit_h) if has_explicit_h
                     else kw_height or DEFAULT_HEIGHT_M[category])
+        rows, rise = tiers(obj)  # a raked block: its top row's step plus a seat
+        height_m += (rows - 1) * rise if rows else 0.0
 
         # Roof spans, ceiling panels and skylights sit in the top 15% of the
         # room. Their wall-sized default height would render as a thick slab
@@ -263,8 +267,8 @@ def build_sketch_spec(anchor_points: dict, view_names: list[str], config: dict,
             _is_full_height_wall(obj, category)
             or outdoor and is_facade(obj))
         local_footprint = False
-        custom_shape = (obj.get('custom_shape') if isinstance(obj.get('custom_shape'), dict)
-                        and obj['custom_shape'].get('operations') else None)
+        custom_shape = (obj.get('custom_shape') if isinstance(obj.get('custom_shape'), dict)  # rows are drawn
+                        and obj['custom_shape'].get('operations') and not rows else None)  # from tiers, not the model
         placement = obj.get('placement')
         on_floor = (
             placement == 'floor'
@@ -280,7 +284,7 @@ def build_sketch_spec(anchor_points: dict, view_names: list[str], config: dict,
             size_z = room_h
             center_z = room_h / 2
         elif on_floor:
-            if category in _GROUNDED:
+            if category in _GROUNDED or rows:
                 base = 0.0
             elif walkable_floor_m(obj) is not None:  # a flight from a landing starts on it
                 base = flight_base_m(obj, floor_anchors, (width_m, depth_m))
@@ -373,7 +377,7 @@ def build_sketch_spec(anchor_points: dict, view_names: list[str], config: dict,
                 reach = min(max(span, thickness) / 2, width_m / 2, depth_m / 2)
                 center_x = min(max(center_x, reach), width_m - reach)
                 center_y = min(max(center_y, reach), depth_m - reach)
-        elif (category in FACING_ALIGNED or (custom_shape and category != 'door')) and isinstance(facing, (int, float)) and facing >= 0:
+        elif (category in FACING_ALIGNED or rows or (custom_shape and category != 'door')) and isinstance(facing, (int, float)) and facing >= 0:
             # Directional models (stairs, benches, fences, animals) turn by facing_degrees_y; width_x/depth_y are
             # world extents, so a model turned sideways takes them swapped. Keep the footprint inside the room.
             local_footprint = True
@@ -433,8 +437,10 @@ def build_sketch_spec(anchor_points: dict, view_names: list[str], config: dict,
                 **({'armless': True} if category == 'chair' and is_armless(obj) else {}),
                 **({'backless': True} if is_backless(obj) else {}),
                 **({'enclosed': True} if category == 'table' and is_enclosed_desk(obj) else {}),
+                **({'tiers': [rows, rise]} if rows else {}),
             })
 
+    objects += _rakes(anchor_points, (width_m, depth_m))
     views = []
     facades = {o.get('id') for o in anchor_points.get('objects', [])
                if outdoor and is_facade(o)}
@@ -457,6 +463,8 @@ def build_sketch_spec(anchor_points: dict, view_names: list[str], config: dict,
             inset = (fdx > 0) * cx * width_m + (fdx < 0) * (1 - cx) * width_m + (fdy > 0) * cy * depth_m + (fdy < 0) * (1 - cy) * depth_m
         hfov, back = _view_rig(suffix, (width_m, depth_m), room_h)
         *position, eye = view_lens_m(suffix, anchor_points, room_h, outdoor)
+        if suffix == 'View-From-Entrance' and rake_rail_m(anchor_points) is not None:
+            back = _RAIL_CUT_M  # the lens stands at the rail inside the room: the cut just ahead of it
         pixel_w, pixel_h = _pixel_size(
             _view_aspect_ratio(suffix, (width_m, depth_m), config, room_h)
         )
@@ -465,7 +473,8 @@ def build_sketch_spec(anchor_points: dict, view_names: list[str], config: dict,
             'name': name,
             'suffix': suffix,
             'position_m': [*position, eye],
-            **({'target_m': _look_down(position, (fdx, fdy), eye, depth_m - position[1], hfov, pixel_w / pixel_h)}
+            **({'target_m': aim} if (aim := across_rake(anchor_points, position, (fdx, fdy), eye)) else
+               {'target_m': _look_down(position, (fdx, fdy), eye, depth_m - position[1], hfov, pixel_w / pixel_h)}
                if sill else {}),
             **((_cut(objects, position, (fdx, fdy), cut := _edge_cut(objects, facades, position, (fdx, fdy)), inset=cut)
                 if suffix in _OUTDOOR_VIEW_SUFFIXES else _cut(objects, position, (fdx, fdy), back, inset=inset,
@@ -486,6 +495,35 @@ def build_sketch_spec(anchor_points: dict, view_names: list[str], config: dict,
     }
 
 
+def _rakes(anchors: dict, room_m) -> list[dict]:
+    """The stepped floor under each raked block (room_geometry.rake_floor_m): its rows across the room's width and the
+    landing behind its top row to the wall, one per rake however many blocks share it."""
+    w, d = room_m
+    out, seen = [], set()
+    for o in anchors.get('objects', []):
+        rows, rise = tiers(o)
+        deg = o.get('facing_degrees_y')
+        if not rise or not isinstance(deg, (int, float)) or deg < 0:
+            continue
+        deg = round(deg / 90) % 4 * 90.0
+        fx, fy = round(math.sin(math.radians(deg))), round(-math.cos(math.radians(deg)))
+        bx, by = float(o.get('x', 0.5)) * w, float(o.get('y', 0.5)) * d
+        depth = abs(fx) * float(o.get('width_x') or 0) * w + abs(fy) * float(o.get('depth_y') or 0) * d
+        behind = (fx > 0) * bx + (fx < 0) * (w - bx) + (fy > 0) * by + (fy < 0) * (d - by)  # to the wall at its back
+        length = depth / 2 + behind
+        front = (bx + fx * depth / 2, by + fy * depth / 2)
+        if (key := (deg, round(front[0] * abs(fx) + front[1] * abs(fy), 1))) in seen or not depth:
+            continue
+        seen.add(key)
+        across = d if fx else w
+        cx, cy = (front[0] - fx * length / 2, d / 2) if fx else (w / 2, front[1] - fy * length / 2)
+        top = (rows - 1) * rise
+        out.append({'id': f"{o.get('id')}-rake", 'category': 'rake', 'color': srgb_hex_to_linear(CATEGORY_HEX['platform']),
+                    'center_m': [cx, cy, top / 2], 'size_m': [across, length, top], 'yaw_degrees': deg, 'hinge_sign': 0,
+                    'tiers': [rows, rise], 'tread_m': depth / rows})
+    return out
+
+
 def view_lens_m(suffix: str, anchor_points: dict, room_h: float, outdoor: bool = False) -> tuple[float, float, float]:
     """Where a location view's sketch camera stands, in metres: a wall view or a Center/By-* station `back` behind
     its cut (outside the room when set back past a wall), the others at their canonical spot; at mid-wall height indoors, eye level outdoors,
@@ -498,9 +536,29 @@ def view_lens_m(suffix: str, anchor_points: dict, room_h: float, outdoor: bool =
     x, y = cx * width_m + fdx * step, cy * depth_m + fdy * step
     if back == 0:
         x, y = min(width_m - 0.05, max(0.05, x)), min(depth_m - 0.05, max(0.05, y))
+    if suffix == 'View-From-Entrance' and (rail := rake_rail_m(anchor_points)) is not None:
+        y = max(y, rail)  # at the top of a rake, at the landing's rail
     eye = ((CAMERA_HEIGHT_M if outdoor or suffix in _OUTDOOR_VIEW_SUFFIXES else room_eye_m(room_h))
-           + (entrance_floor_m(anchor_points) if suffix == 'View-From-Entrance' else 0.0))
+           + (entrance_floor_m(anchor_points) if suffix == 'View-From-Entrance' else raked_floor_m(anchor_points, x, y)))
     return x, y, eye
+
+
+_RAIL_CUT_M = 0.3
+_AIM_HEAD_M = 1.5  # over the floor at a rake's far end: the lecturer's head on the stage, the last row's heads
+
+
+def across_rake(anchors: dict, position, forward, eye: float) -> list[float] | None:
+    """Target of a view across a raked hall: head height over the floor at the far end of its look (down from the
+    entrance landing at the stage and board, up from the stage at the last row); None in a hall with no rake or
+    when that is level with the lens."""
+    if not any(tiers(o)[1] for o in anchors.get('objects', [])):
+        return None
+    w, d = map(float, anchors['room_m'][:2])
+    run = min(((w if forward[0] > 0 else 0.0) - position[0]) / forward[0] if forward[0] else math.inf,
+              ((d if forward[1] > 0 else 0.0) - position[1]) / forward[1] if forward[1] else math.inf) - 0.5
+    far = position[0] + forward[0] * run, position[1] + forward[1] * run
+    head = underfoot_m(*far, anchors, (w, d)) + _AIM_HEAD_M
+    return [*far, head] if abs(head - eye) > LEVEL_M else None
 
 
 def _look_down(position, forward, eye: float, run: float, hfov: float, aspect: float) -> list[float]:

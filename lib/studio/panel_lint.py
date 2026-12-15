@@ -5,6 +5,7 @@ from collections.abc import Callable
 from lib.core.prompts import AGENTS, CAR_SEATED, DIALOGUE_WORDS, captions_on, dialogue_words, video_max_seconds
 from lib.animation.prompt_builder import acts_in, clean_motion, in_end_frame
 from lib.core.utils import speaker_lines
+from lib.studio import seating
 from lib.studio.ledger import Issue, area_of, environment_kind, scene_places
 
 VOICE_CHARS_PER_SEC = 24  # screenplay.md VOICE BUDGET
@@ -162,10 +163,13 @@ def agent_prop_issues(p1a: dict | None, scene_id, vehicle: Callable[[str], bool]
 
 def state_issues(p1a: dict | None, scene_id) -> list[Issue]:
     """Pass 1A: a parallel_action that moves or changes posture where neither its own nor the panel's motion_action
-    (naming it) moves that entity, or an actor's that is still or only looks; a seated car occupant's pose or motion twisting their body (CAR_SEATED)."""
+    (naming it) moves that entity, or an actor's that is still or only looks; a seated car occupant's pose or motion twisting their body (CAR_SEATED);
+    someone beside or touching another with no side, or with the far hand (NEAR_SIDE, `seating.hand_issues`)."""
     issues = []
     for p in (p1a or {}).get('panels', []):
         state, action = p.get('state') or {}, p.get('motion_action') or ''
+        issues += [Issue(scene_id, p.get('panel_index'), name, message)
+                   for name, message in seating.hand_issues(state.get('actors') or [])]
         for a in state.get('actors') or []:
             if str(a.get('vehicle_position') or '').strip().lower() not in _NOT_SEATS and (name := a.get('name')):
                 pose = f"{name}: {a.get('pose') or ''}. {name}: {a.get('motion_action') or ''}"

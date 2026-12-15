@@ -12,10 +12,10 @@ import os
 
 from lib.animation.prompt_builder import build_video_prompt
 from lib.core.prompts import scene_arc, scene_setting
-from lib.core.utils import DETOUR_PANEL_COUNTS, detour, grid_dims, has_grid, sheet_dims
+from lib.core.utils import DETOUR_PANEL_COUNTS, detour, grid_dims, has_grid, sheet_dims, timeline
 from lib.studio import ledger
 from lib.studio.screenwriter import scenes as scenes_mod
-from lib.studio.screenwriter.episodes import DETOUR_RULE, _clamp_panel_counts, _extract_episode_exit
+from lib.studio.screenwriter.episodes import DETOUR_RULE, fit_scenes, _extract_episode_exit
 
 
 def actor(name, place, ref):
@@ -52,12 +52,13 @@ class SceneArcTests(unittest.TestCase):
 
 
 class FlashbackSceneTests(unittest.TestCase):
-    def test_flashback_panel_counts_clamp_to_short_inserts(self):
+    def test_a_detour_is_a_short_insert_or_a_scene_never_cut_to_an_insert(self):
         sp = {'episodes': [{'episode_id': 1, 'scenes': [{'scene_local_id': 1, 'panel_count': 6, 'flashback': True},
                                                         {'scene_local_id': 3, 'panel_count': 9, 'detour': 'vision'},
                                                         {'scene_local_id': 2, 'panel_count': 3}]}]}
-        scenes = _clamp_panel_counts(sp, [4, 9, 12])['episodes'][0]['scenes']
-        self.assertEqual([s['panel_count'] for s in scenes], [4, 4, 4])  # detour: 2-4; present: style counts
+        scenes = fit_scenes(sp, [4, 9, 12])['episodes'][0]['scenes']
+        # a detour: 2-4 or a style count (Learning: a 9-block flashback cut to 4 lost five beats); present: style counts
+        self.assertEqual([s['panel_count'] for s in scenes], [4, 9, 4])
         self.assertIn(', '.join(map(str, DETOUR_PANEL_COUNTS)), DETOUR_RULE)
 
     def test_the_exit_is_the_last_present_day_scene(self):
@@ -70,6 +71,19 @@ class FlashbackSceneTests(unittest.TestCase):
         self.assertEqual(ledger.check([PRESENT, MEMORY, BACK]), [])
         moved = {**BACK, 'panels': [panel(1, actor('Kenne', 'Kenne-Boy-Seat', 'Kenne-Boy'))]}
         self.assertTrue(ledger.check([PRESENT, MEMORY, moved]))  # compared with PRESENT, not with MEMORY
+
+    def test_scenes_of_one_detour_chain_to_each_other(self):
+        # Learning ~2: three continuous flashback scenes on one sofa; the swap between them went unchecked
+        first = {**MEMORY, 'detour_id': 'd2', 'flashback': False, 'detour': 'flashback',
+                 'panels': [panel(1, actor('Kenne', 'sofa-left-end', 'Kenne-Boy'))]}
+        same = {**first, 'scene_id': 3, 'transition_in': 'continuous'}
+        moved = {**same, 'panels': [panel(1, actor('Kenne', 'sofa-right-end', 'Kenne-Boy'))]}
+        self.assertEqual(ledger.check([PRESENT, first, same]), [])
+        self.assertTrue(ledger.check([PRESENT, first, moved]))
+        other = {**moved, 'detour_id': 'd1'}  # another detour is another time: nothing to compare
+        self.assertEqual(ledger.check([PRESENT, first, other]), [])
+        self.assertIs(_extract_episode_exit({'scenes': [PRESENT, first]}, timeline(first))['scene'], first)
+        self.assertIs(_extract_episode_exit({'scenes': [PRESENT, first]})['scene'], PRESENT)
 
     def test_screenplay_contract_skips_the_flashback(self):
         state = lambda place, ref: [{'character': 'Kenne', 'place': place, 'vehicle_position': 'none',

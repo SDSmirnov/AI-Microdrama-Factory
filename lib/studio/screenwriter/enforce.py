@@ -33,7 +33,7 @@ def _ledger_issues(p1a: dict | None, scene_spec: dict, prev_exit: dict | None, v
     issues = ledger.panel_issues(panels, scene_spec, lookup) + ledger.declared_issues(panels, scene_spec, lookup)
     if panels and (prev_exit or {}).get('panel'):
         first = min(panels, key=lambda p: p.get('panel_index', 0))
-        issues += ledger.boundary_issues(prev_exit['panel'], prev_exit.get('scene'), first, scene_spec, vehicles)
+        issues += ledger.boundary_issues(prev_exit['panel'], prev_exit.get('scene'), first, scene_spec, vehicles, lookup)
     return issues
 
 
@@ -222,7 +222,7 @@ def _position_issues(p1a: dict | None, p1b: dict | None, scene_spec: dict, chara
         ledger.declared_issues(scene['panels'], scene_spec, character_info.get)
     if scene['panels'] and (prev_exit or {}).get('panel'):
         first = min(scene['panels'], key=lambda p: p.get('panel_index', 0))
-        found += ledger.boundary_issues(prev_exit['panel'], prev_exit.get('scene'), first, scene_spec)
+        found += ledger.boundary_issues(prev_exit['panel'], prev_exit.get('scene'), first, scene_spec, lookup=character_info.get)
     return issues + [i for i in found if not _LOOK.match(i.message)]
 
 

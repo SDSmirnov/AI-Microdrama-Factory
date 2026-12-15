@@ -11,7 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from lib.core import prompts as prompts_mod
 from lib.core.utils import grid_dims
-from lib.studio.screenwriter.episodes import _clamp_panel_counts, _episode_type_block
+from lib.studio.screenwriter.episodes import fit_scenes, _episode_type_block
 
 REPO_PROMPTING = prompts_mod.PROMPTING_DIR
 SHIPPED_STYLES = sorted(d.name for d in REPO_PROMPTING.iterdir() if d.is_dir())
@@ -248,7 +248,7 @@ class LandscapeGridTests(unittest.TestCase):
             {'scene_local_id': 1, 'panel_count': 6}, {'scene_local_id': 2, 'panel_count': 10},
             {'scene_local_id': 3, 'panel_count': 9}, {'scene_local_id': 4}]}]}
         with self.assertLogs('lib.studio.screenwriter', level='WARNING') as logs:
-            scenes = _clamp_panel_counts(screenplay, [4, 9, 12])['episodes'][0]['scenes']
+            scenes = fit_scenes(screenplay, [4, 9, 12])['episodes'][0]['scenes']
         self.assertEqual([s.get('panel_count') for s in scenes], [4, 9, 9, None])
         self.assertEqual(len(logs.output), 2)
 

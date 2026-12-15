@@ -172,7 +172,7 @@ def _anchor_visibility_block(anchor_points: dict, view_suffix: str, camera_ancho
         f'  Facing:   {facing}',
         *([f'  Height:   the entrance opens {sill:.1f} m above the floor; the camera stands in it at eye level, '
            f'{sill + CAMERA_HEIGHT_M:.1f} m up, looking DOWN into the place below: the floor lies far beneath the lens, and stairs '
-           'that reach the entrance run DOWN from it, never up']
+           'or raked rows that reach the entrance run DOWN from it, never up']
           if (sill := entrance_floor_m(anchor_points) if view_suffix == 'View-From-Entrance' and not camera_xy else 0.0)
           else []),
         *([] if camera_xy else [f'  H-FOV:    ~{hfov:.0f}°']),

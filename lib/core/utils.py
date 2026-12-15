@@ -164,6 +164,22 @@ _GRID_TABLE: dict[int, tuple[int, int, str]] = {
 }
 PANEL_COUNT_OPTIONS: list[int] = sorted(_GRID_TABLE)
 DETOUR_PANEL_COUNTS: list[int] = [2, 3, 4]  # a detour scene is a short insert; 2-3 have no grid: panel by panel
+
+
+def panel_counts(config: dict) -> list[int]:
+    """A scene's allowed panel counts: every count of format.panel_count_range [lo, hi] (panel-by-panel render: a
+    count without a grid layout needs none), else format.panel_count_options (grid styles)."""
+    fmt = config.get('format') or {}
+    if span := fmt.get('panel_count_range'):
+        lo, hi = span
+        return list(range(lo, hi + 1))
+    return fmt.get('panel_count_options', PANEL_COUNT_OPTIONS)
+
+
+def panel_counts_text(config: dict) -> str:
+    """The allowed counts as the prompts state them: '2–15, any number' or '[4, 9, 12]'."""
+    span = (config.get('format') or {}).get('panel_count_range')
+    return f"{span[0]}–{span[1]}, any number" if span else str(panel_counts(config))
 # a second speaker inside one line, after the first one's sentence: '… товаров. Менеджер (м): А сейчас …'
 # (Doppelganger S1P6 voiced both lines in one voice); the gender tag tells a head from a colon in speech
 _INLINE_SPEAKER = re.compile(r"(?<=[.!?…»\"])\s+(?=[^\W\d][\w'-]*(?: [\w'-]+){0,2} \([^()\n]{1,12}\)\s*:)")
@@ -214,6 +230,12 @@ DETOURS = ('flashback', 'foresight', 'vision')  # scenes outside the story's pre
 def detour(scene: dict) -> str:
     """A scene's detour kind, '' for the present ('flashback': true is the older form)."""
     return scene.get('detour') if scene.get('detour') in DETOURS else 'flashback' if scene.get('flashback') else ''
+
+
+def timeline(scene: dict) -> str:
+    """The time a scene runs in: '' for the story's present, else its detour ('flashback:s01e002#001~2'). Scenes of
+    one timeline chain and are checked against each other; the present resumes from its own last scene."""
+    return f"{kind}:{scene.get('detour_id') or ''}" if (kind := detour(scene)) else ''
 
 # Landscape (16:9) panels: only the counts with an exact grid AR.
 _GRID_TABLE_LANDSCAPE: dict[int, tuple[int, int, str]] = {

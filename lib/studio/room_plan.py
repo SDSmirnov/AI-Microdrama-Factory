@@ -16,11 +16,12 @@ from PIL import Image, ImageDraw, ImageFont
 
 from lib.core.utils import atomic_write, safe_name
 from lib.studio.render3d.shapes import HEADROOM_M
-from lib.studio.room_geometry import (FRONT_CLEAR_M, FUNCTIONAL_LAYOUT, LEVEL_M, LEVEL_OPENING, LOW_M, SERVICE_COUNTER, STAFF_AISLE_M, STEP_REACH_M, door_sill_m, flight_facing, reaches, resolve_room_height_m,
+from lib.core.prompts import RAKED_SEATING
+from lib.studio.room_geometry import (AISLE_STEP_M, FRONT_CLEAR_M, FUNCTIONAL_LAYOUT, LEVEL_M, LEVEL_OPENING, LOW_M, SERVICE_COUNTER, STAFF_AISLE_M, STEP_REACH_M, door_sill_m, flight_facing, reaches, resolve_room_height_m,
                                      landmark_issues,
-                                     underfoot_m, up_a_level)
+                                     tier_of, underfoot_m, up_a_level)
 from lib.studio.room_models import (CATEGORY_HEX, DEFAULT_HEIGHT_M, FLOOR_STANDING, PARTITION, WALL_TOL_M, ZERO_FOOTPRINT, classify_object,
-                                   is_sloped, is_spot, walkable_floor_m)
+                                   is_sloped, is_spot, tiers, walkable_floor_m)
 
 logger = logging.getLogger(__name__)
 
@@ -65,6 +66,14 @@ PLAN_RULES = (
     "height, and let a flight or landing reach the sill. A flight's facing_degrees_y points to its foot, so a flight "
     "running down from the entrance faces away from it (180 when it runs toward the far wall). Spots on the steps "
     "stand inside the flight's footprint.\n"
+    "- Seats in rows (a lecture theatre, cinema, church, stand) are one object per seating block, with tiers (its "
+    "rows) and tier_rise_m (each row's rise over the one in front; 0 for flat rows), facing what its seats watch; "
+    "row 1 is the front; its height_m is one seat (about 0.9 m). The rows' steps, the stepped aisles and the "
+    "landing behind the top row are drawn from it: plan no platform, pedestal or flight for them. A seat the "
+    "description names stands inside its block, on its row, never in an aisle. "
+    f"{RAKED_SEATING} room_height_m counts it; the entrance door's sill stands at the top row's floor.\n"
+    "- A bed's, gurney's or stretcher's facing_degrees_y points to its foot; its head end is opposite (head end "
+    "toward the far wall: 0; headboard against the image-right wall: 270).\n"
     f"- {LEVEL_OPENING} A flight up to another level runs to the ceiling under that opening; no landing, spot or "
     f"object stands above {HEADROOM_M:g} m. A spot on a half landing or a stage stands on a landing object under it, "
     "its height_m the floor height there, and stairs reach it.\n"
@@ -264,6 +273,17 @@ _FACES = re.compile(r'\b(?:faces|facing|faced|oriented|turned)\s+(?:toward(?:s)?
 _FACING_DEG = {'entrance': 0.0, 'image right': 90.0, 'far wall': 180.0, 'image left': 270.0}
 
 
+# Learning's gurney: 'Head end toward far wall (facing 180°)' — the plan took a bed's facing for its head's direction
+_HEAD_AT = re.compile(r'\bhead(?:board|[- ]end)?\s+(?:is\s+|sits\s+|stands\s+)?(?:toward(?:s)?|against|at|by|to)\s+'
+                      r'(?:the\s+)?(entrance|far(?:-|\s)wall|image-left|image-right)', re.I)
+
+
+def _stated_head(notes: str) -> tuple[str, float] | None:
+    """('the far wall', 0) when a bed's notes put its head end at a wall: its facing (its foot) is the opposite."""
+    said = {re.sub(r'[-\s]+', ' ', m[1].lower()) for m in _HEAD_AT.finditer(notes)}
+    return (f'its head end at the {(name := said.pop())}', (_FACING_DEG[name] + 180) % 360) if len(said) == 1 else None
+
+
 def _stated_facing(notes: str) -> tuple[str, float] | None:
     """('the entrance', 0) when the notes say what the object faces; None when they say nothing or disagree."""
     said = {re.sub(r'[-\s]+', ' ', m[1].lower()) for m in _FACES.finditer(notes)}
@@ -448,6 +468,23 @@ def _service_issues(anchors: dict, spec: dict, vocabulary: list[dict] | None) ->
     return issues
 
 
+def _aisle_seats(anchors: dict) -> list[str]:
+    """A single seat beside a raked block (in its aisle) rather than in it: its sitter is drawn in the aisle."""
+    room_m = anchors.get('room_m') or (1, 1)
+    blocks = [o for o in anchors.get('objects', []) if tiers(o)[0]]
+    issues = []
+    for o in anchors.get('objects', []):
+        if classify_object(o) != 'chair' or tiers(o)[0]:
+            continue
+        x, y = float(o.get('x', 0.5)) * room_m[0], float(o.get('y', 0.5)) * room_m[1]
+        if any(tier_of(b, x, y, room_m) is not None for b in blocks):
+            continue
+        if beside := next((b for b in blocks if tier_of(b, x, y, room_m, AISLE_STEP_M) is not None), None):
+            issues.append(f"{o.get('id')} stands in the aisle beside {beside.get('id')}: move it inside the block, "
+                          "onto its row")
+    return issues
+
+
 def validate_plan(anchors: dict, spec: dict, vocabulary: list[dict] | None = None) -> list[str]:
     """Plain-language problems a renderer cannot fix: clashes, blocked spots, openings off walls, missing ids."""
     w, d, _ = spec['room_m']
@@ -462,6 +499,7 @@ def validate_plan(anchors: dict, spec: dict, vocabulary: list[dict] | None = Non
         issues.append(f"standing spots listed as objects, move them to zones: {', '.join(spots)}")
 
     category = {o['id']: o['category'] for o in spec['objects']}
+    issues += _aisle_seats(anchors)
 
     def sizeless(o: dict) -> bool:
         w_, d_, h_ = _num(o.get('width_x')), _num(o.get('depth_y')), _num(o.get('height_m'))
@@ -497,10 +535,14 @@ def validate_plan(anchors: dict, spec: dict, vocabulary: list[dict] | None = Non
                           f"({u - half:.2f}–{u + half:.2f} m along a {length:g} m wall)")
 
     for o in anchors.get('objects', []):
-        said, deg = _stated_facing(o.get('notes') or ''), o.get('facing_degrees_y')
+        notes, deg = o.get('notes') or '', o.get('facing_degrees_y')
+        bed = classify_object(o) == 'bed'
+        said = (bed and _stated_head(notes)) or _stated_facing(notes)
         if said and isinstance(deg, (int, float)) and deg >= 0 and _angle_gap(deg, said[1]) > FACING_TOL_DEG:
-            issues.append(f"{o.get('id')} has facing_degrees_y={deg:g} but its notes say it faces {said[0]} "
-                          f"({said[1]:g}); make them agree (0 = toward the entrance, 180 = toward the far wall)")
+            issues.append(f"{o.get('id')} has facing_degrees_y={deg:g} but its notes say "
+                          f"{said[0] if bed and said[0].startswith('its head') else f'it faces {said[0]}'} "
+                          f"(facing {said[1]:g}); make them agree (0 = toward the entrance, 180 = toward the far wall"
+                          f"{'; a bed faces its foot' if bed else ''})")
 
     issues += _out_of_reach(anchors, w, d)
     issues += _bedside_issues(anchors, spec)

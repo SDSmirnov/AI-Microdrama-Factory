@@ -3,7 +3,7 @@ import copy
 import json
 import logging
 
-from lib.core.prompts import (CAR_SEATED, DIALOGUE_ADAPTATION, TARGET_LANGUAGE, captions_on, place_physics, scene_arc,
+from lib.core.prompts import (CAR_SEATED, DIALOGUE_ADAPTATION, NEAR_SIDE, TARGET_LANGUAGE, captions_on, place_physics, scene_arc,
                               scene_setting)
 from lib.core.schemas import (
     PASS1_SCHEMA,
@@ -158,6 +158,8 @@ def _pass1a_state(
 {scene_setting(scene_spec)}
 
 {CAR_SEATED}
+
+{NEAR_SIDE}
 
 {char_block}
 
@@ -736,7 +738,7 @@ def _setup(text: str, cap: int = 200) -> str:
     return text if len(text) <= cap else text[:cap].rsplit(' ', 1)[0] + '…'
 
 
-SCENE_CONTRACT = ('transition_in', 'detour', 'flashback', 'setting', 'environment', 'initial_disposition', 'entry_state',
+SCENE_CONTRACT = ('transition_in', 'detour', 'detour_id', 'flashback', 'setting', 'environment', 'initial_disposition', 'entry_state',
                   'exit_state')
 
 

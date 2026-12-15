@@ -5,7 +5,7 @@ import json
 import logging
 from collections.abc import Callable
 
-from lib.core.utils import PANEL_COUNT_OPTIONS, detour
+from lib.core.utils import detour, panel_counts, timeline
 from lib.llm.base import BaseLLM
 from lib.studio import ledger, panel_lint, room_blocking, vehicle_geometry
 from lib.studio.screenwriter import cast
@@ -240,7 +240,7 @@ def analyze_scenes_for_episode(
     scenes_spec = episode_data.get('scenes', [])
     if not scenes_spec:
         # Compat shim: old-format episode without scenes[] — synthesize a single scene
-        panel_count_options = config['format'].get('panel_count_options', PANEL_COUNT_OPTIONS)
+        panel_count_options = panel_counts(config)
         default_count = 9 if 9 in panel_count_options else panel_count_options[-1]
         scenes_spec = [{
             'scene_local_id': 1,
@@ -259,9 +259,11 @@ def analyze_scenes_for_episode(
     all_raw_scenes, missing = [], []
     for scene_spec in scenes_spec:
         scene_id = scene_spec.get('scene_local_id', 1)
-        exit_ctx = _extract_episode_exit({'scenes': all_raw_scenes}) or prev_episode_exit  # last present-day scene
-        if scene_spec.get('transition_in') == 'new_location' or detour(scene_spec):
-            exit_ctx = None  # a declared cut elsewhere or another time: no positions to carry
+        # the last scene of its own time: a detour continues its own earlier scene, the present its own
+        exit_ctx = _extract_episode_exit({'scenes': all_raw_scenes}, timeline(scene_spec)) or (
+            None if detour(scene_spec) else prev_episode_exit)
+        if scene_spec.get('transition_in') == 'new_location':
+            exit_ctx = None  # a declared cut elsewhere: no positions to carry
         key = hashlib.sha256(json.dumps([scene_spec, exit_ctx], ensure_ascii=False, sort_keys=True).encode()).hexdigest()
         if key in saved:
             logger.info(f"    ⏭  Scene {scene_id}: loaded from the stopped run")

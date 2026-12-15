@@ -178,7 +178,7 @@ class ReasoningBudgetTests(unittest.TestCase):
         llm._post_openrouter = lambda payload, timeout=300: sent.update(payload) or {
             "choices": [{"message": {"content": "{}"}}]}
         llm.make_json("P", {"type": "object"})
-        self.assertEqual((sent["max_tokens"], REPLY_TOKENS), (164_000, 164_000))
+        self.assertEqual((sent["max_tokens"], REPLY_TOKENS), (64_000, 64_000))
 
     def test_cap_is_sent_and_added_to_max_tokens(self):
         sent = self.payload(reasoning_tokens=300)

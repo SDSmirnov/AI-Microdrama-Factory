@@ -7,8 +7,9 @@ height and the view aspect ratio the same way.
 import math
 import re
 
+from lib.core.prompts import RAKE_HEADROOM_M, RAKE_RISE_M
 from lib.studio.render3d.shapes import HEADROOM_M
-from lib.studio.room_models import DEFAULT_HEIGHT_M, classify_object, is_sloped, walkable_floor_m
+from lib.studio.room_models import DEFAULT_HEIGHT_M, classify_object, is_sloped, tiers, walkable_floor_m
 
 # web/index.js:1123 uses 3.0 m when a description gives no ceiling height.
 FALLBACK_ROOM_HEIGHT_M = 3.0
@@ -216,11 +217,18 @@ _CEILING_PATTERNS = (
 
 
 def resolve_room_height_m(anchor_points: dict, visual_desc: str = '') -> tuple[float, str]:
-    """Return (ceiling_height_m, source) from anchors or the room description."""
+    """Return (ceiling_height_m, source) from anchors or the room description; never under RAKE_HEADROOM_M over a
+    raked top row (Eagan's lecture theatre was planned 4.2 m high over eight rows)."""
+    height, source = _stated_height_m(anchor_points, visual_desc)
+    if (top := rake_top_m(anchor_points) + RAKE_HEADROOM_M) > height + 1e-9 and top > RAKE_HEADROOM_M:
+        return top, f'raked rows: top row + {RAKE_HEADROOM_M:g} m'
+    return height, source
+
+
+def _stated_height_m(anchor_points: dict, visual_desc: str) -> tuple[float, str]:
     explicit = anchor_points.get('room_height_m')
     if isinstance(explicit, (int, float)) and ROOM_HEIGHT_RANGE_M[0] <= explicit <= ROOM_HEIGHT_RANGE_M[1]:
         return float(explicit), 'anchor_points.room_height_m'
-
     for pattern in _CEILING_PATTERNS:
         match = pattern.search(visual_desc or '')
         if match:
@@ -259,10 +267,14 @@ def reaches(obj: dict, height: float) -> bool:
 
 
 def entrance_floor_m(anchor_points: dict | None) -> float:
-    """Height of the floor the View-From-Entrance camera stands on: the entrance door's sill when it is more than
-    LEVEL_M above the room's floor and stairs or a landing reach it (the head of a stair shaft); else 0."""
+    """Height of the floor the View-From-Entrance camera stands on: the landing behind a rake rising toward the
+    entrance (raked_floor_m), or the entrance door's sill when it is more than LEVEL_M above the room's floor and
+    stairs or a landing reach it (the head of a stair shaft); else 0."""
     sill = door_sill_m(anchor_points)
-    return sill if sill > LEVEL_M and any(reaches(o, sill) for o in (anchor_points or {}).get('objects', [])) else 0.0
+    stair = sill if sill > LEVEL_M and any(reaches(o, sill) for o in (anchor_points or {}).get('objects', [])) else 0.0
+    w, d = (anchor_points or {}).get('room_m') or (0.0, 0.0)
+    rake = raked_floor_m(anchor_points, w / 2, 0.0) if w else 0.0
+    return max(stair, rake if rake > LEVEL_M else 0.0)
 
 
 def flight_facing(obj: dict, anchor_points: dict | None) -> float | None:
@@ -321,13 +333,93 @@ def flight_base_m(obj: dict, anchors: dict, room_m) -> float:
                        up_to=stated + STEP_REACH_M)
 
 
+AISLE_STEP_M = 0.6  # an aisle beside a raked block steps up with its rows this far out (Eagan's martin-seat: 0.4 m)
+
+
+def tier_of(obj: dict, x: float, y: float, room_m, aisle: float = 0.0) -> int | None:
+    """The row (0 = the front) of a seating block in rows a point lies in, or beside it in the aisle up to `aisle`
+    metres out along its rows; None elsewhere and for any other object."""
+    rows, _ = tiers(obj)
+    if not rows:
+        return None
+    w, d = room_m
+    bx, by = float(obj.get('x', 0.5)) * w, float(obj.get('y', 0.5)) * d
+    hx, hy = max(0.0, float(obj.get('width_x') or 0)) * w / 2, max(0.0, float(obj.get('depth_y') or 0)) * d / 2
+    deg = obj.get('facing_degrees_y')
+    if not isinstance(deg, (int, float)) or deg < 0:
+        return None
+    fx, fy = math.sin(math.radians(deg)), -math.cos(math.radians(deg))
+    if abs(x - bx) > hx + aisle * abs(fy) or abs(y - by) > hy + aisle * abs(fx):
+        return None
+    depth = abs(fx) * hx * 2 + abs(fy) * hy * 2
+    back = depth / 2 - (x - bx) * fx - (y - by) * fy  # from the front edge
+    return min(rows - 1, max(0, int(back / depth * rows))) if depth else 0
+
+
+def rake_floor_m(obj: dict, x: float, y: float, room_m) -> float | None:
+    """Floor under a point of a raked block's rows, across the room's width (its aisles step with them), and of the
+    landing behind its top row up to the wall it rises toward; None in front of it and for anything not raked."""
+    rows, rise = tiers(obj)
+    deg = obj.get('facing_degrees_y')
+    if not rise or not isinstance(deg, (int, float)) or deg < 0:
+        return None
+    w, d = room_m
+    fx, fy = math.sin(math.radians(deg)), -math.cos(math.radians(deg))
+    bx, by = float(obj.get('x', 0.5)) * w, float(obj.get('y', 0.5)) * d
+    depth = abs(fx) * float(obj.get('width_x') or 0) * w + abs(fy) * float(obj.get('depth_y') or 0) * d
+    back = depth / 2 - (x - bx) * fx - (y - by) * fy  # from its front edge
+    return None if back < 0 or not depth else min(rows - 1, int(back / depth * rows)) * rise
+
+
+def raked_floor_m(anchors: dict | None, x: float, y: float) -> float:
+    """The rake's floor at a point (rake_floor_m), the point held inside the room; 0 without one."""
+    w, d = (anchors or {}).get('room_m') or (1.0, 1.0)
+    x, y = min(max(x, 0.01), w - 0.01), min(max(y, 0.01), d - 0.01)
+    return max((f for o in (anchors or {}).get('objects', []) if (f := rake_floor_m(o, x, y, (w, d))) is not None),
+               default=0.0)
+
+
+_RAIL_M = 0.6  # the entrance view's lens stands this far behind the landing's edge, at its rail
+
+
+def rake_rail_m(anchors: dict | None) -> float | None:
+    """y in metres where the entrance view's lens stands over a rake rising toward the entrance: at the rail of the
+    landing behind its top row, from where the rows are seen going down (Eagan's 4.3 m deep landing hid them all
+    from the entrance wall); None without such a rake."""
+    w, d = (anchors or {}).get('room_m') or (1.0, 1.0)
+    edges = [float(o.get('y', 0.5)) * d - float(o.get('depth_y') or 0) * d / 2
+             for o in (anchors or {}).get('objects', []) if tiers(o)[1]
+             and isinstance(deg := o.get('facing_degrees_y'), (int, float)) and abs(deg % 360 - 180) <= 45]
+    return max(0.0, min(edges) - _RAIL_M) if edges else None
+
+
+def rake_top_m(anchors: dict | None) -> float:
+    """Floor of the highest raked row; 0 without one."""
+    return max(((rows - 1) * rise for o in (anchors or {}).get('objects', []) for rows, rise in [tiers(o)] if rows),
+               default=0.0)
+
+
+def stepped_by_rake(obj: dict, anchors: dict, room_m) -> bool:
+    """A landing, pedestal or flight standing over a rake no higher than its top row (University-Lecture-Hall's
+    stepped aisles and the 2.5 m block under martin-seat): the rake steps that floor, so it is neither drawn nor
+    stood on."""
+    if tiers(obj)[0] or (top := walkable_floor_m(obj, 1.0)) is None:
+        return False
+    x, y = float(obj.get('x', 0.5)) * room_m[0], float(obj.get('y', 0.5)) * room_m[1]
+    return (top <= rake_top_m(anchors) + RAKE_RISE_M
+            and any(rake_floor_m(o, x, y, room_m) is not None for o in anchors.get('objects', [])))
+
+
 def underfoot_m(x: float, y: float, anchors: dict, room_m, up_to: float = math.inf, upper: bool = True) -> float:
-    """Height in metres of the highest stairs, landing or stage under a point (metres from the image-left and entrance
+    """Height in metres of the highest stairs, landing, stage or raked floor (`rake_floor_m`) under a point (metres from the image-left and entrance
     walls) whose floor there is no higher than up_to; 0 on the ground. A flight's floor rises from its foot, and from
     the landing it starts on. upper=False: on the ground under a deck people walk beneath (higher than HEADROOM_M)."""
     best = 0.0
     for obj in anchors.get('objects', []):
-        if walkable_floor_m(obj) is None:
+        if (floor := rake_floor_m(obj, x, y, room_m)) is not None:  # a raked row, its aisle or the landing behind
+            best = max(best, floor) if floor <= up_to else best
+            continue
+        if walkable_floor_m(obj) is None or stepped_by_rake(obj, anchors, room_m):
             continue
         bx, by, hx, hy, front = _flight(obj, anchors, room_m)
         if abs(x - bx) > hx or abs(y - by) > hy:
@@ -453,8 +545,79 @@ def level_check(name: str, anchors: dict, description: str = '') -> str | None:
     return None
 
 
+_HALF_SEAT_M = 0.3
+_SEATS = ('chair', 'bench', 'sofa')
+
+
+def seats_in_rows(anchors: dict) -> dict:
+    """A block the plan gave tiers is a chair block one seat high, whatever it called it: University-Lecture-Hall's
+    two 4.5 m 'platform' blocks, the rake in their height, drew stepped masses with no seats."""
+    def seats(o: dict) -> dict:
+        if not (isinstance(o.get('tiers'), int) and o['tiers'] >= 2):
+            return o
+        o = o if classify_object(o) in _SEATS else {**o, 'category': 'chair'}
+        rows, rise = tiers(o)
+        h = o.get('height_m')
+        return ({k: v for k, v in o.items() if k != 'height_m'}
+                if rise and isinstance(h, (int, float)) and h >= (rows - 1) * rise else o)
+
+    objects = [seats(o) for o in anchors.get('objects', [])]
+    return {**anchors, 'objects': objects} if objects != anchors.get('objects', []) else anchors
+
+
+def seated_in_blocks(anchors: dict) -> dict:
+    """A single seat planned in the aisle beside a raked block (Eagan's martin-seat, 0.4 m out) moved into the block's
+    end seat on its row: the screenplay is placed on its id, so the plan cannot be redone."""
+    room_m = anchors.get('room_m')
+    blocks = [o for o in anchors.get('objects', []) if tiers(o)[0]] if room_m else []
+    if not blocks:
+        return anchors
+    w, d = room_m
+
+    def moved(o: dict) -> dict:
+        x, y = float(o.get('x', 0.5)) * w, float(o.get('y', 0.5)) * d
+        if classify_object(o) != 'chair' or tiers(o)[0] or any(tier_of(b, x, y, room_m) is not None for b in blocks):
+            return o
+        b = next((b for b in blocks if tier_of(b, x, y, room_m, AISLE_STEP_M) is not None), None)
+        if b is None:
+            return o
+        bx, by = float(b['x']) * w, float(b['y']) * d
+        hx, hy = float(b.get('width_x') or 0) * w / 2, float(b.get('depth_y') or 0) * d / 2
+        x = min(max(x, bx - hx + _HALF_SEAT_M), bx + hx - _HALF_SEAT_M)
+        y = min(max(y, by - hy + _HALF_SEAT_M), by + hy - _HALF_SEAT_M)
+        return {**o, 'x': x / w, 'y': y / d}
+
+    return {**anchors, 'objects': [moved(o) for o in anchors['objects']]}
+
+
+def raked_up(anchors: dict) -> dict:
+    """A hall the rake made taller than its stated room_height_m (resolve_room_height_m), its anchors kept at their
+    planned heights: z rescaled to the new height, a wall object on the rake floor under it (a door exactly on it),
+    the ceiling's at the ceiling. Eagan's lecture theatre, raised from 4.2 to 6.5 m, hung its boards 1.2 m higher,
+    floated its exit door and buried its entrance under the top landing."""
+    stated, new = anchors.get('room_height_m'), resolve_room_height_m(anchors)[0]
+    if not isinstance(stated, (int, float)) or new <= stated:
+        return anchors
+    w, d = anchors.get('room_m') or (1.0, 1.0)
+
+    def kept(o: dict) -> dict:
+        if o.get('placement') == 'ceiling':
+            return o
+        z = float(o.get('z') or 0.0) * stated
+        if o.get('placement') == 'wall':
+            floor = raked_floor_m(anchors, float(o.get('x', 0.5)) * w, float(o.get('y', 0.5)) * d)
+            h = o.get('height_m') if isinstance(o.get('height_m'), (int, float)) else 0.0
+            z = floor + h / 2 if classify_object(o) == 'door' else z + floor
+        return {**o, 'z': z / new}
+
+    return {**anchors, 'room_height_m': new, 'objects': [kept(o) for o in anchors.get('objects', [])]}
+
+
 def rebased(anchors: dict | None) -> dict | None:
-    """Anchors in code's convention, every object and zone tagged 'station' or 'ground'; unraised ones as they are."""
+    """Anchors in code's convention, every object and zone tagged 'station' or 'ground', blocks in rows as seats
+    (`seats_in_rows`), seats in their raked blocks (`seated_in_blocks`) and heights kept in a hall the rake raised
+    (`raked_up`); unraised ones otherwise as they are."""
+    anchors = raked_up(seated_in_blocks(seats_in_rows(anchors))) if anchors else anchors
     level = station_level_m(anchors)
     if not level or not anchors.get('room_m'):
         return anchors

@@ -436,7 +436,43 @@ def _swivel_chair(obj, mats):
                      0.06, seat_d * 0.6, 0.03, bevel=0.008)
 
 
+def _tiered_seats(obj, mats):
+    """A seating block in rows (`tiers`: rows, rise per row): a riser under each row stepping up from the front (-y),
+    a bench seat and a back on each tread, armrests marking the seats."""
+    rows, rise = obj['tiers']
+    sx, sy, sz = obj['size_m']
+    z0, tread = -sz / 2, sy / rows
+    seat_h, seat_t = 0.45, 0.05
+    for i in range(rows):
+        y0, step = -sy / 2 + i * tread, i * rise
+        if step > 0:
+            _box(obj, f'riser-{i}', mats, 'dark', 0, y0 + tread / 2, z0 + step / 2, sx, tread, step)
+        _chamfer_box(obj, f'row-seat-{i}', mats, 'base', 0, y0 + tread * 0.5, z0 + step + seat_h - seat_t / 2,
+                     sx * 0.98, tread * 0.45, seat_t, bevel=0.008)
+        _box(obj, f'row-front-{i}', mats, 'dark', 0, y0 + tread * 0.3, z0 + step + (seat_h - seat_t) / 2,
+             sx * 0.98, 0.04, seat_h - seat_t)
+        _box(obj, f'row-back-{i}', mats, 'base', 0, y0 + tread * 0.76, z0 + step + seat_h + 0.2,
+             sx * 0.98, 0.05, 0.4)
+        for k in range(1, max(1, round(sx / 0.55))):  # an armrest between seats: the row reads as chairs
+            _box(obj, f'arm-{i}-{k}', mats, 'dark', -sx / 2 + k * sx / max(1, round(sx / 0.55)),
+                 y0 + tread * 0.52, z0 + step + seat_h + 0.12, 0.04, tread * 0.4, 0.05)
+
+
+def _rake(obj, mats):
+    """A raked hall's stepped floor (`tiers`: rows, rise; `tread_m`): a step per row from the front (-y), then the
+    landing behind the top row at its height to the wall."""
+    rows, rise = obj['tiers']
+    sx, sy, sz = obj['size_m']
+    tread = obj['tread_m']
+    for i in range(1, rows):
+        _box(obj, f'step-{i}', mats, 'base', 0, -sy / 2 + (i + 0.5) * tread, -sz / 2 + i * rise / 2, sx, tread, i * rise)
+    if (landing := sy - rows * tread) > 0.01:
+        _box(obj, 'landing', mats, 'light', 0, sy / 2 - landing / 2, 0, sx, landing, sz)
+
+
 def _chair(obj, mats):
+    if obj.get('tiers'):
+        return _tiered_seats(obj, mats)
     if obj.get('swivel'):
         return _swivel_chair(obj, mats)
     sx, sy, sz = obj['size_m']
@@ -1643,6 +1679,7 @@ BUILDERS = {
     'sidewalk': _sidewalk,
     'quadruped': _quadruped,
     'crowd_cluster': _crowd_cluster,
+    'rake': _rake,
 }
 # Common aliases so direct category names (and older anchor ids) reach the same builders.
 BUILDERS |= {

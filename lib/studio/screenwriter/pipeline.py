@@ -13,6 +13,7 @@ from lib.llm.base import BaseLLM
 from lib.studio.screenwriter.episodes import (
     _extract_episode_exit,
     analyze_episodes_master,
+    canonical_places,
 )
 from lib.studio.screenwriter.renumber import renumber
 from lib.studio.screenwriter.review import review
@@ -323,7 +324,10 @@ def analyze_scenes_master(
     if episodes_only:
         logger.info("✅ animation_episodes.json written — stopping (episodes-only mode).")
         return None
-    if gate:  # the plan is checkpointed: a stop here resumes from it
+    if gate:  # the plan is checkpointed: a stop here resumes from it; a plan from before canonical_places gets it
+        if json.dumps(episodes) != json.dumps(canonical_places(episodes, character_info or {})):
+            logger.info(f"  📝 Place names put in ref form: {episodes_path.name} rewritten")
+            _dump(episodes_path, episodes)
         gate(episodes)
 
     scenes, incomplete, fresh = _scene_phases(
