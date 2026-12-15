@@ -7,7 +7,7 @@ must not add lines: `added_lines` finds one neither the draft nor the source has
 import math
 import re
 
-from lib.core.prompts import SCENE_GROWS
+from lib.core.prompts import KEEP_BEATS, SCENE_GROWS
 from lib.studio.ledger import Issue
 
 P_BLOCK = re.compile(r'^P(\d+) \[', re.M)
@@ -53,7 +53,8 @@ def source_sentences(source: str) -> list[str]:
     мартини.' → 'сначала мы выпьем мартини'. The part after a spoken one ending in a comma, !, ? or … is the
     attribution, whatever its case ('— Слушай, — Руслан сделал паузу, — может, заедем?': a capitalised name kept the
     attribution and dropped the line after it); narration that follows it stays (more text only makes the checks
-    lenient)."""
+    lenient). A line resumed with a capital after a comma-ended attribution ('— Думаю, да, — ответил он, — Съезд
+    закрывается.') also gives its parts as sentences: a seed may end the first part, or keep both as one."""
     out = []
     for para in filter(None, map(str.strip, source.splitlines())):
         if para[0] in '—–':
@@ -65,6 +66,9 @@ def source_sentences(source: str) -> list[str]:
                 elif kept and part.rstrip()[-1:] in '.!?…':  # 'сказал он.' ended the sentence its line began
                     kept[-1] = kept[-1].rstrip(' ,—') + '.'
                 spoken = not attribution and part.rstrip()[-1:] in ',!?…—'
+            cuts = [0, *(i for i in range(1, len(kept)) if kept[i][:1].isupper()), len(kept)]
+            if len(cuts) > 2:
+                out += [s for a, b in zip(cuts, cuts[1:]) for s in sentences(' '.join(kept[a:b]))]
             para = ' '.join(kept)
         out += sentences(para)
     return out
@@ -190,7 +194,6 @@ def fragment_issues(screenplay: dict, source: str) -> list[Issue]:
 
 _TOLD_WORDS = 5  # a paragraph this long found in the plan's raw_narrative marks how far it got ('— Да.' is anywhere)
 _TAIL = 0.1  # an unadapted tail shorter than this share of the text is a dropped detail, not a lost act
-_KEEP = 0.7  # share of the source's spoken and thought paragraphs, up to where the plan gets, its panels must voice
 _MATCH, _MATCH_STEMS, _STEM, _STEM_MIN = 0.6, 2, 6, 4  # a seed voices a beat holding this share of its word stems
 _EXCERPT = 14  # words of a lost beat quoted in its issue
 _AFTER = 2  # unvoiced beats after the last voiced one that place the plan's end there; one is a dropped minor line
@@ -269,13 +272,13 @@ def voiced(screenplay: dict | None, source: str) -> int:
     return len(_voiced(screenplay or {}, source))
 
 
-def _lost(screenplay: dict, source: str) -> tuple[list[tuple[int, str]], list[tuple[int, str]]]:
-    """(beats up to where the plan gets, those no seed voices when they are more than 1 - _KEEP of them, else [])."""
+def _lost(screenplay: dict, source: str, keep: float) -> tuple[list[tuple[int, str]], list[tuple[int, str]]]:
+    """(beats up to where the plan gets, those no seed voices when they are more than 1 - keep of them, else [])."""
     last = reach(screenplay, source)
     found = [(i, kind) for i, kind in beats(source) if last < 0 or i <= last]
     voiced = _voiced(screenplay, source)
     lost = [(i, kind) for i, kind in found if i not in voiced]
-    return found, lost if len(lost) > (1 - _KEEP) * len(found) else []
+    return found, lost if len(lost) > (1 - keep) * len(found) else []
 
 
 def _beat_issue(paras: list[str], i: int, kind: str) -> Issue:
@@ -288,14 +291,16 @@ def _beat_issue(paras: list[str], i: int, kind: str) -> Issue:
                                   "is a minor beat")
 
 
-def beat_issues(screenplay: dict, source: str, episodes_count: int | None = None) -> list[Issue]:
+def beat_issues(screenplay: dict, source: str, episodes_count: int | None = None,
+                keep: float = KEEP_BEATS) -> list[Issue]:
     """Up to where the plan gets (the rest is a continuation's), the spoken and thought paragraphs no seed voices,
-    one issue each, when fewer than _KEEP of them are voiced: a condensed narrative squeezed to a summary loses the
+    one issue each, when fewer than `keep` of them (`prompts.keep_beats`) are voiced: a condensed narrative squeezed
+    to a summary loses the
     story while every check against it passes. Too few panels for them is an issue of its own: grow the scenes."""
-    found, lost = _lost(screenplay, source)
+    found, lost = _lost(screenplay, source, keep)
     if not lost:
         return []
-    need = math.ceil(len(found) * _KEEP)
+    need = math.ceil(len(found) * keep)
     panels = sum(s.get('panel_count') or 0 for e in screenplay.get('episodes') or [] for s in e.get('scenes') or [])
     budget = [Issue('*', 'plan', '', f"{panels} panels for {len(found)} spoken and thought paragraphs of the text: "
                                      f"voice at least {need} of them, never squeezing the text into fewer panels"
@@ -305,10 +310,10 @@ def beat_issues(screenplay: dict, source: str, episodes_count: int | None = None
     return budget + [_beat_issue(paras, i, kind) for i, kind in lost]
 
 
-def episode_beat_issues(screenplay: dict, source: str, n: int) -> list[Issue]:
+def episode_beat_issues(screenplay: dict, source: str, n: int, keep: float = KEEP_BEATS) -> list[Issue]:
     """The plan's lost beats (`beat_issues`) that fall to its episode at index n: a beat belongs to the first episode
     whose panels get past it."""
-    _, lost = _lost(screenplay, source)
+    _, lost = _lost(screenplay, source, keep)
     ends = [max(_voiced({'episodes': [e]}, source), default=-1) for e in screenplay.get('episodes') or []]
     paras = _paras(source)
     return [_beat_issue(paras, i, kind) for i, kind in lost
@@ -332,8 +337,9 @@ def form_issues(screenplay: dict | None, source: str) -> list[Issue]:
             + fragment_issues(screenplay or {}, source))
 
 
-def plan_issues(screenplay: dict | None, source: str, episodes_count: int | None = None) -> list[Issue]:
-    return form_issues(screenplay, source) + beat_issues(screenplay or {}, source, episodes_count)
+def plan_issues(screenplay: dict | None, source: str, episodes_count: int | None = None,
+                keep: float = KEEP_BEATS) -> list[Issue]:
+    return form_issues(screenplay, source) + beat_issues(screenplay or {}, source, episodes_count, keep)
 
 
 def better(new: dict | None, old: dict | None, source: str, new_other: int, old_other: int) -> bool:

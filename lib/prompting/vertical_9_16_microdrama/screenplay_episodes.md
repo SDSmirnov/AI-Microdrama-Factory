@@ -193,7 +193,7 @@ CHARACTER STATE LEDGER:
 ## RESPONSE STRUCTURE
 
 1. Quote raw narrative text verbatim for context — do not shorten. Store in `raw_narrative`.
-1b. Write `rewritten_condensed_narrative`: rewrite the episode's source text as a tight, unbroken dramatic script — every spoken line the film keeps ({{DIALOGUE_ADAPTATION}}), every physical beat in chronological sequence, no narrative ellipses, no author commentary. {{NARRATIVE_KEPT}} This is the dialogue and action coverage contract: every line and beat here MUST appear in the generated panels. Write in the SAME language as the source text — do NOT translate.
+1b. Write `rewritten_condensed_narrative`: rewrite the episode's source text as a tight, unbroken dramatic script — every spoken line the film keeps ({{DIALOGUE_ADAPTATION}}), every physical beat in chronological sequence, no narrative ellipses, no author commentary. {{NARRATIVE_KEPT}} The series runs __ARC_DURATION__: past that share, drop minor beats whole, the screenwriter guide's beats safe to drop first, rather than growing the scenes beyond it. This is the dialogue and action coverage contract: every line and beat here MUST appear in the generated panels. Write in the SAME language as the source text — do NOT translate.
 2. Screenplay instructions drive AI image generation and animation. Be very direct and verbose.
 3. Mark hook_type for: cold_open, verbal_hook, emotional_capture, tension_peak (intermediate), cliffhanger (final) panels.
 4. In each scene, P⌈N×0.78⌉ is the pivot panel (e.g. P7 for N=9, P5 for N=6, P10 for N=12): ECU reaction shot, no dialogue, voiceover MANDATORY 4–5 words, duration 3–4s.

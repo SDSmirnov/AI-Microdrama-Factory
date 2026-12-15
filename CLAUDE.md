@@ -90,7 +90,7 @@ A rule that the render, critique and QA prompts must all agree on is one constan
 | `prompts.POSTURE_CLASSES` | a posture is a base class (a runner is standing) |
 | `prompts.JUST_BEFORE` / `JUST_BEFORE_QA` | `visual_start` is the moment before the motion (the fist raised, not the punch landed); Pass 3 performs it; QA accepts the anticipation pose |
 | `prompts.DIALOGUE_ADAPTATION` | drop a minor beat whole, keep each kept line whole, never a fragment; a speech over the word cap splits at sentence ends over panels, only a single over-cap sentence is condensed; a question keeps its answer; a reveal's line is never minor; speech the source reports may be staged as the line it reports (`plan_lint.reported`) |
-| `prompts.NARRATIVE_KEPT` | the condensed narrative is the passage tightened, never a summary; a thought that drives the story is a beat, kept and voiced by a 4–5 word VO; too few panels is never less text (`plan_lint.beat_issues`) |
+| `prompts.NARRATIVE_KEPT` | the condensed narrative is the passage tightened, never a summary; a thought that drives the story is a beat, kept and voiced by a 4–5 word VO; too few panels is never less text, up to the style's `keep_beats` share (`plan_lint.beat_issues`) |
 | `prompts.SCENE_GROWS` | a scene is one place in one continuous time: more beats raise its panel_count; a new scene only at a cut of place or time (`episodes.fit_scenes`) |
 | `prompts.FULL_TEXT` | said after the chapter text: the plan covers it to its last line, which it quotes; a plan that stops short is asked for the rest (`plan_lint.uncovered`) |
 | `prompts.IMPLIED_PEOPLE` | an act done with an unnamed someone (buying, being served) shows them as a role-word extra; a public place in use has its staff |
@@ -179,6 +179,7 @@ docs/            # detailed rules (see top)
   - format, panel counts, aspect, resolution, captions, transitions and `episodes_count`;
   - `dialogue.max_words_per_line` (default 8);
   - `qa.drama_floor` (default 5);
+  - `screenplay.keep_beats` (default 0.7): the share of the source's lines and thoughts the plan's panels must voice (`plan_lint.beat_issues`, `prompts.NARRATIVE_KEPT`);
   - `blocking.scale_frame_m.{portrait,landscape}` (`load_project` → `blocking.configure`);
   - `film.mode` (`single` | `multi-episode`) and `film.prev_summary_doc`: one film, or one chapter of a longer one ([docs/screenplay.md](docs/screenplay.md)).
 - **Inheritance**: `"extends": "<parent>"`; prompts resolve from the root ancestor down (`prompts.resolve_style_file`). A child's `name.md` replaces the parent's file. A `name.patch.md` edits it: `<!-- replace: ## Exact Heading -->` replaces that section (an empty body deletes it), `<!-- append -->` appends. Bad patches raise at load. An `episode_type_<type>.md` is the type block of episodes of that type; action styles add `format.framing_note` and `animation_prohibitions.md`. **Renaming a heading in a parent breaks its children's patches**; run `tests/test_style_extends.py`.

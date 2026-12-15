@@ -250,8 +250,8 @@ NARRATIVE_KEPT = (
     "of the other, a reaction to a turn) is a beat like a spoken line: keep it as '<name> думает: «…»' in the source's "
     "words, and give it a panel whose DIALOGUE SEED is a VO condensing it to its point in 4–5 words. When two people "
     "think in turn, both are kept. Code counts the source's spoken lines and thoughts against the seeds: a plan "
-    "whose panels voice fewer than seven in ten is sent back; too few panels for them is never a shorter narrative. "
-    + SCENE_GROWS)
+    "whose panels voice fewer than {share}% of them is sent back; too few panels for them is never a shorter "
+    "narrative. " + SCENE_GROWS)
 
 # A reveal shown on a body (Dahl's wife reaches for the key with a two-fingered hand) is spoiled or contradicted by any
 # earlier panel that shows that hand whole; the plan must hide it in every earlier panel, across episodes.
@@ -274,6 +274,22 @@ SECRET_KEPT = (
 def dialogue_words(config: dict | None) -> int:
     """The style's word cap for one spoken line (config.json dialogue.max_words_per_line)."""
     return int(((config or {}).get('dialogue') or {}).get('max_words_per_line') or DIALOGUE_WORDS)
+
+
+KEEP_BEATS = 0.7
+
+
+def keep_beats(config: dict | None) -> float:
+    """The share of the source's spoken and thought paragraphs the plan's panels must voice (config.json
+    screenplay.keep_beats): a microdrama's fixed panel budget keeps fewer than a film's."""
+    share = float(((config or {}).get('screenplay') or {}).get('keep_beats', KEEP_BEATS))
+    if not 0 < share <= 1:
+        raise ValueError(f"config screenplay.keep_beats {share}: expected a share in (0, 1]")
+    return share
+
+
+def narrative_kept(config: dict | None) -> str:
+    return NARRATIVE_KEPT.format(share=round(100 * keep_beats(config)))
 
 
 def captions_on(config: dict | None) -> bool:
@@ -373,7 +389,7 @@ def _substitute(text: str, config: dict | None = None) -> str:
             .replace("{{SECRET_KEPT}}", SECRET_KEPT)
             .replace("{{MINOR_VIOLENCE}}", MINOR_VIOLENCE)
             .replace("{{IMPLIED_PEOPLE}}", IMPLIED_PEOPLE)
-            .replace("{{NARRATIVE_KEPT}}", NARRATIVE_KEPT)
+            .replace("{{NARRATIVE_KEPT}}", narrative_kept(config))
             .replace("{{SCENE_GROWS}}", SCENE_GROWS)
             .replace("{{NEAR_SIDE}}", NEAR_SIDE)
             .replace("{{RAKED_SEATING}}", RAKED_SEATING)

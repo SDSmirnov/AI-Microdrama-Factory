@@ -8,7 +8,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from lib.core.prompts import _substitute
+from lib.core.prompts import _substitute, keep_beats, resolve_style_config
 from lib.studio.room_blocking import resting_props
 from lib.studio.screenwriter import cast, episodes, plan_lint, review
 from lib.studio.screenwriter.enforce import canonical_panel_refs, canonical_refs
@@ -233,6 +233,14 @@ class SeedFormTests(unittest.TestCase):
         self.assertIn('слушай может заедем ко мне выпьем по бокалу вина', said)
         self.assertNotIn('руслан сделал паузу', ' '.join(said))
 
+    def test_a_capital_after_a_comma_attribution_starts_a_sentence(self):  # Seventh S3.3 P2
+        source = '— Думаю, да, — ответил Фрелэйн, — Съезд послезавтра закрывается.'
+        split = plan('', scene(['Фрелэйн: «Думаю, да. Съезд послезавтра закрывается.»']))
+        joined = plan('', scene(['Фрелэйн: «Думаю, да, съезд послезавтра закрывается.»']))
+        self.assertEqual(plan_lint.fragment_issues(split, source), [])
+        self.assertEqual(plan_lint.added_lines({}, joined['episodes'][0], source), [])
+        self.assertEqual(plan_lint.added_lines({}, split['episodes'][0], source), [])
+
     def test_a_trimmed_line_or_a_voiceover_is_not_invented(self):
         draft = duel('Руслан: "Как тебе ночная Москва?"')['episodes'][0]
         rewrite = duel('Руслан: "Как тебе ночная Москва?"', 'VO: Нужен весь. С особняком.',
@@ -305,8 +313,22 @@ class BeatTests(unittest.TestCase):
         self.assertIn('no panel voices the thought «Ё‑маё', prompts[-1])
         self.assertEqual(fixed['episodes'][0]['scenes'], fuller['scenes'])
 
+    def test_the_style_sets_the_share_of_beats_voiced(self):  # Seventh microdrama: 48 beats grew 60 panels
+        half = duel('VO: Оплатил — получил. Утром такси.', 'Руслан: "Как тебе ночная Москва?"',
+                    'VO: Отказ. Пусть побегает.', 'Алиса: "Пойдём."')
+        self.assertEqual(plan_lint.voiced(half, DUEL), 4)
+        self.assertTrue(plan_lint.beat_issues(half, DUEL))
+        self.assertEqual(plan_lint.beat_issues(half, DUEL, keep=0.5), [])
+        micro = resolve_style_config('vertical_9_16_microdrama')
+        self.assertEqual((keep_beats({}), keep_beats(micro)), (0.7, 0.5))
+        self.assertIn('fewer than 50% of them', _substitute('{{NARRATIVE_KEPT}}', micro))
+        for bad in (0, 1.5):
+            with self.assertRaises(ValueError):
+                keep_beats({'screenplay': {'keep_beats': bad}})
+
     def test_the_plan_prompt_asks_for_thoughts(self):
         self.assertIn('NARRATIVE KEPT', _substitute('{{NARRATIVE_KEPT}}', {}))
+        self.assertIn('fewer than 70% of them', _substitute('{{NARRATIVE_KEPT}}', {}))
         for style in ('vertical_9_16_generic', 'vertical_9_16_microdrama', 'vertical_9_16_long_arc'):
             text = (Path(__file__).resolve().parent.parent / 'lib/prompting' / style / 'screenplay_episodes.md').read_text()
             self.assertIn('{{NARRATIVE_KEPT}}', text, style)

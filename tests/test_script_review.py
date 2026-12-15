@@ -66,6 +66,15 @@ class ReviewTests(unittest.TestCase):
             fixed, _ = review.review(draft, PROMPTS, CONFIG, FakeLLM())
         self.assertEqual(fixed['episodes'][1], episode(2))
 
+    def test_a_rewrite_that_drops_the_cliffhanger_leaves_the_draft(self):  # Seventh E3: P12 became 'reversal'
+        def ending(hook):
+            return {**episode(2), 'scenes': [{**episode(2)['scenes'][0],
+                                              'scene_instructions': f"P9 [{hook} | ECU | Slopes]:\nACTION: x"}]}
+        draft = {'episodes': [episode(1), ending('cliffhanger')]}
+        fixed, _ = review.review(draft, PROMPTS, CONFIG, FakeLLM({'episodes': [ending('reversal_climax')]}))
+        self.assertEqual(fixed['episodes'][1], ending('cliffhanger'))
+        fixed, _ = review.review(draft, PROMPTS, CONFIG, FakeLLM({'episodes': [ending('cliffhanger')]}))
+        self.assertIs(review._cliffhanger(fixed['episodes'][1]), True)
 
     def test_a_failing_critic_or_editor_leaves_the_draft(self):
         draft = {'episodes': [episode(1), episode(2)]}

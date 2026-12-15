@@ -3,8 +3,10 @@
 import copy
 import json
 import logging
+import re
 from concurrent.futures import ThreadPoolExecutor
 
+from lib.core.prompts import keep_beats
 from lib.core.schemas import SCRIPT_CRITIQUE_SCHEMA
 from lib.core.utils import panel_counts
 from lib.llm.base import BaseLLM
@@ -16,6 +18,13 @@ logger = logging.getLogger(__name__)
 
 EDITOR = ("Rewrite EPISODE {episode_id} below to fix every issue the script editor found; keep everything else as it "
           "is. Where a fix conflicts with the rules above, the rules win. Return the whole episode in the same JSON format, with its episode_id, without raw_narrative.")
+
+
+_CLIFFHANGER = re.compile(r'^P\d+ \[\s*cliffhanger\b', re.M)  # the paywall freeze a series ends on
+
+
+def _cliffhanger(episode: dict) -> bool:
+    return any(_CLIFFHANGER.search(s.get('scene_instructions') or '') for s in episode.get('scenes') or [])
 
 
 def _neighbours(episodes: list, i: int, previously: str = '') -> str:
@@ -43,7 +52,8 @@ def review(screenplay: dict, prompts: dict, config: dict, llm: BaseLLM, characte
     """→ (the screenplay with each faulted episode rewritten, [{episode_id, issues}]). The editor also gets the
     draft's script errors (`plan_lint`) and the lines and thoughts of the text (`text`, else the episodes'
     raw_narrative) its panels lose. A rewrite that adds continuity issues (ledger) or script errors, voices less of
-    the text, or speaks a line neither the draft nor the source has, is dropped and the draft episode kept."""
+    the text, speaks a line neither the draft nor the source has, or loses the draft's cliffhanger, is dropped and the
+    draft episode kept."""
     episodes = screenplay.get('episodes') or []
     if not episodes:
         return screenplay, []
@@ -62,7 +72,7 @@ def review(screenplay: dict, prompts: dict, config: dict, llm: BaseLLM, characte
     def edit(i: int, issues: list[dict]) -> dict:
         draft = episodes[i]
         errors = plan_lint.form_issues({'episodes': [draft]}, source)
-        lost = plan_lint.episode_beat_issues(screenplay, source, i)
+        lost = plan_lint.episode_beat_issues(screenplay, source, i, keep_beats(config))
         issues = issues + [{'problem': str(x), 'fix': 'as the error says'} for x in errors + lost]
         if not issues:
             return draft
@@ -81,6 +91,9 @@ def review(screenplay: dict, prompts: dict, config: dict, llm: BaseLLM, characte
         got = canonical_people(fit_scenes({'episodes': [got]}, options), character_info or {})['episodes'][0]
         if added := plan_lint.added_lines(draft, got, source):
             logger.warning(f"  ⚠️  Episode {draft['episode_id']}: the rewrite invents {added}, the draft stands")
+            return draft
+        if _cliffhanger(draft) and not _cliffhanger(got):
+            logger.warning(f"  ⚠️  Episode {draft['episode_id']}: the rewrite drops the cliffhanger, the draft stands")
             return draft
         if len(plan_lint.form_issues({'episodes': [got]}, source)) > len(errors):
             logger.warning(f"  ⚠️  Episode {draft['episode_id']}: the rewrite adds script errors, the draft stands")

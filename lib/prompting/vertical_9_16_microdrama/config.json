@@ -1,6 +1,9 @@
 {
   "extends": "vertical_9_16_generic",
   "episodes_count": 3,
+  "screenplay": {
+    "keep_beats": 0.5
+  },
   "format": {
     "type": "single_grid_animation",
     "panel_count_options": [4, 6, 9, 10, 12],
