@@ -430,7 +430,7 @@ PASS1_SCHEMA = {
                             "properties": {
                                 "panel_index": {"type": "integer"},
                                 "hook_type": {"type": "string", "description": "Panel role, one value from the HOOK TYPES of the prompt (subtypes after a slash, e.g. cold_open/revelation); none when the panel has no role."},
-                                "duration": {"type": "integer", "description": "Expected seconds. cold_open ≤4, pivot 3–4, default 6."},
+                                "duration": {"type": "integer", "description": "Seconds, 2 to 15: as long as the panel's beats take, about one change every 2–3 s; cold_open, verbal_hook and pivot ≤4."},
                                 "scale": {"type": "string", "enum": ["WS", "MS", "MCU", "CU", "ECU", "Macro"], "description": "Shot scale that best serves this panel's dramatic intent."},
                                 "motion_intent": {"type": "string", "description": "WHY the primary character is acting — their goal, not the action. E.g. 'Pavel deflects blame to avoid accountability'."},
                                 "dialogue_seed": {"type": "string", "description": "Raw starter for dialogue or voiceover, within the style's words per line, expanded in Pass 3. Empty string for silent panels."},
@@ -520,7 +520,7 @@ PASS2_SCHEMA = {
                     "visual_end": {"type": "string", "description": "New unstable state after action — 70+ words. Same spatial language as visual_start."},
                     "lights_and_camera": {"type": "string", "description": "Shot scale, angle, lens, lighting. State camera tracking when character moves significantly."},
                     "references": {"type": "array", "items": {"type": "string"}, "description": "Character/prop reference slugs physically visible in this panel only."},
-                    "location_references": {"type": "array", "items": {"type": "string"}, "description": "Location view ref slug(s) matching camera angle. Rooms have 8 views — select by camera_x/camera_y: y≤0.20→View-From-Entrance, y≥0.80→View-To-Entrance, x≤0.20→View-From-Left-Wall, x≥0.80→View-From-Right-Wall, center→View-Center-To-Far or View-Center-To-Entrance; special: View-By-Far-Wall (1m from far wall, silhouette shots), View-By-Entrance (1m from entrance, door fills frame). Use only slugs that appear in ROOM ANCHOR POINTS."},
+                    "location_references": {"type": "array", "items": {"type": "string"}, "description": "Location view ref slug(s) matching camera angle. Rooms have 10 views — select by camera_x/camera_y: y≤0.20→View-From-Entrance, y≥0.80→View-To-Entrance, x≤0.20→View-From-Left-Wall, x≥0.80→View-From-Right-Wall, center→View-Center-To-Far, View-Center-To-Entrance, View-Center-To-Left or View-Center-To-Right (the wall behind the subjects); special: View-By-Far-Wall (1m from far wall, silhouette shots), View-By-Entrance (1m from entrance, door fills frame). Use only slugs that appear in ROOM ANCHOR POINTS."},
                     "camera_position": {"type": "string", "description": "Where camera is placed relative to room anchors (textual landmark name)."},
                     "vehicle_shot": {"type": "string", "description": VEHICLE_SHOT_DESCRIPTION},
                     "camera_x": {"type": "number", "description": "Camera X in room anchor space [0,1]: 0=image-left wall, 1=image-right wall."},
@@ -1221,6 +1221,8 @@ ANCHOR_SCHEMA = {
                 "View-From-Right-Wall (x≈1, looking toward x=0 wall): lateral=Y (entrance side appears image-left), depth=1-X. "
                 "View-Center-To-Far (center, looking toward y=1): same as From-Entrance. "
                 "View-Center-To-Entrance (center, looking toward y=0): same as To-Entrance. "
+                "View-Center-To-Right (center, looking toward x=1): same as From-Left-Wall. "
+                "View-Center-To-Left (center, looking toward x=0): same as From-Right-Wall. "
                 "View-By-Far-Wall (y≈0.85, looking toward y=1): same as From-Entrance; far wall fills frame. "
                 "View-By-Entrance (y≈0.15, looking toward y=0): same as To-Entrance; entrance door fills frame."
             ),

@@ -14,7 +14,7 @@ For each NEW character:
   - Clothing: as the source and setting give it, with specific fabric textures
   - Age: Specific age or range
   - Distinctive features: only those the source names (marks, accessories, grooming, habitual gesture) or the LOOK block deals (one permanent mark); leave it out otherwise
-  - **Carried and worn items**: only those the bible's facts or the source excerpts name, each with where
+  - **Carried and worn items**: only those the bible's facts (its inferred everyday carry included) or the source excerpts name, each with where
     it is carried (e.g. "in the left inner jacket pocket", "holstered on the right hip"). An item a scene
     takes out of a pocket or bag is carried from the start. The hands are empty: an item is drawn where it is
     carried, never held in a hand (a panel puts it there). Add nothing else: no watch, jewellery,
@@ -143,6 +143,7 @@ This format MUST be used for every Room ref so that per-view renders know exactl
 ## Important for outdoor locations:
 
 Open-air locations (streets, parks, courtyards, alleyways, rooftops, riverbanks, etc.) use type=Outdoor.
+{{OPEN_FRONT}} Its visual_desc places the business's frontage, tables and awning on the street.
 
 ### Outdoor visual_desc — one station, four headings (MANDATORY format):
 Describe every outdoor location from ONE spot, the STATION, about a quarter of the way in, so most of the place lies

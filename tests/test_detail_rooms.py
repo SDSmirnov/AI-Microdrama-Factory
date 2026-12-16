@@ -194,6 +194,37 @@ class DetailRoomsCritiqueTests(unittest.TestCase):
         self.assertEqual(self._saved()['room_vocabulary'], CLEAN_VOCAB)
 
 
+
+class DressedSetTests(unittest.TestCase):
+    """Shekley, a weak vocabulary model: a 12 m² kitchen of a table, a stove and a counter, no chairs."""
+    BARE = [{'id': 'kitchen', 'kind': 'room-wide', 'description': '3 m wide, 4 m deep kitchen.'},
+            {'id': 'kitchen-table', 'kind': 'object'}, {'id': 'stove', 'kind': 'object'},
+            {'id': 'cocktail-counter', 'kind': 'object'}, {'id': 'doorway-to-living-room', 'kind': 'object'}]
+
+    def test_a_bare_room_and_a_table_without_seats_are_flagged(self):
+        from lib.studio.room_geometry import dressing_issues
+        issues = dressing_issues(self.BARE, (3.0, 4.0))
+        self.assertEqual(len(issues), 2)
+        self.assertIn('3 pieces', issues[0])
+        dressed = [*self.BARE, *({'id': i, 'kind': 'object'} for i in ('kitchen-chair-1', 'kitchen-chair-2', 'sink',
+                                                                        'refrigerator', 'wall-cupboards'))]
+        self.assertEqual(dressing_issues(dressed, (3.0, 4.0)), [])
+
+    def test_a_short_vocabulary_gets_one_more_critique_told_what_is_short(self):
+        from lib.studio.artist import room_detail as rd
+        prompts = []
+
+        class LLM:
+            def make_json(self, prompt, schema):
+                prompts.append(prompt)
+                return {'named_positions': DressedSetTests.BARE}
+
+        views = {'View-From-Entrance': {'visual_desc': 'A kitchen 3 m wide and 4 m deep.'}}
+        rd._build_vocabulary(LLM(), 'Kitchen', 'text', views, None, set(), set())
+        self.assertEqual(len(prompts), 3)  # draft, critique, critique told the count
+        self.assertIn('DETERMINISTIC CHECK: 3 pieces', prompts[2])
+        self.assertIn(rd.DRESSED_SET, prompts[0])
+
 if __name__ == '__main__':
     unittest.main()
 

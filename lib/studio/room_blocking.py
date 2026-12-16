@@ -411,8 +411,9 @@ def facing_view(panel: dict, suffix: str, poses: dict[str, Pose], base: str, loo
 def open_view(panel: dict, suffix: str, poses: dict[str, Pose], base: str, lookup, anchors: dict,
               aspect: tuple[int, int] = (9, 16)) -> str:
     """A close shot's view, unless its dolly would see the subject's head only through an opaque part (a phone
-    booth's back panel: Shekley S2P1 filmed the panel): then the usable view through glass or the open side that sees
-    most of the face; the view itself, logged, when every one is walled."""
+    booth's side partition): then the usable view through glass or the open side that sees most of the face. Never
+    one that sees their back (within 60°): the view stays and the sketch's section cut strikes the part, as a wall
+    (Shekley S2: the face at a booth's phone turned to the glass door behind him filmed the back of his head)."""
     scale, subject = scale_of(panel), _subject(panel, poses)
     room_m = tuple(anchors['room_m'])
     if not subject or not _tight(panel, poses, scale, subject, room_m):
@@ -433,9 +434,11 @@ def open_view(panel: dict, suffix: str, poses: dict[str, Pose], base: str, looku
         _, _, fdx, fdy = view_camera(s, anchors)
         return fdx * math.sin(rad) - fdy * math.cos(rad)
 
-    if views := [s for s in usable_views(base, suffix, lookup) if s != suffix and not walled(s)]:
+    if views := [s for s in usable_views(base, suffix, lookup)
+                 if s != suffix and not walled(s) and along(s) < _TOWARD_VIEW]:
         return min(views, key=along)
-    logger.warning(f'    ⚠️  P{panel.get("panel_index")}: every view sees {subject} through a wall; keeping {suffix}')
+    logger.info(f'    P{panel.get("panel_index")}: {subject} is seen through a wall from every view facing them; '
+                f'{suffix} cuts it')
     return suffix
 
 
@@ -490,13 +493,17 @@ def requested_view(panel: dict, suffix: str, poses: dict[str, Pose], base: str, 
     return None
 
 
-_Y_DEPTH_STATIONS = frozenset({
+# The room views of one heading at different depths: a close shot takes the one nearest its camera
+_DEPTH_STATIONS = frozenset({
     'View-From-Entrance', 'View-Center-To-Far', 'View-By-Far-Wall',
     'View-To-Entrance', 'View-Center-To-Entrance', 'View-By-Entrance',
+    'View-From-Left-Wall', 'View-Center-To-Right', 'View-From-Right-Wall', 'View-Center-To-Left',
 })
 
 
-_STATION_AHEAD_M = 0.5  # a depth station's lens may stand this far ahead of the panel camera, no farther
+_STATION_AHEAD_M = 0.5  # a depth station's lens may stand this far ahead of the panel camera, no farther...
+_CLOSE_SCALES = frozenset({'MCU', 'CU', 'ECU'})
+_PAST_CUT_M = 1.0  # ...or, in a close shot, up to this far short of the subject: the frame holds only what lies past
 
 
 def _panel_rig(suffix: str, room_m, room_h: float) -> tuple[float, float]:
@@ -515,21 +522,30 @@ def panel_lens_m(suffix: str, anchors: dict, room_h: float) -> tuple[float, floa
 
 
 def _snap_depth_station(base: str, suffix: str, cam_pos: tuple[float, float, float],
-                        anchors: dict, room_h: float, lookup) -> str:
-    """The Y-axis view of this heading whose lens stands nearest the panel camera in depth, so the background's
-    scale matches (a wall view's lens stands behind its removed wall, not at its canonical spot). Never one whose
-    lens stands past the panel camera: what this camera frames would be behind it (Cafe: Ann 30% in, snapped to
-    Center-To-Far)."""
-    if suffix not in _Y_DEPTH_STATIONS:
+                        anchors: dict, room_h: float, lookup, subject_xy: tuple[float, float] | None = None) -> str:
+    """The room view of this heading whose lens stands nearest the panel camera in depth, along the room or across
+    it, so the background's scale matches (a wall view's lens stands behind its removed wall, not at its canonical
+    spot): a CU on a lecturer at the blackboard takes By-Far-Wall, an MS Center-To-Far. Never one whose lens stands
+    past the panel camera: what this camera frames would be behind it (Cafe: Ann 30% in, snapped to
+    Center-To-Far); a close shot's (subject_xy) may stand up to _PAST_CUT_M short of its subject, who is all it
+    frames."""
+    if suffix not in _DEPTH_STATIONS:
         return suffix
-    heading = view_camera(suffix, anchors)[2:]
-    lens_y = {s: panel_lens_m(s, anchors, room_h)[1] for s in usable_views(base, suffix, lookup)
-              if s in _Y_DEPTH_STATIONS and view_camera(s, anchors)[2:] == heading}
-    behind = [s for s, y in lens_y.items() if (y - cam_pos[1]) * heading[1] <= _STATION_AHEAD_M]
-    return min(behind, key=lambda s: abs(lens_y[s] - cam_pos[1]), default=suffix)
+    fx, fy = heading = view_camera(suffix, anchors)[2:]
+
+    def depth(s: str) -> float:
+        x, y = panel_lens_m(s, anchors, room_h)
+        return (x - cam_pos[0]) * fx + (y - cam_pos[1]) * fy  # how far ahead of the panel camera
+
+    reach = max(_STATION_AHEAD_M, ((subject_xy[0] - cam_pos[0]) * fx + (subject_xy[1] - cam_pos[1]) * fy - _PAST_CUT_M)
+                if subject_xy else 0.0)
+    ahead = {s: depth(s) for s in usable_views(base, suffix, lookup)
+             if s in _DEPTH_STATIONS and view_camera(s, anchors)[2:] == heading}
+    return min((s for s, a in ahead.items() if a <= reach), key=lambda s: abs(ahead[s]), default=suffix)
 
 
 SIDE_VIEWS = ('View-From-Left-Wall', 'View-From-Right-Wall')
+ACROSS_VIEWS = (*SIDE_VIEWS, 'View-Center-To-Left', 'View-Center-To-Right')  # looking across the room
 _AXIAL_RATIO = 2.0  # a place this many times deeper than wide, entered at an end, is filmed along its length
 
 
@@ -549,7 +565,7 @@ def usable_views(base: str, suffix: str, lookup) -> list[str]:
     (re-)rendered by `room-views`, so a screenplay written while rooms are still being detailed and rendered turns the
     same way (WWIMF: six failed views left every panel on the entrance axis, the mirror close-ups in profile)."""
     family = VIEW_CANONICAL.get(suffix, suffix)
-    side = SIDE_VIEWS if axial(base, lookup) else ()
+    side = ACROSS_VIEWS if axial(base, lookup) else ()
     if family == 'View-Primary' and rooftop(base):  # its edge views: the aerial frames no panel, old cards no roof
         side = {s for s in _VIEW_CAMERA if s not in ROOFTOP_EDGE_VIEWS}
     return [s for s in _VIEW_CAMERA if VIEW_CANONICAL.get(s, s) == family and s not in side and lookup(f'{base}-{s}')]
@@ -677,6 +693,16 @@ def _lens_hits(pos, target, parts: list) -> list[str]:
 _HOLDS_M = 0.3  # a part this close around the target holds it (the bed a man lies on): it never hides him
 
 
+def _hollows(parts: list, point) -> set[str]:
+    """Ids of the hollow shapes (a booth: several parts) whose parts' bounds hold the point: the sketch strikes their
+    walls between a lens and who stands inside (shapes.walls_in)."""
+    bounds = {}
+    for oid, lo, hi in parts:
+        n, blo, bhi = bounds.get(oid, (0, lo, hi))
+        bounds[oid] = n + 1, tuple(map(min, blo, lo)), tuple(map(max, bhi, hi))
+    return {oid for oid, (n, lo, hi) in bounds.items() if n > 1 and all(lo[i] <= point[i] <= hi[i] for i in range(3))}
+
+
 def _hides(pos, target, opaque: list) -> bool:
     """An opaque part across the line to the target, other than one holding it (glass is seen through)."""
     d = [t - p for p, t in zip(pos, target)]
@@ -692,7 +718,7 @@ def _free_lens(pos, target, poses: dict[str, Pose], room_m, anchors: dict, keep=
     clear means outside every part and body, nothing struck and no opaque part hiding the target. Else it stays,
     logged: the sketch strikes what it stands in (a bed at the head of a lying man, a booth's back panel)."""
     parts = solid_parts(anchors, room_m)
-    if not (hit := _lens_hits(pos, target, parts)):
+    if not (hit := set(_lens_hits(pos, target, parts)) - _hollows(parts, target)):
         return pos
     opaque = solid_parts(anchors, room_m, glass=False)
     keep = keep or (lambda px, py: (px, py))
@@ -1131,16 +1157,17 @@ def _struck(camera: Camera, box, cut: float) -> bool:
     return cut > 0 and ((box[1] - x) * (tx - x) + (box[2] - y) * (ty - y)) / n < cut
 
 
-def _over_solids(shot: tuple, head, blocks: list) -> tuple:
+def _over_solids(shot: tuple, head, blocks: list, struck: frozenset = frozenset()) -> tuple:
     """Over a low solid hiding the head (Sniper S2P4's parapet): the camera rises over it, or the sketch cuts it
-    (too steep a rise, or one over _OVER_SOLID_TOP_M). A
+    (too steep a rise, or one over _OVER_SOLID_TOP_M). The walls of a booth the head is in are struck (`struck`): over
+    them the lens saw the roof. A
     solid the section cut already strikes stays under an eye-level lens (Learning S1P1: lifted to 2.15 m over the
     wardrobe a camera behind the wall stood in)."""
     camera, note, cut, ots = shot
     pos, dist = camera.position, math.dist(camera.position, head)
     for box in blocks:
         span = _solid_span(pos, head, box)
-        if not span or span[0] <= 0.0 or span[1] >= 1.0 or _struck(camera, box, cut):
+        if not span or span[0] <= 0.0 or span[1] >= 1.0 or box[0] in struck or _struck(camera, box, cut):
             continue
         height = box[5]
         if min(pos[2] + (head[2] - pos[2]) * t for t in span) >= height:
@@ -1160,8 +1187,10 @@ def panel_camera(panel: dict, suffix: str, poses: dict[str, Pose], room_m, room_
     subject = _subject(panel, poses)
     if not anchors or subject not in poses or is_aerial(panel):
         return shot
-    # a booth's glass front is seen through, not climbed (Shekley S2P3 rose over the booth its subject stood in)
-    return _over_solids(shot, _head(poses[subject], room_m), solids(anchors, room_m, glass=False))
+    # a booth's glass front is seen through, its other walls struck: not climbed (Shekley S2P3 rose over its roof)
+    head = _head(poses[subject], room_m)
+    return _over_solids(shot, head, solids(anchors, room_m, glass=False),
+                        frozenset(_hollows(solid_parts(anchors, room_m), head)))
 
 
 def _panel_camera(panel: dict, suffix: str, poses: dict[str, Pose], room_m, room_h: float,
@@ -1758,7 +1787,9 @@ def panel_blocking(panel: dict, scene: dict | None, lookup, aspect: str = '9:16'
                 panel, shot, drawn = wide, trial, seen
                 break
     camera, note, cut, ots = shot
-    snapped = _snap_depth_station(base, suffix, camera.position, anchors, room_h, lookup)
+    snapped = _snap_depth_station(base, suffix, camera.position, anchors, room_h, lookup,
+                                  poses[who].metres(room_m) if who in poses and scale_of(panel) in _CLOSE_SCALES
+                                  else None)
     if snapped != suffix:
         if turned is None:
             turned = f'camera dollied to y={camera.position[1]:.1f}m, matching depth station {snapped}'
@@ -2604,6 +2635,8 @@ _VIEW_FACING_PHRASE: dict[str, str] = {
     'View-By-Entrance':        'the entrance doorway, framed whole',
     'View-From-Left-Wall':     "the room's right wall",
     'View-From-Right-Wall':    "the room's left wall",
+    'View-Center-To-Right':    'the right half of the room',
+    'View-Center-To-Left':     'the left half of the room',
     'View-Primary':            'the primary ahead direction',
     'View-Opposite':           'the reverse direction',
     'View-Ortho-Primary':      'the right side of the location',
@@ -2810,12 +2843,11 @@ def _select_views_for_event(
                 if (dest_xy[1] >= d - near_thresh_m or (is_door and dest_xy[1] >= 0.65 * d)):
                     if 'View-By-Far-Wall' in others and 'View-By-Far-Wall' not in picked:
                         picked.append('View-By-Far-Wall')
-            elif wall == 'right':
-                if 'View-From-Left-Wall' in others and 'View-From-Left-Wall' not in picked:
-                    picked.append('View-From-Left-Wall')
-            elif wall == 'left':
-                if 'View-From-Right-Wall' in others and 'View-From-Right-Wall' not in picked:
-                    picked.append('View-From-Right-Wall')
+            elif wall in ('right', 'left'):
+                facing = ('View-From-Left-Wall', 'View-Center-To-Right') if wall == 'right' else (
+                    'View-From-Right-Wall', 'View-Center-To-Left')
+                if cand := next((c for c in facing if c in others and c not in picked), None):
+                    picked.append(cand)
             if len(picked) >= MAX_EXTRA_TURN_REFS:
                 break
         return picked[:MAX_EXTRA_TURN_REFS]

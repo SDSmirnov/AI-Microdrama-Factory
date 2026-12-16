@@ -197,6 +197,11 @@ def spirit_block(guide: str) -> str:
             f"rules where they would lose it:\n{guide.strip()}\n") if guide.strip() else ''
 
 
+# The shortest panel a clip holds a beat in. The 4 s floor and the fixed 6 s clip were Veo's and Grok's limits a
+# year ago; the I2V models now take 1-15 s, and 15 s (video_max_seconds) is the cap for quality and consistency.
+CLIP_MIN_SECONDS = 2
+
+
 def video_max_seconds() -> int:
     """The longest clip the video model accepts on our transport.
 
@@ -316,6 +321,40 @@ MINOR_VIOLENCE = (
     "witness looking away), sound off screen, and the aftermath (the child on the ground, blood on a sleeve). Never a "
     "panel or a clip of a blow landing on a child, nor a held wide shot of the beating.")
 
+# Casting once invented a watch for every man and a keycard for every office worker (e123d29: casting draws only what
+# the bible gives); the bible infers what a person surely carries instead, as facts casting may draw.
+EVERYDAY_CARRY = (
+    "EVERYDAY CARRY: a person goes about with what their era, sex, age, job and the occasion make certain, unless the "
+    "text says otherwise: a woman out of the house a handbag that suits her and the occasion (a clutch for an evening "
+    "out, a tote at work) holding her wallet, keys, phone, pocket mirror, tissues and lipstick; a man his wallet, keys "
+    "and phone, each in a named pocket; a smoker cigarettes and a lighter; a driver car keys; a job its tools, badge "
+    "or pass. Only what the era and world have (no phone before the 1990s; a cigarette case in the 1950s). Each is a "
+    "feature with source inferred and the era and role as its reason, saying where it is carried; visual_desc draws "
+    "the carrier that shows (the bag, a holster, a bulging pocket), never what is inside it.")
+
+# Shekley S1: the cafe on Lexington's side street was cast as a second street with another awning; the camera cut
+# between the two.
+OPEN_FRONT = (
+    "OPEN FRONT: a business open onto a street or square (a sidewalk cafe's tables, a terrace, a market stall, a "
+    "kiosk, a newsstand) is part of that Outdoor place, never a place of its own: its tables, awning and staff are "
+    "the street's. Its indoor hall (a diner, a shop, a bar, a cafe's room) is its own Room.")
+
+# Shekley S8: eight CUs in a row through a proposal, a twist and a reversal; six of nine scenes opened on an MS.
+SCALE_RUN = 3  # panels in a row at one shot scale, no more (panel_lint.scale_issues)
+SCALE_RHYTHM = (
+    f"SHOT SCALE RHYTHM (checked): the scale moves with the drama. At most {SCALE_RUN} panels in a row at one scale; a "
+    "scene of 6 or more panels uses at least 3 scales (a WS or MS that places the people, CUs on faces, an ECU at the "
+    "peak). The scene's first panel cuts to another scale than the previous scene's last panel (an arc_pickup's match "
+    "cut keeps it), and its sequence of scales is not the previous scene's.")
+
+# Shekley S7: the Gladiatorium's duels, bulls and lions were one line of environment behind two seated people.
+INTENSITY_FIRST = (
+    "INTENSITY FIRST: panels go to the source's most intense moments: the spectacular (a show, a fight, a chase, a "
+    "disaster), the emotionally hard (a loss, a cruelty, a confession), the active (a struggle, a pursuit, an escape). "
+    "A spectacle the text describes is shown, never a backdrop: its performers (a duellist, a lion, a dancer) are "
+    "actors in panels of their own, cut against the watching faces; a watching crowd is drawn, the people in the next "
+    "seats extras named by a role word.")
+
 REVEAL_REACTION = (
     "REVEAL AND REACTION (checked): a `revelation` panel whose primary_target is a thing, or a person someone "
     "recognises, is followed by — or is itself — a CU, ECU or MCU whose primary_target is the person who recognises "
@@ -373,12 +412,15 @@ def film_mode(config: dict | None) -> str:
 # judge accepts it ({{JUST_BEFORE}}, {{JUST_BEFORE_QA}}). A still of the blow itself blurs or reads wrong, and a strike
 # already landed leaves the video model nothing to perform; the mannequin sketch's neutral pose cannot carry it either.
 JUST_BEFORE = (
-    "JUST BEFORE ACTION: `visual_start` is the moment BEFORE the panel's motion, never the action itself: the wind-up "
+    "JUST BEFORE ACTION: `visual_start` is the moment BEFORE the panel's first action, never the action itself (the "
+    "motion may chain several; none has begun): the wind-up "
     "whose potential energy the video model converts into motion. Bad: \"The robot punches the table\" (a still of the "
     "blow comes out blurred or illogical). Good: \"The robot has raised its fist above the table in a fit of rage, a "
     "split second before the strike.\" The fist cocked, the weight loaded, the finger on the trigger, the hand on the "
-    "door handle — not the punch landed, the shot fired, the door flung open. `visual_end` is the settled state just "
-    "after the motion, not its blur. Exception: a `cold_open` first panel may open mid-action.")
+    "door handle — not the punch landed, the shot fired, the door flung open. Never the motion's end state (checked): "
+    "for 'lowers the handset' the handset still at the ear, not 'handset lowered'; for 'collapses' still on their "
+    "feet, not lying. `visual_end` is the settled state just after the motion, not its blur. Exception: a `cold_open` "
+    "first panel may open mid-action.")
 JUST_BEFORE_QA = (
     "JUST BEFORE ACTION: the panel is the start frame of a video clip and shows the instant BEFORE its motion (a fist "
     "raised, a finger on the trigger). That anticipation pose is correct: never flag the action as missing or "
@@ -391,6 +433,7 @@ def _substitute(text: str, config: dict | None = None) -> str:
     return (text
             .replace("{target_language}", TARGET_LANGUAGE)
             .replace("{{VIDEO_MAX_SECONDS}}", str(video_max_seconds()))
+            .replace("{{CLIP_MIN_SECONDS}}", str(CLIP_MIN_SECONDS))
             .replace("{{DIALOGUE_WORDS}}", str(dialogue_words(config)))
             .replace("{{DIALOGUE_ADAPTATION}}", DIALOGUE_ADAPTATION)
             .replace("{{JUST_BEFORE}}", JUST_BEFORE)
@@ -403,6 +446,9 @@ def _substitute(text: str, config: dict | None = None) -> str:
             .replace("{{REMOTE_PARTY}}", REMOTE_PARTY)
             .replace("{{NARRATIVE_KEPT}}", narrative_kept(config))
             .replace("{{SCENE_GROWS}}", SCENE_GROWS)
+            .replace("{{SCALE_RHYTHM}}", SCALE_RHYTHM)
+            .replace("{{OPEN_FRONT}}", OPEN_FRONT)
+            .replace("{{INTENSITY_FIRST}}", INTENSITY_FIRST)
             .replace("{{NEAR_SIDE}}", NEAR_SIDE)
             .replace("{{RAKED_SEATING}}", RAKED_SEATING)
             .replace("{{FILM_SCOPE}}", FILM_SCOPE[film_mode(config)])

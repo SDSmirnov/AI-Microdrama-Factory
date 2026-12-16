@@ -112,6 +112,8 @@ _VIEW_CAMERA: dict[str, tuple[float, float, float, float]] = {
     'View-From-Right-Wall':    (0.98, 0.5, -1.0,  0.0),
     'View-Center-To-Far':      (0.5, 0.5,   0.0, +1.0),
     'View-Center-To-Entrance': (0.5, 0.5,   0.0, -1.0),
+    'View-Center-To-Left':     (0.5, 0.5,  -1.0,  0.0),
+    'View-Center-To-Right':    (0.5, 0.5,  +1.0,  0.0),
     'View-By-Far-Wall':        (0.5, 0.85,  0.0, +1.0),
     'View-By-Entrance':        (0.5, 0.15,  0.0, -1.0),
     'View-Primary':            (0.5, 0.25,  0.0, +1.0),   # outdoor: at the anchors' station
@@ -169,7 +171,8 @@ def rooftop_rig(view_suffix: str, name: str, anchors: dict | None) -> tuple[tupl
 # cross-section (a lens at the station 2 m from a 5.5 m wall framed 4 m of it and cut its floor line off). A By-* cut
 # lies BY_CUT_M from the wall it faces, BY_DEPTH_SHARE of the depth in a shallow room: the wall whole, corner to
 # corner (0.88 m out at the spot, a 62° lens framed a 1 m slab of the door). Panel cameras stand at the spot.
-CUT_STATIONS = frozenset({'View-Center-To-Far', 'View-Center-To-Entrance', 'View-By-Far-Wall', 'View-By-Entrance'})
+CUT_STATIONS = frozenset({'View-Center-To-Far', 'View-Center-To-Entrance', 'View-Center-To-Left', 'View-Center-To-Right',
+                          'View-By-Far-Wall', 'View-By-Entrance'})
 BY_CUT_M, BY_DEPTH_SHARE = 1.5, 0.3
 # An object centred before a station's cut whose far face reaches this far past it is partial: the sketch slices it at
 # the cut and the anchor block lists it apart, never hidden (Martin-Daphne Center-To-Far: the sofa along the left wall,
@@ -321,10 +324,10 @@ def _project_image_x(obj_x: float, obj_y: float, view_suffix: str) -> float:
     view_suffix = ROOFTOP_ALIKE.get(view_suffix, view_suffix)
     if view_suffix in ('View-To-Entrance', 'View-Center-To-Entrance', 'View-By-Entrance', 'View-Opposite'):
         return 1.0 - obj_x
-    if view_suffix in ('View-From-Left-Wall', 'View-Ortho-Primary'):
+    if view_suffix in ('View-From-Left-Wall', 'View-Center-To-Right', 'View-Ortho-Primary'):
         # entrance-side (low Y) → image-right; far-side (high Y) → image-left
         return 1.0 - obj_y
-    if view_suffix in ('View-From-Right-Wall', 'View-Ortho-Opposite'):
+    if view_suffix in ('View-From-Right-Wall', 'View-Center-To-Left', 'View-Ortho-Opposite'):
         # entrance-side (low Y) → image-left; far-side (high Y) → image-right
         return obj_y
     return obj_x  # View-From-Entrance, View-Center-To-Far, View-By-Far-Wall — no mirror
@@ -337,6 +340,8 @@ _VIEW_POSITION_LABEL: dict[str, str] = {
     'View-From-Right-Wall':    'at image-right wall (x=1), looking across room',
     'View-Center-To-Far':      'at room center, facing far wall',
     'View-Center-To-Entrance': 'at room center, facing entrance',
+    'View-Center-To-Left':     'at room center, facing the image-left wall (x=0)',
+    'View-Center-To-Right':    'at room center, facing the image-right wall (x=1)',
     'View-By-Far-Wall':        'room cut ~1.5 m before the far wall, facing it: the far wall whole',
     'View-By-Entrance':        'room cut ~1.5 m before the entrance, facing it: the entrance wall whole',
     'View-Primary':            'at the station, facing the primary direction (toward y=1)',
@@ -355,6 +360,8 @@ _VIEW_FACING_WALL: dict[str, str] = {
     'View-From-Right-Wall':    'image-left wall  (looking toward x=0)',
     'View-Center-To-Far':      'far wall  (looking toward y=1)',
     'View-Center-To-Entrance': 'entrance wall  (looking toward y=0)',
+    'View-Center-To-Left':     'image-left wall  (looking toward x=0)',
+    'View-Center-To-Right':    'image-right wall  (looking toward x=1)',
     'View-By-Far-Wall':        'far wall  (looking toward y=1)',
     'View-By-Entrance':        'entrance wall  (looking toward y=0)',
     'View-Primary':            'far end  (looking toward y=1)',
@@ -380,6 +387,8 @@ _VIEW_HFOV: dict[str, int] = {
     'View-From-Right-Wall':    90,
     'View-Center-To-Far':      75,
     'View-Center-To-Entrance': 75,
+    'View-Center-To-Left':     75,
+    'View-Center-To-Right':    75,
     'View-By-Far-Wall':        62,
     'View-By-Entrance':        62,
 }

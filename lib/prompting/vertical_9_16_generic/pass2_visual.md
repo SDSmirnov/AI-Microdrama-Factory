@@ -209,8 +209,8 @@ Apply the matching projection rule (center band = [0.35, 0.65] on the lateral ax
 |---|---|
 | `View-From-Entrance` / `View-Center-To-Far` / `View-By-Far-Wall` / `View-Primary` | **toward far wall** (camera at y≈0, looking toward y=1) |
 | `View-To-Entrance` / `View-Center-To-Entrance` / `View-By-Entrance` / `View-Opposite` | **toward entrance** (camera at y≈1, looking toward y=0) |
-| `View-From-Left-Wall` | **toward right wall** (camera at x≈0, looking toward x=1) |
-| `View-From-Right-Wall` | **toward left wall** (camera at x≈1, looking toward x=0) |
+| `View-From-Left-Wall` / `View-Center-To-Right` | **toward right wall** (camera at x≈0 or center, looking toward x=1) |
+| `View-From-Right-Wall` / `View-Center-To-Left` | **toward left wall** (camera at x≈1 or center, looking toward x=0) |
 
 For each actor, compare `actor.chest_direction` with `camera_direction`:
 
@@ -510,19 +510,23 @@ Priority order — first rule that matches wins:
 5. center-room (0.20–0.80 on both axes): use the background-element rule:
    - far wall behind subjects → `View-Center-To-Far`
    - entrance wall behind subjects → `View-Center-To-Entrance`
+   - image-left wall behind subjects → `View-Center-To-Left`
+   - image-right wall behind subjects → `View-Center-To-Right`
 6. SPECIAL — use ONLY when the shot explicitly requires wall-proximity framing:
    - `View-By-Far-Wall` — room cut ~1.5 m before the far wall; far wall framed whole; silhouette-against-light shots.
    - `View-By-Entrance` — room cut ~1.5 m before the entrance; entrance wall framed whole; threshold/doorway shots.
 
 AVAILABILITY: side-wall, center, and by-wall views may not exist for every room. If the slug does not appear in ROOM ANCHOR POINTS, fall back to `View-From-Entrance` (camera_y ≤ 0.5) or `View-To-Entrance` (camera_y > 0.5). NEVER write a slug that does not appear in the anchor data or its listed counterparts.
 
-**Rooms — eight views:**
+**Rooms — ten views:**
 - `{Room}-View-From-Entrance` — entrance axis; X coordinates map left/right directly.
 - `{Room}-View-To-Entrance` — entrance axis reversed; L/R **swapped**, depth reversed.
 - `{Room}-View-From-Left-Wall` — lateral axis; **1−Y** drives L/R (low Y = entrance side = frame-right). X drives depth.
 - `{Room}-View-From-Right-Wall` — lateral axis mirrored; **Y** drives L/R (low Y = entrance side = frame-left). 1−X drives depth.
 - `{Room}-View-Center-To-Far` — center/entrance axis; same L/R as View-From-Entrance. Shallower depth.
 - `{Room}-View-Center-To-Entrance` — center/entrance axis reversed; L/R **swapped** vs View-From-Entrance.
+- `{Room}-View-Center-To-Left` — from the center toward the image-left wall; L/R as View-From-Right-Wall. Shallower depth.
+- `{Room}-View-Center-To-Right` — from the center toward the image-right wall; L/R as View-From-Left-Wall. Shallower depth.
 - `{Room}-View-By-Far-Wall` — ~1.5 m before the far wall; same L/R as View-From-Entrance. Far wall framed whole; no mid-room furniture.
 - `{Room}-View-By-Entrance` — ~1.5 m before the entrance; L/R **swapped** (same as View-To-Entrance). Entrance wall framed whole; no mid-room furniture.
 
@@ -561,10 +565,10 @@ View-By-Far-Wall: far wall framed whole, corner to corner — no mid-room furnit
 View-By-Entrance: entrance wall framed whole, corner to corner — no mid-room furniture.
 If zones have `visual_disposition_hint_to_entrance`, use it as the `visual_start` starting point.
 
-**View-From-Left-Wall** (camera x≈0, looking toward x=1 wall):
+**View-From-Left-Wall / View-Center-To-Right** (camera x≈0 or center, looking toward x=1 wall):
 Image-left-wall axis — lateral = **1−Y**. `y < 0.35` (entrance side) → frame-right. `y > 0.65` (far side) → frame-left.
 Depth: low-X near/foreground → high-X (image-right wall) background.
 
-**View-From-Right-Wall** (camera x≈1, looking toward x=0 wall):
+**View-From-Right-Wall / View-Center-To-Left** (camera x≈1 or center, looking toward x=0 wall):
 Image-right-wall axis — lateral = **Y**. `y < 0.35` (entrance side) → frame-left. `y > 0.65` (far side) → frame-right.
 Depth: high-X near/foreground → low-X (image-left wall) background.

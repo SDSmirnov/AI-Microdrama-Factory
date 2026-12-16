@@ -52,6 +52,8 @@ BEHIND_CAMERA = {
     'View-From-Right-Wall': 'the right wall (x=1) and everything mounted on it',
     'View-Center-To-Far': 'the entrance wall with its door, and the entrance half of the room',
     'View-Center-To-Entrance': 'the far wall with its windows, and the far half of the room',
+    'View-Center-To-Left': 'the right wall (x=1) and the right half of the room',
+    'View-Center-To-Right': 'the left wall (x=0) and the left half of the room',
     'View-By-Far-Wall': 'the entrance wall and all mid-room furniture: the room is cut ~1.5 m before the far wall',
     'View-By-Entrance': 'the far wall and all mid-room furniture: the room is cut ~1.5 m before the entrance wall',
     # Outdoor: View-Primary at the station, the others a quarter in looking across the middle (view_geometry.view_camera).
@@ -76,7 +78,8 @@ def behind_camera_rule(view_suffix: str) -> str:
 
 
 ROOM_VIEW_SUFFIXES = ('View-From-Entrance', 'View-To-Entrance', 'View-From-Left-Wall', 'View-From-Right-Wall',
-                      'View-Center-To-Far', 'View-Center-To-Entrance', 'View-By-Far-Wall', 'View-By-Entrance')
+                      'View-Center-To-Far', 'View-Center-To-Entrance', 'View-Center-To-Left', 'View-Center-To-Right',
+                      'View-By-Far-Wall', 'View-By-Entrance')
 # One walkable level is one room: an attic, loft, mezzanine, gallery or theatre balcony is a room of its own. Room
 # detail, render and QA prompts all read it through view_rule; room_plan's check rejects a floor above HEADROOM_M.
 LEVEL_OPENING = (f"ONE LEVEL, ONE ROOM: this room is one walkable floor. Stairs up to another level (an attic, a "
@@ -115,6 +118,35 @@ FUNCTIONAL_LAYOUT = (f"FUNCTIONAL LAYOUT: nothing creates an unintended obstacle
                      f"never layer them in front of a console or shelf. Every seat turns toward what it is used with: "
                      f"the table, screen or people of its group; seats flanking one table face it from both sides, "
                      f"never the same way.")
+# Shekley, a weak vocabulary model: a kitchen of a table, a stove and a counter, chairs, sink and icebox missing; a
+# hotel room with no wardrobe or lamp; "the right wall is bare plaster" written where nothing said so. The renders
+# looked like an empty 3D model. The vocabulary and its critique read DRESSED_SET; dressing_issues counts the pieces.
+M2_PER_PIECE, PIECES = 4.0, (6, 12)  # a dressed room holds a piece per this many m², within these bounds
+DRESSED_SET = ("DRESSED SET: the room is furnished as a real one of its kind and era in use, never a bare stage: the "
+               "furniture, appliances, storage, lighting, textiles, wall decor and surface clutter such a room "
+               f"typically holds, about one piece per {M2_PER_PIECE:g} m² of floor ({PIECES[0]} to {PIECES[1]} or "
+               "more), unless the text says it is bare. A table people eat or work at has its chairs; a kitchen its "
+               "sink, cupboards and refrigerator or icebox; a bedroom its wardrobe and lamps; a shop its till, stock "
+               "and display. A wall is called bare only to forbid an invented door or window, never to leave it "
+               "empty of what such a room puts there.")
+_NOT_PIECES = frozenset({'door', 'window', 'gate', 'panel'})
+_TABLES, _SEATS_AT = frozenset({'table'}), frozenset({'chair', 'sofa', 'bench'})
+
+
+def dressing_issues(vocabulary: list[dict], room_m) -> list[str]:
+    """DRESSED_SET in code: fewer pieces than the room's floor asks for, or a table with no seat in the room."""
+    kinds = [classify_object({'id': p['id'], 'label': p['id'].replace('-', ' ')})
+             for p in vocabulary if p.get('kind') == 'object' and p.get('id')]
+    pieces = [k for k in kinds if k not in _NOT_PIECES]
+    issues = []
+    if room_m and len(pieces) < (need := int(min(PIECES[1], max(PIECES[0], room_m[0] * room_m[1] / M2_PER_PIECE)))):
+        issues.append(f"{len(pieces)} pieces of furniture and dressing in {room_m[0] * room_m[1]:.0f} m²: a furnished "
+                      f"room of this kind holds at least {need}; add what it typically holds")
+    if _TABLES & set(kinds) and not _SEATS_AT & set(kinds):
+        issues.append("a table with no chair, bench or sofa in the room: give it its seats")
+    return issues
+
+
 # A bar or shop counter pushed against the wall leaves the barman or cashier nowhere to stand (frequent in earlier
 # plans). Read by the vocabulary, its critique and PLAN_RULES; room_plan._service_issues checks STAFF_AISLE_M.
 SERVICE_AISLE_M, STAFF_AISLE_M = 0.9, 0.6  # asked for, and the least a person stands in

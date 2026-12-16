@@ -582,7 +582,8 @@ class MirrorTests(unittest.TestCase):
                   ref='Hall-View-To-Entrance', drama_requirements={'shot_scale': 'ECU'})
         b = panel_blocking(p, None, refs.get)
         self.assertEqual(round(b.poses['Bride'].facing_deg), 90)
-        self.assertEqual(b.suffix, 'View-From-Right-Wall')
+        # looking at her face from the mirror's side; mid-room, the center station's background matches the ECU
+        self.assertEqual(b.suffix, 'View-Center-To-Left')
 
 
 class HeldPropFocusTests(unittest.TestCase):

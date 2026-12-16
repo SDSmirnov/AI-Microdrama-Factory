@@ -5,7 +5,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from lib.core.prompts import DIALOGUE_ADAPTATION, REMOTE_PARTY, _substitute, load_prompts, resolve_style_file
+from lib.core.prompts import (DIALOGUE_ADAPTATION, INTENSITY_FIRST, OPEN_FRONT, REMOTE_PARTY, _substitute, load_prompts,
+                              resolve_style_file)
 from lib.studio import panel_lint
 from lib.studio.ledger import Issue
 from lib.studio.screenwriter.enforce import _enforce_lint, _retry
@@ -108,8 +109,8 @@ class MotionIssueTests(unittest.TestCase):
         self.assertEqual(panel_lint.motion_issues(p3, 1, p1=p1), [])
 
     def test_voiceover_colon_is_not_a_speaker_prefix(self):
-        p3 = {'panels': [{'panel_index': 1, 'motion_prompt': '', 'duration': 1, 'dialogue': '',
-                          'voiceover': 'Wait: ' + 'z' * 20}]}
+        p3 = {'panels': [{'panel_index': 1, 'motion_prompt': '', 'duration': 2, 'dialogue': '',
+                          'voiceover': 'Wait: ' + 'z' * 50}]}
         self.assertEqual(len(panel_lint.motion_issues(p3, 1)), 1)
 
 
@@ -300,6 +301,90 @@ class CallTests(unittest.TestCase):
         for style in sorted(p.parent.name for p in styles.glob('*/config.json')):
             for name in ('screenplay_episodes', 'pass1a_state'):
                 self.assertIn(REMOTE_PARTY, _substitute(resolve_style_file(style, name) or ''), (style, name))
+
+
+def scales(*names, first_hook=''):
+    return {'panels': [{'panel_index': i, 'scale': s, 'hook_type': first_hook if i == 1 else ''}
+                       for i, s in enumerate(names, 1)]}
+
+
+class ScaleRhythmTests(unittest.TestCase):
+    """Shekley: eight CUs in a row in S8; S2 opened on the CU S1 closed on."""
+
+    def test_a_long_run_of_one_scale_is_flagged_once(self):
+        issues = panel_lint.scale_issues(scales('MS', 'CU', 'CU', 'CU', 'CU', 'CU', 'ECU'), 8)
+        self.assertEqual([i.panel_index for i in issues], [5])
+
+    def test_a_long_scene_needs_three_scales(self):
+        issues = panel_lint.scale_issues(scales('MS', 'CU', 'MS', 'CU', 'MS', 'CU'), 8)
+        self.assertEqual([i.panel_index for i in issues], ['scene'])
+
+    def test_the_cut_between_scenes_changes_scale(self):
+        self.assertEqual([i.panel_index for i in panel_lint.scale_issues(scales('CU', 'MS', 'ECU'), 2, ['MS', 'CU'])], [1])
+        self.assertEqual(panel_lint.scale_issues(scales('CU', 'MS', 'ECU', first_hook='arc_pickup'), 2, ['MS', 'CU']),
+                         [])
+
+    def test_the_previous_scenes_sequence_is_not_repeated(self):
+        issues = panel_lint.scale_issues(scales('MS', 'CU', 'ECU'), 2, ['MS', 'CU', 'ECU'])
+        self.assertEqual([i.panel_index for i in issues], ['scene'])
+
+    def test_a_varied_scene_passes(self):
+        self.assertEqual(panel_lint.scale_issues(scales('MS', 'CU', 'MS', 'CU', 'ECU', 'MS', 'CU', 'ECU', 'CU'), 1,
+                                                 ['CU', 'ECU', 'CU']), [])
+
+
+class SharedRuleTests(unittest.TestCase):
+    def test_every_style_plans_for_intensity_and_casts_open_fronts_on_their_street(self):
+        for style in ('vertical_9_16_generic', 'vertical_9_16_microdrama', 'vertical_9_16_long_arc', 'action_movie_9_16',
+                      'action_movie_16_9_wide'):
+            prompts, _ = load_prompts(style)
+            self.assertIn(INTENSITY_FIRST, prompts['screenplay_episodes'], style)
+            self.assertIn(INTENSITY_FIRST, prompts['pass1a_state'], style)
+            self.assertIn(OPEN_FRONT, prompts['casting'], style)
+
+
+class JustBeforeTests(unittest.TestCase):
+    """Shekley: 'lowers the handset' started on 'handset lowered at waist height'; 'collapses over the coffee table'
+    on him already lying (prompts.JUST_BEFORE)."""
+
+    def test_the_motion_done_in_the_start_frame_is_flagged(self):
+        issues = panel_lint.done_issues('Stenton lowers the black rotary handset and sets his jaw',
+                                        'Stenton: standing, right hand holding the black handset lowered at waist', 2, 7)
+        self.assertEqual(len(issues), 1)
+        self.assertIn('handset already lowered', issues[0].message)
+        self.assertEqual(len(panel_lint.done_issues('He reaches for his pistol and collapses over the coffee table',
+                                                    'Stenton: lying, eyelids half lowered', 9, 6)), 1)
+
+    def test_the_wind_up_passes(self):
+        self.assertEqual(panel_lint.done_issues('Stenton pushes the middle booth door open',
+                                                'left hand on the booth door handle, door not yet pushed', 2, 6), [])
+        self.assertEqual(panel_lint.done_issues('He raises the pistol to the window',
+                                                'pistol held low in his lap, chin raised 5 degrees', 4, 6), [])
+        self.assertEqual(panel_lint.done_issues('He falls fully asleep on the bed', 'lying, eyelids half-closed', 3, 6), [])
+
+    def test_pass2_lint_skips_a_cold_open(self):
+        p1 = {'panels': [{'panel_index': 1, 'hook_type': 'cold_open', 'motion_intent': 'He lowers the handset'},
+                         {'panel_index': 2, 'hook_type': 'context', 'motion_intent': 'He lowers the handset'}]}
+        p2 = {'panels': [{'panel_index': i, 'visual_start': 'handset lowered at his waist'} for i in (1, 2)]}
+        self.assertEqual([i.panel_index for i in panel_lint.visual_issues(p2, None, 1, p1=p1)], [2])
+
+
+class DurationTests(unittest.TestCase):
+    """The old 4 s floor and fixed 6 s clip were provider limits; panels run 2-15 s by their beats."""
+
+    def test_a_panel_runs_two_seconds_up_to_the_model_cap(self):
+        def issues(seconds, hook='context'):
+            return panel_lint.duration_issues({'panel_index': 1, 'duration': seconds, 'hook_type': hook}, 1)
+        self.assertEqual(issues(2), [])
+        self.assertEqual(issues(14), [])
+        self.assertIn('under the 2s', issues(1)[0].message)
+        self.assertEqual(len(issues(5, 'pivot')), 1)
+
+    def test_no_prompt_anchors_on_a_six_second_clip(self):
+        from lib.core import schemas
+        self.assertNotIn('default 6', Path(schemas.__file__).read_text(encoding='utf-8'))
+        for style in ('vertical_9_16_generic', 'action_movie_9_16'):
+            self.assertNotIn('~6 seconds', load_prompts(style)[0]['motion_dynamics'])
 
 if __name__ == '__main__':
     unittest.main()

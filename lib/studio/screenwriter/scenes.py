@@ -39,6 +39,7 @@ from lib.studio.screenwriter.passes import (
     _resolve_effective_char_info,
     framed_state,
     pass2_frames,
+    scene_scales,
 )
 
 logger = logging.getLogger(__name__)
@@ -83,7 +84,9 @@ def generate_scene_4pass(
                                    correction=correction)
 
     p1 = _enforce_lint(run_1(), run_1, lambda r: panel_lint.count_issues(r, scene_spec.get('panel_count', 9), scene_id)
-                       + panel_lint.architecture_issues(r, scene_id) + panel_lint.reveal_issues(
+                       + panel_lint.architecture_issues(r, scene_id)
+                       + panel_lint.scale_issues(r, scene_id, scene_scales((prev_episode_exit or {}).get('scene')))
+                       + panel_lint.reveal_issues(
         r, scene_id, lambda name: cast.person(name, character_info)), 'Pass 1', patch=False)
     if not p1:
         return None

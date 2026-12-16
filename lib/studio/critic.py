@@ -53,6 +53,8 @@ _VIEW_TRUTH_SOURCES: dict[str, list[str]] = {
     'View-From-Right-Wall':    ['View-From-Entrance', 'View-To-Entrance'],
     'View-Center-To-Far':      ['View-From-Entrance', 'View-To-Entrance'],
     'View-Center-To-Entrance': ['View-From-Entrance', 'View-To-Entrance'],
+    'View-Center-To-Left':     ['View-From-Entrance', 'View-To-Entrance'],
+    'View-Center-To-Right':    ['View-From-Entrance', 'View-To-Entrance'],
     'View-By-Far-Wall':        ['View-From-Entrance', 'View-To-Entrance'],
     'View-By-Entrance':        ['View-From-Entrance', 'View-To-Entrance'],
 }
@@ -102,6 +104,18 @@ _VIEW_SPATIAL_RULES: dict[str, str] = {
         "Left/right are SWAPPED vs View-From-Entrance (image-left wall is now image-right). "
         "Entrance door fills the mid-background — it should look closer than in View-To-Entrance. "
         "Far wall must NOT be visible — it is directly behind the camera."
+    ),
+    'View-Center-To-Left': (
+        "Camera at center of room, looking toward the image-left wall (x=0), square-on. "
+        "Entrance-side objects (low Y) appear on image-left; far-side objects (high Y) appear on image-right. "
+        "The image-left wall fills the mid-background — it should look closer than in View-From-Right-Wall. "
+        "The image-right wall must NOT be visible — it is directly behind the camera."
+    ),
+    'View-Center-To-Right': (
+        "Camera at center of room, looking toward the image-right wall (x=1), square-on. "
+        "Entrance-side objects (low Y) appear on image-right; far-side objects (high Y) appear on image-left. "
+        "The image-right wall fills the mid-background — it should look closer than in View-From-Left-Wall. "
+        "The image-left wall must NOT be visible — it is directly behind the camera."
     ),
     'View-By-Far-Wall': (
         "The room is cut ~1.5 m before the far wall / window side; the camera looks at the far wall square-on. "
@@ -672,6 +686,8 @@ def analyze_panel(
         'Interior-To-Entrance':    'toward the windshield (camera behind the rear seat)',
         'View-From-Left-Wall':     'toward right wall (camera at x=0 → looking toward x=1)',
         'View-From-Right-Wall':    'toward left wall (camera at x=1 → looking toward x=0)',
+        'View-Center-To-Right':    'toward right wall (camera at center → looking toward x=1)',
+        'View-Center-To-Left':     'toward left wall (camera at center → looking toward x=0)',
         'View-Ortho-Primary':      'toward the x=1 side (camera on the x=0 side, 90° right of primary)',
         'View-Ortho-Opposite':     'toward the x=0 side (camera on the x=1 side, 90° left of primary)',
     }

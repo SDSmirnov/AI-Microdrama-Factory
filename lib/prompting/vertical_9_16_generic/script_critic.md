@@ -20,7 +20,7 @@ Check in priority order (story and comprehension breaks first, visual craft seco
 4. **Told, not shown** — Voiceover or exposition explains an event, memory, or emotion over a static face when `raw_narrative` provides concrete imagery or physical action that can be played visually (e.g., a short flashback or visual beat). A memory or another time shown on screen is its own flashback scene of 2–4 panels, never inserts inside a present scene.
 5. **Dead stretch** — Three or more consecutive panels with no visual change, no speech, and no voiceover. (A 1–2 panel silent pause for tension or impact is fine.)
 6. **Wrong length** — A scene spends too many panels on low-stakes business, or rushes past a turning point too quickly for it to land.
-7. **Monotony** — Flat visual rhythm across a scene: the same shot scale or angle repeated panel after panel with no visual build (e.g., WS → MS → CU) toward the scene's turn.
+7. **Monotony** — Flat visual rhythm across a scene: the same shot scale or angle repeated panel after panel with no visual build (e.g., WS → MS → CU) toward the scene's turn, or a scene breaking {{SCALE_RHYTHM}}
 
 ## What NOT to flag
 

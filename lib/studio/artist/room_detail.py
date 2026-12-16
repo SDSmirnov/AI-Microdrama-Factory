@@ -17,7 +17,8 @@ from lib.studio import vehicle_templates
 from lib.studio.archivist import complex_of, find_entity, load_bible, place_block, shared_design
 from lib.studio.artist.catalog import load_character_refs
 from lib.studio.artist.view_catalog import _ROOM_VIEWS
-from lib.studio.room_geometry import CABIN, FUNCTIONAL_LAYOUT, SERVICE_COUNTER, view_rule
+from lib.studio.artist.view_geometry import _parse_room_dims
+from lib.studio.room_geometry import CABIN, DRESSED_SET, FUNCTIONAL_LAYOUT, SERVICE_COUNTER, dressing_issues, view_rule
 from lib.studio.room_models import _singular, classify_object, count_before
 
 logger = logging.getLogger(__name__)
@@ -167,10 +168,11 @@ def _build_vocabulary_prompt(base: str, text: str, views: dict, bible: str = '')
         "  evelyn-mirror-zone, man-center-zone): people move, zones stay.\n"
         "- kind: object (furniture, fixture, opening, prop), zone (a standing spot or open floor, never on "
         "  furniture) or room-wide (the room as a whole, its size, light or atmosphere). A thing the text says "
-        "  is absent is no entry: write the bare wall into the room-wide description.\n"
+        "  is absent is no entry: write it into the room-wide description.\n"
         f"- {SPOT_RULE}\n"
         f"- {SEAT_ROWS_RULE}\n"
         f"- {RAKED_SEATING}\n"
+        f"- {DRESSED_SET}\n"
         f"- {FUNCTIONAL_LAYOUT}\n"
         f"- {SERVICE_COUNTER}\n"
         f"- {CABIN}\n"
@@ -236,7 +238,7 @@ _ARCHITECTURE_RULE = (
 
 
 def _build_vocabulary_critique_prompt(base: str, text: str, entrance_desc: str,
-                                      vocabulary: list[dict], bible: str = '') -> str:
+                                      vocabulary: list[dict], bible: str = '', note: str = '') -> str:
     vocab = json.dumps(vocabulary, indent=1, ensure_ascii=False)
     return (
         "You are a script supervisor auditing a set decorator's named-position vocabulary "
@@ -263,7 +265,9 @@ def _build_vocabulary_critique_prompt(base: str, text: str, entrance_desc: str,
         "room itself, its size, light or atmosphere. An entry for something absent is removed.\n"
         f"10. Spots: {SPOT_RULE} {SEAT_ROWS_RULE}\n"
         "11. Separate wall art, tabletop monitors and floor stripes into distinct object entries; remove any "
-        "future-state debris/damage entry that is not present at scene baseline.\n\n"
+        "future-state debris/damage entry that is not present at scene baseline.\n"
+        f"12. Dressing: {DRESSED_SET} A missing typical piece is a defect: add it.\n"
+        f"{note}\n"
         "Return every defect in issues and the corrected named_positions. Typical set "
         "dressing the story does not contradict may stay; invented openings may not."
     )
@@ -304,10 +308,10 @@ def _build_view_critique_prompt(base: str, suffix: str, camera: str, original_de
 
 
 def _critique_vocabulary(llm: BaseLLM, base: str, text: str, entrance_desc: str,
-                         vocabulary: list[dict], bible: str = '') -> list[dict]:
+                         vocabulary: list[dict], bible: str = '', note: str = '') -> list[dict]:
     """One self-critique round on the vocabulary; keeps the draft if the critic fails."""
     result = llm.make_json(
-        _build_vocabulary_critique_prompt(base, text, entrance_desc, vocabulary, bible),
+        _build_vocabulary_critique_prompt(base, text, entrance_desc, vocabulary, bible, note),
         ROOM_VOCABULARY_CRITIQUE_SCHEMA,
     ) or {}
     for issue in result.get('issues') or []:
@@ -358,9 +362,14 @@ def _build_vocabulary(llm: BaseLLM, base: str, text: str, views: dict, story_bib
         logger.warning(f"  ⚠️  {base}: vocabulary pass returned nothing — skipping")
         return []
     entrance_desc = views.get('View-From-Entrance', {}).get('visual_desc', '').strip()
-    vocabulary = _split_seat_rows(base, _impersonal_zones(base, _drop_hand_props(base, _ascii_ids(base, _critique_vocabulary(
-        llm, base, text, entrance_desc, vocab_result['named_positions'], bible
-    )), props), names))
+    vocabulary = _critique_vocabulary(llm, base, text, entrance_desc, vocab_result['named_positions'], bible)
+    room_m = (views.get('View-From-Entrance', {}).get('anchor_points') or {}).get('room_m') or _parse_room_dims(entrance_desc)
+    if issues := dressing_issues(vocabulary, room_m):  # one more round, told what is short
+        logger.warning(f"  ⚠️  {base}: {'; '.join(issues)}")
+        vocabulary = _critique_vocabulary(llm, base, text, entrance_desc, vocabulary, bible,
+                                          "DETERMINISTIC CHECK: " + '; '.join(issues) + '.')
+    vocabulary = _split_seat_rows(base, _impersonal_zones(base, _drop_hand_props(base, _ascii_ids(base, vocabulary),
+                                                                                   props), names))
     logger.info(f"  📐 {base}: {len(vocabulary)} named positions established")
     ids = {p['id'] for p in vocabulary} | {p['row'] for p in vocabulary if 'row' in p}
     if lost := [ft['id'] for ft in (find_entity(story_bible, base) or {}).get('features') or []

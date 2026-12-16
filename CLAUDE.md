@@ -57,7 +57,7 @@ docker compose up webserver                  # viewer: http://localhost:5005/web
 - **Ref**: `ref_thriller/<name>.json` plus `<name>.png`, one per character, room view, vehicle, outdoor view and recurring object. Panels name the refs they show.
 - **Variation**: a separate ref `<Name>-<Variant-Label>` (a costume, an injury, a later look), linked by `character_ref`; the base lists them in `variations`. A panel actor picks one through `visual_ref`.
 - **Views**: one ref per camera, rendered empty.
-  - A room has 8 views; VFE (`View-From-Entrance`) is truth.
+  - A room has 10 views; VFE (`View-From-Entrance`) is truth.
   - An outdoor place has 4 views; `View-Primary` is truth. A rooftop has 9.
   - A vehicle has `Exterior` plus two interior views.
 - **Anchors**: `anchor_points` on the truth view's JSON, with ids from `room_vocabulary`. They are the place's geometry; sketches, positions and cameras are computed from them. **The screenplay is placed on anchor ids: never regenerate anchors of a place that has a screenplay.**
@@ -85,16 +85,21 @@ A rule that the render, critique and QA prompts must all agree on is one constan
 | `prompts.NO_LABEL_TEXT` | anchor ids never appear as lettering |
 | `room_geometry.FUNCTIONAL_LAYOUT` | nothing hides what is watched or bars what is opened; seats face what they are used with (vocabulary, its critique, `PLAN_RULES`; `room_plan._front_issues`) |
 | `room_geometry.SERVICE_COUNTER` | a counter served across stands out from the wall, a staff aisle and zone behind it (vocabulary, its critique, `PLAN_RULES`; `room_plan._service_issues`) |
+| `room_geometry.DRESSED_SET` | a room is furnished as a real one of its kind and era: about a piece per 4 m², a table with its seats; a wall is bare only of invented openings (vocabulary, its critique; `room_geometry.dressing_issues`) |
 | `room_geometry.CABIN` | a booth, cubicle or lift car is one `custom_shape` object, its zone inside and its door on its face (vocabulary, its critique, `PLAN_RULES`; `room_plan._cabin_issues`) |
 | `prompts.AGENTS` | whatever acts on its own (a person, an animal, a robot) is a Character and an actor; a thing handled or used is an Object and a prop |
 | `prompts.MANNEQUIN_LEGEND` | the mannequin's face and hair cap mark direction only; its pose is neutral, and actions come from the text |
 | `prompts.POSTURE_CLASSES` | a posture is a base class (a runner is standing) |
-| `prompts.JUST_BEFORE` / `JUST_BEFORE_QA` | `visual_start` is the moment before the motion (the fist raised, not the punch landed); Pass 3 performs it; QA accepts the anticipation pose |
+| `prompts.JUST_BEFORE` / `JUST_BEFORE_QA` | `visual_start` is the moment before the motion (the fist raised, not the punch landed), never its end state (`panel_lint.done_issues`); Pass 3 performs it; QA accepts the anticipation pose |
 | `prompts.DIALOGUE_ADAPTATION` | drop a minor beat whole, keep each kept line whole, never a fragment; a speech over the word cap splits at sentence ends over panels, only a single over-cap sentence is condensed; a question keeps its answer; a reveal's line is never minor; speech the source reports may be staged as the line it reports (`plan_lint.reported`) |
 | `prompts.NARRATIVE_KEPT` | the condensed narrative is the passage tightened, never a summary; a thought that drives the story is a beat, kept and voiced by a 4–5 word VO; too few panels is never less text, up to the style's `keep_beats` share (`plan_lint.beat_issues`) |
 | `prompts.SCENE_GROWS` | a scene is one place in one continuous time: more beats raise its panel_count; a new scene only at a cut of place or time (`episodes.fit_scenes`) |
 | `prompts.FULL_TEXT` | said after the chapter text: the plan covers it to its last line, which it quotes; a plan that stops short is asked for the rest (`plan_lint.uncovered`) |
 | `prompts.IMPLIED_PEOPLE` | an act done with an unnamed someone (buying, being served) shows them as a role-word extra; a public place in use has its staff |
+| `prompts.EVERYDAY_CARRY` | what a person surely carries for their era, sex, job and occasion is a bible feature, `source: inferred`; casting may draw its visible carrier (bible enrichment; `archivist.carry_gaps` logs a person with none) |
+| `prompts.OPEN_FRONT` | a business open onto a street is part of that Outdoor place; its indoor hall is a Room (names merge, casting) |
+| `prompts.SCALE_RHYTHM` | at most 3 panels in a row at one scale, 3 scales in a long scene, a scene cuts to another scale than the last one ended on (Pass 1, critic; `panel_lint.scale_issues`) |
+| `prompts.INTENSITY_FIRST` | panels go to the most intense moments; a spectacle is shown, its performers actors, its watchers extras (episode plan, Pass 1, Pass 1A) |
 | `prompts.REMOTE_PARTY` | the far end of a call is in another place: shown only in a crosscut of both places, else heard only, as voiceover (episode plan, Pass 1A; `panel_lint.call_issues`) |
 | `prompts.SECRET_KEPT` | what a reveal shows on a body stays hidden in every earlier panel of its bearer, across episodes |
 | `prompts.CAR_SEATED` | car seat posture: body square, only the head turns |

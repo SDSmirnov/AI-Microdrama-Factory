@@ -33,6 +33,7 @@ DO:
 * **Spoken lines come from the source:** a DIALOGUE SEED is a line `rewritten_condensed_narrative` keeps, whole, never a cut fragment of it. No line in the source: `— silence —` or `VO: [inner monologue]`.
 * **Secrets:** {{SECRET_KEPT}}
 * **People:** {{IMPLIED_PEOPLE}} {{REMOTE_PARTY}}
+* **Intensity:** {{INTENSITY_FIRST}}
 * **Source Coverage:** Your response MUST cover the FULL story from beginning to end. Every scene and every event in the source text must appear in at least one episode. No omissions.
 
 ## EPISODE STRUCTURE

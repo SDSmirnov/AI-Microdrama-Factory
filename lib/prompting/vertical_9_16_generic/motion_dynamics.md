@@ -1,6 +1,6 @@
 ## MOTION DYNAMICS — PHYSICAL TIMING REFERENCE FOR I2V PROMPTING
 
-Every I2V clip is **~6 seconds**. Physical movement follows three phases that must all fit inside that window:
+Every I2V clip runs the panel's `duration`, {{CLIP_MIN_SECONDS}}–{{VIDEO_MAX_SECONDS}} s. The tables below measure against a 6 s reference clip: scale "Fills 6s?" to the panel's own duration. Physical movement follows three phases that must all fit inside the clip:
 `Anticipation → Action → Settle/Inertia`
 If any phase is missing from the prompt, the model fills the gap with a visual freeze.
 
@@ -179,7 +179,7 @@ If any phase is missing from the prompt, the model fills the gap with a visual f
 ### HEURISTICS FOR LLM MOTION PROMPTING
 
 **H1 — 2-Second Core Rule**
-If the primary action takes < 2s, the prompt MUST include anticipation + settle to fill 6s.
+If the primary action takes < 2s, the prompt MUST include anticipation + settle to fill the clip's duration.
 > *Bad: "She presses the button."*
 > *Good: "She hesitates, finger hovering (1.5s), presses firmly (0.2s), watches the screen light up (4.3s)."*
 

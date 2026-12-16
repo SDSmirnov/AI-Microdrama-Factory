@@ -38,7 +38,7 @@ from lib.core.schemas import (
     BIBLE_CHUNK_SCHEMA, BIBLE_COMPLEX_SCHEMA, BIBLE_ENRICH_BATCH_SCHEMA, BIBLE_ENRICH_SCHEMA, BIBLE_GLEAN_SCHEMA,
     BIBLE_RESOLVE_SCHEMA, BIBLE_SETUP_BATCH_SCHEMA, BIBLE_TIMELINE_SCHEMA, COMPLEX_KINDS,
 )
-from lib.core.prompts import AGENTS
+from lib.core.prompts import AGENTS, EVERYDAY_CARRY, OPEN_FRONT
 from lib.core.utils import CYR_TO_LAT, DETOURS, atomic_write, detour
 from lib.llm.base import BaseLLM, accepted
 from lib.studio.ledger import PLACE_TYPES, area_of
@@ -799,7 +799,7 @@ Each row: key | name | names used in the text | role | references | other keys u
 
 {chr(10).join(rows)}
 {before}
-Return merges: groups of keys that denote the SAME entity — one person under first name, surname, nickname, title or rank; one room or car under different names. Different rooms of one house, a person and their outfit stay separate. List only groups of two or more keys, each key at most once; ref_name is the canonical Title-Case-Kebab name: proper names copied from the members' names in the text's own script, in the nominative; everything else English.
+Return merges: groups of keys that denote the SAME entity — one person under first name, surname, nickname, title or rank; one room or car under different names. Different rooms of one house, a person and their outfit stay separate. {OPEN_FRONT} An open-front business and the street or square it stands on merge, under the street's name. List only groups of two or more keys, each key at most once; ref_name is the canonical Title-Case-Kebab name: proper names copied from the members' names in the text's own script, in the nominative; everything else English.
 
 Return names: each key whose name is not a production name yet — a common noun in Russian or another language, a bare lowercase key, a vague word — with its production name: Title-Case-Kebab; a place by owner and function (<Owner>-House-Garden, <Owner>-Office); common words in English; proper names exactly as the text writes them. Leave out keys whose name is already right."""
 
@@ -937,7 +937,8 @@ _ENRICH_RULES = """RULES
 3. conflicts: references that cannot both be true (blue eyes in one period, brown in another). Keep the earlier in features, list the clash with both ids, never average. Only a permanent feature or a look can conflict: a passing state (expression, pallor, tears, fatigue, a limp, mood, what a hand holds at one moment) never does, nor does a thing replaced or changed later (that is a variant). Two references to one scene, or two spellings or names of one thing, are not a conflict; no clash, no conflicts entry.
 4. visual_desc: the full English base description at the base period: every permanent feature, and for a character the clothing of the base look and what is worn or carried on the body throughout it (a watch, a bag, a holstered gun). A thing taken out, used and put away is a prop, not part of the look. A place's visual_desc names its light sources, never a time of day or one scene's sky (at night, under the noon sun): it is drawn at every hour the story shows it, each period's light comes from the period. Only what is known: never write that something is not described, not specified or none — leave it out.
 5. refs: cite the reference ids (s01e002#003/7) each item rests on; only ids listed here. Nothing beyond these references and what follows from them.
-6. "setup" references come from the production consultant's notes, not the novel: they fill what the story leaves open (room sizes, distances, where things stand). A stated or deduced story reference wins over a setup one; a clash with a setup reference is never a conflict — drop the setup fact."""
+6. "setup" references come from the production consultant's notes, not the novel: they fill what the story leaves open (room sizes, distances, where things stand). A stated or deduced story reference wins over a setup one; a clash with a setup reference is never a conflict — drop the setup fact.
+7. """ + EVERYDAY_CARRY
 
 
 def _enrich_prompt(name: str, etype: str, role: str, periods: str, first: str, refs: list[dict],
@@ -1036,6 +1037,20 @@ def _bleed_spans(desc: str, own: set, foreign: set) -> list[tuple[int, int]]:
             end = words[i + _BLEED_N - 1].end()
             spans.append((lo, next((m.start() for m in _CLAUSE_END.finditer(desc, end)), len(desc))))
     return spans
+
+
+_PERSON = re.compile(r'\b(?:wom[ae]n|m[ae]n|girl|boy|lady|gentleman|wears?|wearing|dress(?:ed)?|suit|jacket|coat|shirt'
+                     r'|blouse|skirt|trousers|uniform)\b', re.I)
+_CARRIED = re.compile(r'\b(?:(?:hand|shoulder)?bags?|purse|clutch|tote|briefcase|satchel|backpack|wallet|billfold|keys'
+                      r'|keyring|phone|holster|cigarette case|lighter|badge|pass)\b', re.I)
+
+
+def carry_gaps(entities: dict[str, dict]) -> list[str]:
+    """People (named so, or dressed) with nothing carried in their look or features (EVERYDAY_CARRY): logged."""
+    return [e['ref_name'] for e in entities.values() if e.get('type') == 'Character'
+            and _PERSON.search(e.get('visual_desc') or '')
+            and not _CARRIED.search(' '.join([e.get('visual_desc') or '',
+                                              *(f.get('description') or '' for f in e.get('features') or [])]))]
 
 
 def _drop_bleed(entities: dict[str, dict]) -> None:
@@ -1635,6 +1650,8 @@ def build_bible(chapter_paths: list[Path], llm: BaseLLM, bible_dir: Path, worker
     _settings(entities, {k: s.first for k, s in subjects.items()}, periods)
     _drop_shared_aliases(entities)
     _drop_bleed(entities)
+    if gaps := carry_gaps(entities):
+        logger.warning(f"  ⚠️  nothing carried (EVERYDAY_CARRY): {', '.join(gaps)}")
     for e in entities.values():
         e['chapters'] = e['chapters'] or mentioned_chapters(e, texts, order)
 

@@ -4,7 +4,7 @@
 
 A place is several refs, one per camera, all rendered empty.
 
-- **Room**, 8 views (`artist/view_catalog.py`): `View-From-Entrance` (VFE), `View-To-Entrance` (VTE), `View-From-Left-Wall`, `View-From-Right-Wall`, `View-Center-To-Far`, `View-Center-To-Entrance`, `View-By-Far-Wall`, `View-By-Entrance`.
+- **Room**, 10 views (`artist/view_catalog.py`): `View-From-Entrance` (VFE), `View-To-Entrance` (VTE), `View-From-Left-Wall`, `View-From-Right-Wall`, `View-Center-To-Far`, `View-Center-To-Entrance`, `View-Center-To-Left`, `View-Center-To-Right`, `View-By-Far-Wall`, `View-By-Entrance`.
   - Center and By-* (`view_geometry.CUT_STATIONS`) cut the room at their station, as wall views cut `WALL_INSET_M` in (`view_inset_m`); the reference's lens stands back behind the cut (`_view_rig`), outside the room if it must. A By-* station lies `by_run_m` from its wall (`BY_CUT_M`, `BY_DEPTH_SHARE` of a shallow room).
   - An object centred before a station's cut whose far face reaches over `CUT_STRADDLE_M` past it is partial: the sketch keeps it sliced (`room_sketch._cut`, `sliced_ids`) and the anchor block lists it under OBJECTS PARTIALLY VISIBLE, pointing at the sketch. Both sides apply the same rule. A wall view's cut still hides whole what stands against its wall.
   - Panel cameras on a station stand at its spot with its in-room lens (`room_blocking._panel_rig`): the reference's cut would strike people behind the station.

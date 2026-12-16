@@ -235,8 +235,8 @@ LONG_SPACE_RULE = ("\n\nLONG SPACE: this view looks down a space at least twice 
 
 def _long_space_rule(project, view_name: str, suffix: str) -> str:
     """LONG_SPACE_RULE for a view along an `axial` room (its side-wall views are never rendered), else ''."""
-    from lib.studio.room_blocking import SIDE_VIEWS, axial
-    if suffix in SIDE_VIEWS or suffix not in (VFE_SUFFIX, VTE_SUFFIX, *DERIVED_SUFFIXES):
+    from lib.studio.room_blocking import ACROSS_VIEWS, axial
+    if suffix in ACROSS_VIEWS or suffix not in (VFE_SUFFIX, VTE_SUFFIX, *DERIVED_SUFFIXES):
         return ''
     base = view_name[:-len(suffix)].rstrip('-')
     return LONG_SPACE_RULE if axial(base, lambda name: _ref_json(project, name)) else ''
@@ -1244,11 +1244,11 @@ def _derived_views(project, llm, config: dict, bases, suffixes, *, force: bool, 
                    wanted: set[str] | None = None) -> dict[str, dict]:
     """Every stale derived view of every base (only ``wanted`` safe names, if given), AI_IMAGE_CONCURRENCY at a time:
     they depend on the truth views alone, not on each other. → {base: {suffix: result}}."""
-    from lib.studio.room_blocking import SIDE_VIEWS, axial
+    from lib.studio.room_blocking import ACROSS_VIEWS, axial
 
     jobs = []
     for base in bases:
-        side = SIDE_VIEWS if axial(base, project.character_info.get) else ()  # no panel camera stands there
+        side = ACROSS_VIEWS if axial(base, project.character_info.get) else ()  # no panel camera stands there
         jobs += [(base, suffix) for suffix in suffixes
                  if (project.ref_dir / f"{safe_name(f'{base}-{suffix}')}.json").exists() and suffix not in side
                  and (wanted is None or safe_name(f'{base}-{suffix}') in wanted)]

@@ -26,7 +26,7 @@ def remake_room_refs(llm: BaseLLM, project: Project):
     """Write the per-view JSONs of every place: no PNGs, no QA (room-views and refs render them).
 
     1. Monolithic Room/Vehicle/Outdoor refs (no view suffix) — split into all views.
-    2. Rooms missing some of the 8 views — derived from their View-From-Entrance.
+    2. Rooms missing some of their views (one cast before Center-To-Left/Right) — derived from their View-From-Entrance.
     3. Outdoor places missing station views — derived from their View-Primary.
 
     All room views use View-From-Entrance as style_reference for material consistency.
@@ -44,7 +44,7 @@ def remake_room_refs(llm: BaseLLM, project: Project):
         and not any(name.endswith(f'-{s}') for s in all_view_suffixes)
     ]
 
-    # Case 2: rooms that have View-From-Entrance but are missing some of the 8 views.
+    # Case 2: rooms that have View-From-Entrance but are missing some of their views.
     # Identify base names from existing View-From-Entrance refs.
     _entrance_suffix = 'View-From-Entrance'
     to_upgrade: list[tuple[str, dict]] = []

@@ -14,7 +14,8 @@ _Y_AXIS_VIEWS = frozenset({
 })
 
 
-_X_AXIS_VIEWS = frozenset({'View-From-Left-Wall', 'View-From-Right-Wall', 'View-Ortho-Primary', 'View-Ortho-Opposite'})
+_X_AXIS_VIEWS = frozenset({'View-From-Left-Wall', 'View-From-Right-Wall', 'View-Center-To-Left', 'View-Center-To-Right',
+                           'View-Ortho-Primary', 'View-Ortho-Opposite'})
 
 
 # Rooftops (`rooftop`): View-Primary is a high oblique of the whole roof from above; at each of its four edges one
@@ -98,6 +99,18 @@ _VIEW_RENDER_CONSISTENCY: dict[str, str] = {
         "SPATIAL RULE: SAME left/right orientation as reference — no mirroring. "
         "Camera at room center; far wall appears closer and dominates the frame."
     ),
+    'View-Center-To-Left': (
+        "MATERIAL MATCH: ALL materials must match the style reference exactly. "
+        "SPATIAL RULE: camera at room center turned 90° left — the image-left wall (x=0) is straight ahead, square-on. "
+        "Entrance-side furniture (low Y in reference) appears image-left; far-side furniture (high Y) image-right. "
+        "The image-right wall is behind the camera and NOT visible."
+    ),
+    'View-Center-To-Right': (
+        "MATERIAL MATCH: ALL materials must match the style reference exactly. "
+        "SPATIAL RULE: camera at room center turned 90° right — the image-right wall (x=1) is straight ahead, square-on. "
+        "Entrance-side furniture (low Y in reference) appears image-right; far-side furniture (high Y) image-left. "
+        "The image-left wall is behind the camera and NOT visible."
+    ),
     'View-By-Far-Wall': (
         "MATERIAL MATCH: far-wall materials, window frames, and surface details must match the style reference exactly. "
         "SPATIAL RULE: SAME left/right orientation as reference — no mirroring. "
@@ -113,6 +126,8 @@ _VIEW_CAMERA_PHRASES = {
     'View-From-Right-Wall':    'viewed from the image-right wall, looking across the room',
     'View-Center-To-Far':      'viewed from room center, looking toward the far wall',
     'View-Center-To-Entrance': 'viewed from room center, looking toward the entrance',
+    'View-Center-To-Left':     'viewed from room center, looking toward the image-left wall',
+    'View-Center-To-Right':    'viewed from room center, looking toward the image-right wall',
     'View-By-Far-Wall':        'the far wall seen whole, the room cut ~1.5 m before it (silhouette position)',
     'View-By-Entrance':        'the entrance wall seen whole, the room cut ~1.5 m before it (threshold position)',
     'Interior-From-Entrance':  'interior viewed from the rear-view mirror, looking back at the rear seats',
@@ -201,6 +216,24 @@ _ROOM_VIEWS = [
         'CRITICAL: left/right SWAPPED vs View-From-Entrance — image-left wall (x=0) is now image-RIGHT, image-right wall (x=1) is now image-LEFT. '
         'Camera is mid-room: entrance wall and door fill the mid-background; center-floor furniture dominates the foreground. '
         'Far wall is behind the camera and NOT visible. '
+        'All materials and lighting identical to View-From-Entrance style reference. '
+        'Empty room, no people, architectural photography.',
+    ),
+    (
+        'View-Center-To-Left',
+        'Rectilinear 1-point perspective shot at the CENTER of the room, looking straight toward the IMAGE-LEFT wall (x=0 as seen in View-From-Entrance), optical axis perpendicular to it. '
+        'SPATIAL RE-MAPPING relative to View-From-Entrance: entrance-side objects (low Y) appear image-left, far-wall objects (high Y) appear image-right — as in View-From-Right-Wall, from mid-room. '
+        'Camera is mid-room: the image-left wall fills the mid-background; the left half of the room is the foreground. '
+        'The image-right wall is behind the camera and NOT visible. '
+        'All materials and lighting identical to View-From-Entrance style reference. '
+        'Empty room, no people, architectural photography.',
+    ),
+    (
+        'View-Center-To-Right',
+        'Rectilinear 1-point perspective shot at the CENTER of the room, looking straight toward the IMAGE-RIGHT wall (x=1 as seen in View-From-Entrance), optical axis perpendicular to it. '
+        'SPATIAL RE-MAPPING relative to View-From-Entrance: entrance-side objects (low Y) appear image-right, far-wall objects (high Y) appear image-left — as in View-From-Left-Wall, from mid-room. '
+        'Camera is mid-room: the image-right wall fills the mid-background; the right half of the room is the foreground. '
+        'The image-left wall is behind the camera and NOT visible. '
         'All materials and lighting identical to View-From-Entrance style reference. '
         'Empty room, no people, architectural photography.',
     ),

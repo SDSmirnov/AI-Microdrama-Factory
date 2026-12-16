@@ -48,5 +48,26 @@ class UnsourcedItems(unittest.TestCase):
         self.assertEqual(unsourced_items("keys on a ring", "включил свет"), ['ring', 'keys'])
 
 
+
+class EverydayCarry(unittest.TestCase):
+    """The bible infers what a person surely carries (EVERYDAY_CARRY); casting may draw it as a bible fact."""
+
+    def test_the_enrichment_rules_carry_it(self):
+        from lib.studio import archivist
+        self.assertIn(prompts_mod.EVERYDAY_CARRY, archivist._ENRICH_RULES.format(first='T01'))
+
+    def test_a_person_with_nothing_carried_is_logged(self):
+        from lib.studio.archivist import carry_gaps
+        entities = {
+            'janet': {'ref_name': 'Janet', 'type': 'Character', 'visual_desc': 'A young woman, dark hair parted.'},
+            'stenton': {'ref_name': 'Stenton', 'type': 'Character', 'visual_desc': 'A man in a grey suit.',
+                        'features': [{'description': 'Brown leather wallet in the inner jacket pocket.'}]},
+            'bull': {'ref_name': 'Bull', 'type': 'Character', 'visual_desc': 'A black fighting bull.'}}
+        self.assertEqual(carry_gaps(entities), ['Janet'])
+
+    def test_an_inferred_bag_in_the_bible_is_no_invention(self):
+        self.assertEqual(unsourced_items("black patent clutch handbag on her left forearm",
+                                         "- Janet: [handbag] Black patent clutch carried on the left forearm"), [])
+
 if __name__ == '__main__':
     unittest.main()

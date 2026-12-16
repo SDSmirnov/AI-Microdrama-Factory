@@ -26,6 +26,9 @@ DEFAULT_RESOLUTION = '720p'
 DEFAULT_MODEL = "veo-3.1-fast-generate-preview"
 
 
+VEO_SECONDS = (4, 6, 8)  # the clip lengths Veo generates
+
+
 def _load_image(path) -> Image.Image:
     with Image.open(path) as im:
         return im.copy()
@@ -144,18 +147,14 @@ Response format, JSON:
                 except Exception as e:
                     logger.warning(f"Could not load ref {name}: {e}")
 
+        # the panel's duration, up to the next length Veo takes (4, 6 or 8 s); references and long speech need 8, 6
+        dialogue_len = len(meta.get('dialogue', '').split(' '))
+        wanted = max(int(meta.get('duration') or 0), 8 if need_chars or dialogue_len > 15 else 6 if dialogue_len > 10 else 0)
         config: dict = {
-            'duration_seconds': 4,
+            'duration_seconds': next((s for s in VEO_SECONDS if s >= wanted), VEO_SECONDS[-1]),
             'aspect_ratio': self.aspect_ratio,
             'resolution': self.resolution,
         }
-
-        dialogue_len = len(meta.get('dialogue', '').split(' '))
-
-        if need_chars or dialogue_len > 15:
-            config['duration_seconds'] = 8
-        elif dialogue_len > 10:
-            config['duration_seconds'] = 6
         seconds = 8 if img_end and not ref_images else config['duration_seconds']  # the last-frame path runs 8 s
         prompt = build_video_prompt(meta, [], [], seconds, prompts=self.prompts)
         save_prompt(out_path, prompt)

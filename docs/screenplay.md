@@ -19,16 +19,19 @@
 ## Passes
 
 1. **Pass 1, architecture**: the scene arc (`scene_logline`, `turn_panel`; the turn gets a CU or ECU), the panels, and `drama_requirements`. A count other than the scene's `panel_count` is rewritten (`panel_lint.count_issues`); the merged scene keeps only the panels Pass 2 drew (`passes._merge_scene_passes`).
+   - Shot scale rhythm (`prompts.SCALE_RHYTHM`, `panel_lint.scale_issues`): at most `SCALE_RUN` (3) panels in a row at one scale, 3 scales in a scene of 6+, the first panel on another scale than the previous scene's last (an `arc_pickup` excepted), never the previous scene's sequence; Pass 1 gets the previous scene's scales (`passes.scene_scales`).
 2. **Pass 1A, state**:
    - who is in frame and where, their `visual_ref`, `must_show` / `must_hide`, and `parallel_action` for every non-focus entity;
    - each state's `place`;
    - a holder of a focused prop is put in frame (`enforce.frame_focus_holders`);
    - whatever moves by itself is an actor (`prompts.AGENTS`): a prop whose own clause walks, crawls, advances, emerges or turns its optics is retried as an actor (`panel_lint.agent_prop_issues`); a vehicle, a place, a thing worn or moved by someone and a passive form stay props.
+   - The panels go to the source's most intense moments; a spectacle the text describes is shown with its performers as actors and the watchers beside the leads as extras (`prompts.INTENSITY_FIRST`, episode plan and Pass 1A).
 3. **Pass 1B, placement**: anchor + relation + posture per actor, never coordinates, and a `camera_position` that requests the view ([blocking.md](blocking.md)).
 4. **Pass 2, visual**: the frame description.
    - Room and outdoor panels with blocking are geometry-free: no header, frame side, depth, PROFILE, metres or mm. `panel_lint` flags geometry words.
    - Car panels copy their computed frame sides.
    - Render and QA quote Pass 1A's directions only for unplaced actors.
+   - `visual_start` is the instant before the motion, never its end: the motion's verb completed on its own object in the start frame ('handset lowered' for 'lowers the handset'), or lying for a fall, is a lint retry; a `cold_open` is exempt (`panel_lint.done_issues`, `prompts.JUST_BEFORE`).
 5. **Pass 3, motion and audio**:
    - It gets each placed character's habits as CHARACTER MANNER (`passes.manner_block`) and writes them into `motion_prompt` as manner, never as an added move.
    - The motion performs the action `visual_start` winds up (`prompts.JUST_BEFORE`).
@@ -132,7 +135,7 @@ A pass is retried once, keeping the better answer, on any of the checks below.
     - a line over `DIALOGUE_WORDS` (style `dialogue.max_words_per_line`, set by `panel_lint.configure`; `{{DIALOGUE_WORDS}}` in prompts);
     - dialogue on a `pivot` panel;
     - an out-of-frame speaker (Pass 3 gets the blocking's `in_frame`: `passes.framed_state`).
-  - **Duration** (`duration_issues`): over the hook cap (`HOOK_MAX_SECONDS`) or the video model's clip cap (`prompts.video_max_seconds`).
+  - **Duration** (`duration_issues`): under `prompts.CLIP_MIN_SECONDS` (2 s), over the hook cap (`HOOK_MAX_SECONDS`) or the video model's clip cap (`prompts.video_max_seconds`, 15 s at most for quality). A panel runs as long as its beats take; no default length (Veo rounds up to its 4, 6 or 8 s).
   - **Parallel action**: a `parallel_action` that moves the entity, or an actor's that is still or only looks (`state_issues`). A held posture is not a move.
   - **Car seating**: a twisted seated body in a car (`twist_issues`).
 - **After Pass 1B**: the ledger checks resolved positions in metres. Pass 1B is retried when:

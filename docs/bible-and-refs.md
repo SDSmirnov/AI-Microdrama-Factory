@@ -13,6 +13,8 @@
 
 `story_bible/story_bible.json` holds every entity of the book: facts, visual features, and look variants tied to story periods, plus cross-chapter conflicts. Passes: extract per chunk, re-read for missed entities, build the timeline, merge names, write each look per period, group complexes.
 
+- **Everyday carry** (`prompts.EVERYDAY_CARRY`, enrichment rule 7): what a person surely carries for their era, sex, job and occasion (a woman's handbag with wallet, keys, mirror, lipstick; a man's wallet and keys in named pockets) is a feature with `source: inferred`; casting may draw it, as a bible fact (`unsourced_items` reads the features). A person with nothing carried is logged (`archivist.carry_gaps`).
+- **Open front** (`prompts.OPEN_FRONT`, the names merge and casting): a business open onto a street (a sidewalk cafe, a stall, a kiosk) merges into that street's Outdoor place; its indoor hall is its own Room.
 - **Types**: a person, animal, creature, or robot or machine moving by its own will or program is a `Character`; a thing handled or used is an `Object` (`prompts.AGENTS`, rule 10).
 - **Periods** have a `detour` (`none` | `flashback` | `foresight` | `vision`) and a `setting` ('' = the book's). A detour passage inside a chunk, located by its first and last words, gets its own period.
 - **Base look** is the entity's look in its base period: the first present one; for a character whose adult age the facts state, the first present one where no fact states it a child (`archivist._base_period`: a memoir's childhood may be present). Another age is a variant. Variants are:
@@ -46,7 +48,7 @@ Bible casting runs when the bible has a chapter whose id is the novel's file ste
 - **Casting a look**: a character's entry gets the `spirit` guide's Essential looks for what the bible leaves open (`bible_casting.guide_looks`). A variation keeps the base's face and hair, aged when its age differs; its clothing and colours are its own (casting rule 3, `ref_render`'s SAME PERSON line).
 - **Vehicles**:
   - A vehicle with Room entities of its own (`<vehicle>-…`, or a saloon its text names: `bible_casting.vehicle_of`) gets only an `Exterior`; the rooms are its inside. The bible names compartments as Rooms under the vehicle (`archivist._RULES` 5), sized as the 4–8 m section where action happens (`vehicle_interior`).
-  - A walk-in vehicle without compartments (bus, trolleybus, minibus, train carriage, tram, airliner: `vehicle_geometry.vehicle_kind`, `bible_casting.walk_in`) gets an `Exterior` plus a Room's eight views under its own name.
+  - A walk-in vehicle without compartments (bus, trolleybus, minibus, train carriage, tram, airliner: `vehicle_geometry.vehicle_kind`, `bible_casting.walk_in`) gets an `Exterior` plus a Room's ten views under its own name.
   - A passenger space of a known kind gets a **vehicle template** (`lib/studio/vehicle_templates/`, picked by `bible_casting.template_for`). Its refs carry `template`, prompts get its fixed LAYOUT, and a changed template rewrites the ref.
 - **Staleness**:
   - Refs carry `bible_hash` and the view camera they were cast with (`bible_camera`, `cast_camera`; `_LEGACY_CAMERA` for older refs). A change rewrites them, and the rewrite drops their derived data (`--no-update` keeps them).
@@ -69,6 +71,7 @@ Writes each room's `room_vocabulary` (each entry an `object`, a `zone` or `room-
   - Zone ids drop people's names (`_impersonal_zones`).
   - A seat people sit in apart is its own object (`_split_seat_rows`), and a zone is one standing spot (`SPOT_RULE`).
   - In a cabin of many like rows, only the story's seats get entries (`SEAT_ROWS_RULE`).
+  - The room is dressed as a real one of its kind and era (`room_geometry.DRESSED_SET`, vocabulary and critique): a vocabulary with fewer pieces than one per `M2_PER_PIECE` m² (6 to 12), or a table with no seat, gets one more critique told so (`dressing_issues`).
 - Complex members get the SHARED DESIGN, and the critique flags departures from it.
 - A `template` room takes the template's vocabulary with no model call.
 - **Views**:

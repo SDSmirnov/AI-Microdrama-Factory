@@ -2278,7 +2278,26 @@ def blocks_lens(obj, position, target, pad=0.02):
     boxes = ([(centre, size, yaw) for _, _, centre, size, yaw in ring_boxes(obj)] if obj.get('ring') else
              [(centre, size, 0.0) for _, centre, size in custom_parts(obj)]) or [((0.0, 0.0, 0.0), obj['size_m'], 0.0)]
     return any(_segment_in_box(_unturned([s0 - c for s0, c in zip(start, centre)], yaw), _unturned(step, yaw), size, pad)
-               for centre, size, yaw in boxes)
+               for centre, size, yaw in boxes) or walls_in(obj, position, target)
+
+
+def walls_in(obj, position, target) -> bool:
+    """A hollow custom shape (a booth) holding the target, an opaque part of it across the line to the target: struck
+    as a set's wild wall, so the lens sees who stands inside (Shekley S2: a close shot of the face at a booth's phone
+    came from behind the back panel)."""
+    if obj.get('ring') or not (parts := custom_parts(obj)):
+        return False
+    inner = _unturned([t - c for t, c in zip(target, obj['center_m'])], obj['yaw_degrees'])
+    if any(abs(v) > e / 2 for v, e in zip(inner, obj['size_m'])):
+        return False
+    d = [t - p for p, t in zip(position, target)]
+    length = math.hypot(*d)
+    if length <= SUBJECT_GAP_M:
+        return False
+    start = _unturned([p - c for p, c in zip(position, obj['center_m'])], obj['yaw_degrees'])
+    step = _unturned([c * (1 - SUBJECT_GAP_M / length) for c in d], obj['yaw_degrees'])
+    return any(_segment_in_box([s0 - c for s0, c in zip(start, centre)], step, size, 0.0)
+               for tone, centre, size in parts if tone != 'glass')
 
 
 def _unturned(v, yaw_degrees: float) -> tuple[float, float, float]:

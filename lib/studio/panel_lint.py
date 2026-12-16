@@ -2,7 +2,8 @@
 import re
 from collections.abc import Callable
 
-from lib.core.prompts import AGENTS, CAR_SEATED, DIALOGUE_WORDS, REMOTE_PARTY, captions_on, dialogue_words, video_max_seconds
+from lib.core.prompts import (AGENTS, CAR_SEATED, CLIP_MIN_SECONDS, DIALOGUE_WORDS, REMOTE_PARTY, SCALE_RUN, captions_on,
+                              dialogue_words, video_max_seconds)
 from lib.animation.prompt_builder import acts_in, clean_motion, in_end_frame
 from lib.core.utils import speaker_lines
 from lib.studio import seating
@@ -269,14 +270,17 @@ def _hook(panel: dict) -> str:
 
 
 def duration_issues(panel: dict, scene_id) -> list[Issue]:
-    """A panel longer than its hook type's cap, or than the video model takes: the animator cut 13-15 s panels to
-    10 s and their speech with them (Doppelganger S1P2/P5/P6 on wan-3.0)."""
+    """A panel longer than its hook type's cap, or than the video model takes (the animator cut 13-15 s panels to
+    10 s and their speech with them: Doppelganger S1P2/P5/P6 on wan-3.0), or shorter than CLIP_MIN_SECONDS."""
     idx, seconds, hook = panel.get('panel_index'), panel.get('duration'), _hook(panel)
     if not isinstance(seconds, (int, float)) or seconds <= 0:
         return []
     issues = []
     if (cap := HOOK_MAX_SECONDS.get(hook)) and seconds > cap:
         issues.append(Issue(scene_id, idx, '', f"a {hook} panel runs {seconds:g}s, over its {cap}s cap: shorten it"))
+    if seconds < CLIP_MIN_SECONDS:
+        issues.append(Issue(scene_id, idx, '', f"duration {seconds:g}s is under the {CLIP_MIN_SECONDS}s a clip needs to "
+                                               "show a beat: lengthen it or merge it into a neighbour"))
     if seconds > (top := video_max_seconds()):
         issues.append(Issue(scene_id, idx, '', f"duration {seconds:g}s is over the {top}s clip the video model takes: "
                                                "split the beat across panels"))
@@ -298,6 +302,31 @@ def architecture_issues(p1: dict | None, scene_id) -> list[Issue]:
         [Issue(scene_id, p.get('panel_index'), '', f"a {_setup(p)[0]} with a {_move(p)} camera: a close shot is Static "
                                                    "or a slow Dolly-in / Dolly-out")
          for p in panels if _setup(p)[0] in ('CU', 'ECU') and _move(p) in _CLOSE_MOVES]
+
+
+_SCALE_SPREAD = 6, 3  # a scene of this many panels uses at least this many scales
+
+
+def scale_issues(p1: dict | None, scene_id, previous: list[str] = ()) -> list[Issue]:
+    """Pass 1, prompts.SCALE_RHYTHM: a run over SCALE_RUN panels at one scale, a long scene on too few scales, a cut
+    to the scale the previous scene ended on (but an arc_pickup's match cut), or the previous scene's sequence again."""
+    panels = sorted((p1 or {}).get('panels', []), key=lambda p: p.get('panel_index', 0))
+    scales = [p.get('scale') or '' for p in panels]
+    issues, run = [], 1
+    for i in range(1, len(scales)):
+        run = run + 1 if scales[i] and scales[i] == scales[i - 1] else 1
+        if run == SCALE_RUN + 1:
+            issues.append(Issue(scene_id, panels[i].get('panel_index'), '',
+                                f"the {run}th {scales[i]} in a row: at most {SCALE_RUN} panels at one scale"))
+    if len(scales) >= _SCALE_SPREAD[0] and len(set(filter(None, scales))) < _SCALE_SPREAD[1]:
+        issues.append(Issue(scene_id, 'scene', '', f"{len(scales)} panels on {len(set(scales))} scale(s): use at "
+                                                   f"least {_SCALE_SPREAD[1]} (WS or MS, CU, ECU)"))
+    if previous and scales and scales[0] == previous[-1] and 'pickup' not in (panels[0].get('hook_type') or ''):
+        issues.append(Issue(scene_id, panels[0].get('panel_index'), '',
+                            f"opens on {scales[0]}, the scale the previous scene ended on: cut to another"))
+    if previous and scales == list(previous):
+        issues.append(Issue(scene_id, 'scene', '', f"repeats the previous scene's scales {' '.join(scales)}"))
+    return issues
 
 
 def count_issues(result: dict | None, count: int, scene_id) -> list[Issue]:
@@ -410,6 +439,41 @@ def _face_ecu(p1_panel: dict, state: dict) -> str | None:
     return target if _FACE.search(target) or named(st.get('actors', []), 'name', 'visual_ref') else None
 
 
+# The motion's verb, done (prompts.JUST_BEFORE): Shekley S2P7 'lowers the handset' started on 'handset lowered at waist
+# height', S9P6 'collapses over the coffee table' on him already lying. verb → its completed form
+_DONE = {'lower': 'lowered', 'raise': 'raised', 'lift': 'lifted', 'open': 'opened|flung open|swung open',
+         'close': 'closed|shut', 'shut': 'shut', 'slam': 'slammed', 'jerk': 'jerked', 'drop': 'dropped',
+         'throw': 'thrown', 'toss': 'tossed', 'insert': 'inserted', 'draw': 'drawn', 'grab': 'grabbed',
+         'pull': 'pulled', 'push': 'pushed', 'slide': 'slid', 'set': 'set down'}
+_FALLS = re.compile(r'\b(?:collapses?|falls?(?!(?:\s+\w+)?\s+(?:asleep|silent|quiet|still|in\s+love))|slumps?|lies\s+down|sinks?\s+to\s+the\s+floor)\b', re.I)
+_FILLER = frozenset({'his', 'her', 'their', 'the', 'a', 'an', 'its', 'back', 'up', 'down', 'out', 'and', 'with',
+                     'toward', 'towards', 'onto', 'into', 'from', 'off', 'fully', 'slightly'})
+
+
+def done_issues(motion: str, start: str, scene_id, idx) -> list[Issue]:
+    """visual_start showing the motion already done: its verb completed next to the same object, or the fall the
+    motion performs already lying (prompts.JUST_BEFORE)."""
+    issues = []
+    for verb, done in _DONE.items():
+        for m in re.finditer(rf'\b{verb}(?:s|es)?\b((?:\s+[\w-]+){{1,4}})', motion, re.I):
+            things = {w for w in re.findall(r'[\w-]+', m.group(1).lower()) if w not in _FILLER and len(w) > 2}
+            for d in re.finditer(rf'\b(?:{done})\b', start, re.I):
+                if re.search(r'\b(?:not|never)(?:\s+yet)?\s*$', start[:d.start()], re.I):  # 'not yet pushed'
+                    continue
+                clause = start[max(start.rfind(c, 0, d.start()) for c in ',;\n') + 1:
+                               min((i for c in ',;\n' if (i := start.find(c, d.end())) >= 0), default=len(start))]
+                near = set(re.findall(r'[\w-]+', clause.lower()))  # its own clause: not 'chin raised' by a pistol
+                if things & near:
+                    issues.append(Issue(scene_id, idx, '', f"visual_start shows the {' '.join(sorted(things & near))} "
+                                                           f"already {d.group(0)}, the end of '{m.group(0).strip()}': "
+                                                           "show the instant before the motion"))
+                    break
+    if _FALLS.search(motion) and re.search(r'\blying\b', start):
+        issues.append(Issue(scene_id, idx, '', "visual_start shows them lying, where the motion falls: show the "
+                                               "instant before the fall"))
+    return issues
+
+
 def visual_issues(p2: dict | None, p1a: dict | None, scene_id,
                   frames: dict[int, tuple[str | None, set[str]]] | None = None,
                   cars: dict[int, set[str]] | None = None, p1: dict | None = None) -> list[Issue]:
@@ -448,6 +512,9 @@ def visual_issues(p2: dict | None, p1a: dict | None, scene_id,
                     why = 'Pass 1A puts them out of frame' if name in out_of_frame.get(idx, ()) else \
                         'the BLOCKING camera does not frame them (do not draw this person)'
                     issues.append(Issue(scene_id, idx, name, f"{field} has an ACTOR line but {why}"))
+        skeleton = skeletons.get(idx) or {}
+        if skeleton.get('hook_type') != 'cold_open':  # a cold open may start mid-action
+            issues += done_issues(skeleton.get('motion_intent') or '', p.get('visual_start') or '', scene_id, idx)
         if subject and (text := p.get('visual_start') or '') and not _actor_line(subject, text):
             issues.append(Issue(scene_id, idx, subject, f"visual_start has no ACTOR line for {subject}, whom the "
                                                         "BLOCKING frames this shot on: describe them, not someone else"))

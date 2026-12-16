@@ -4,6 +4,7 @@ import copy
 import unittest
 
 from lib.studio.positions import Pose
+from lib.studio.render3d.shapes import walls_in
 from lib.studio.room_blocking import open_view, panel_camera
 from lib.studio.room_geometry import glazed
 from lib.studio.room_models import classify_object, is_cabin
@@ -80,8 +81,14 @@ def close(name='Max'):
 class OpenViewTests(unittest.TestCase):
     max_on_phone = {'Max': Pose(0.5, 0.75, 180, 'standing', 'phone-booth-inside', 'placement')}  # faces the phone
 
-    def test_the_face_through_the_back_panel_turns_to_the_glass(self):
+    def test_the_face_through_the_back_panel_stays_for_the_cut(self):
+        """Shekley S2: turned to the glass door behind him, the CU on the man at the phone filmed his nape."""
         self.assertEqual(open_view(close(), 'View-To-Entrance', self.max_on_phone, 'Room', VIEWS.get, ANCHORS),
+                         'View-To-Entrance')
+
+    def test_the_face_through_a_side_wall_turns_to_the_glass(self):
+        max_at_side = {'Max': Pose(0.5, 0.75, 90, 'standing', 'phone-booth-inside', 'placement')}  # faces the right side
+        self.assertEqual(open_view(close(), 'View-From-Right-Wall', max_at_side, 'Room', VIEWS.get, ANCHORS),
                          'View-From-Entrance')
 
     def test_a_view_through_glass_stays(self):
@@ -95,9 +102,10 @@ class OpenViewTests(unittest.TestCase):
     def test_walled_on_every_side_keeps_the_view_and_says_so(self):
         a = copy.deepcopy(ANCHORS)
         a['objects'][1]['custom_shape']['operations'][3].pop('tone')
-        with self.assertLogs('lib.studio.room_blocking', 'WARNING'):
-            self.assertEqual(open_view(close(), 'View-To-Entrance', self.max_on_phone, 'Room', VIEWS.get, a),
-                             'View-To-Entrance')
+        max_at_side = {'Max': Pose(0.5, 0.75, 90, 'standing', 'phone-booth-inside', 'placement')}
+        with self.assertLogs('lib.studio.room_blocking', 'INFO'):
+            self.assertEqual(open_view(close(), 'View-From-Right-Wall', max_at_side, 'Room', VIEWS.get, a),
+                             'View-From-Right-Wall')
 
 
 
@@ -130,6 +138,25 @@ class GlazedDoorTests(unittest.TestCase):
                      'drama_requirements': {'focus_priority': {'primary_target': 'Ann'}}}
             camera = panel_camera(panel, 'View-From-Entrance', poses, ROOM, 3.0, (16, 9), ANCHORS)[0]
             self.assertLess(camera.position[2], 1.7, scale)
+
+    def test_the_back_wall_is_struck_for_the_face(self):
+        """Shekley S2P1/P3: the CU at the phone moved round to his nape, the MS rose over the booth to its roof."""
+        poses = {'Ann': Pose(0.5, 0.75, 0, 'standing', 'phone-booth-inside', 'test')}  # faces the back panel
+        spec = build_sketch_spec(ANCHORS, [], {})
+        booth_obj = next(o for o in spec['objects'] if o['id'] == 'phone-booth')
+        for scale in ('CU', 'MS'):
+            panel = {'panel_index': 1, 'scale': scale, 'camera_position': '',
+                     'state': {'actors': [{'name': 'Ann', 'in_frame': True,
+                                           'placement': {'anchor': 'phone-booth-inside'}}]},
+                     'drama_requirements': {'focus_priority': {'primary_target': 'Ann'}}}
+            camera = panel_camera(panel, 'View-To-Entrance', poses, ROOM, 3.0, (9, 16), ANCHORS)[0]
+            self.assertGreater(camera.position[1], 4.5, scale)  # before her face, past the back panel
+            self.assertLess(camera.position[2], 1.7, scale)
+            self.assertTrue(walls_in(booth_obj, camera.position, camera.target), scale)
+
+    def test_a_lens_through_the_glass_strikes_nothing(self):
+        booth_obj = next(o for o in build_sketch_spec(ANCHORS, [], {})['objects'] if o['id'] == 'phone-booth')
+        self.assertFalse(walls_in(booth_obj, (3.0, 1.0, 1.6), (3.0, 4.5, 1.6)))
 
 if __name__ == '__main__':
     unittest.main()

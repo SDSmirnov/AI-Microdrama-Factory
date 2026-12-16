@@ -2,7 +2,7 @@
 only writes their content, one entity per call, from the bible entry and its source excerpts.
 
 Slots come from code: a character's base look plus one variation per variant in the chapter's story
-time, a room's eight views, a vehicle's three, an outdoor place's four, a recurring object. Every ref
+time, a room's ten views, a vehicle's three, an outdoor place's four, a recurring object. Every ref
 carries bible_key / bible_variant / bible_view (its slot) and bible_hash. A ref whose hash is not its
 entity's — the bible changed, or a pre-bible ref matched by name — is rewritten unless update=False;
 a rewrite drops what was derived from the old text (room vocabulary, anchors, floor plan, QA) and

@@ -25,6 +25,8 @@ VIEW_CANONICAL = {
     'View-From-Right-Wall':    'View-From-Entrance',
     'View-Center-To-Far':      'View-From-Entrance',
     'View-Center-To-Entrance': 'View-From-Entrance',
+    'View-Center-To-Left':     'View-From-Entrance',
+    'View-Center-To-Right':    'View-From-Entrance',
     'View-By-Far-Wall':        'View-From-Entrance',
     'View-By-Entrance':        'View-From-Entrance',
     'View-Opposite':           'View-Primary',

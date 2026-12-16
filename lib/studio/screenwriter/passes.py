@@ -3,8 +3,8 @@ import copy
 import json
 import logging
 
-from lib.core.prompts import (CAR_SEATED, DIALOGUE_ADAPTATION, NEAR_SIDE, TARGET_LANGUAGE, captions_on, place_physics, scene_arc,
-                              scene_setting)
+from lib.core.prompts import (CAR_SEATED, DIALOGUE_ADAPTATION, INTENSITY_FIRST, NEAR_SIDE, SCALE_RHYTHM, TARGET_LANGUAGE,
+                              captions_on, place_physics, scene_arc, scene_setting)
 from lib.core.schemas import (
     PASS1_SCHEMA,
     PASS1A_SCHEMA,
@@ -29,6 +29,11 @@ _ENVIRONMENT_RULES = {
     'area': "each person stays in one place for the whole scene; the camera cuts between them",
     'crosscut': "two groups at one time; each person stays in their own place, nobody is in both",
 }
+
+
+def scene_scales(scene: dict | None) -> list[str]:
+    """The shot scales of a scene's panels in order."""
+    return [p.get('scale') or '?' for p in sorted((scene or {}).get('panels') or [], key=lambda p: p.get('panel_index', 0))]
 
 
 def environment_block(scene_spec: dict, lighting: bool = False) -> str:
@@ -74,6 +79,9 @@ def _pass1_architecture(
         f"\nPREVIOUS SCENE EXIT STATE (last frame the viewer saw — first panel MUST visually follow from this):\n{visual_end}\n"
         if visual_end else ""
     )
+    prev_scales = scene_scales((prev_episode_exit or {}).get('scene'))
+    scales_block = (f"PREVIOUS SCENE SHOT SCALES: {' '.join(prev_scales)} — this scene's differ (SHOT SCALE RHYTHM)."
+                    if prev_scales else '')
 
     prompt = f"""{setting}
 
@@ -86,6 +94,11 @@ def _pass1_architecture(
 {continuity_block}
 {episode_type_block}
 {prev_exit_block}
+{SCALE_RHYTHM}
+{scales_block}
+
+{INTENSITY_FIRST}
+
 TARGET SCENE: {scene_id} — {scene_spec.get('location', '')}
 {environment_block(scene_spec)}
 PANEL COUNT: Generate EXACTLY {panel_count} panel stubs.
@@ -197,13 +210,14 @@ SCENE INSTRUCTIONS:
 _COUNTERPART_VIEWS = {
     '-View-From-Entrance': ('-View-To-Entrance',),
     '-View-From-Left-Wall': ('-View-From-Right-Wall',),
-    '-View-Center-To-Far': ('-View-Center-To-Entrance',),
+    '-View-Center-To-Far': ('-View-Center-To-Entrance', '-View-Center-To-Left', '-View-Center-To-Right'),
     '-View-By-Far-Wall': ('-View-By-Entrance',),
     '-View-Primary': ('-View-Opposite', '-View-Ortho-Primary', '-View-Ortho-Opposite',
                       *(f'-{s}' for s in ROOFTOP_EDGE_VIEWS)),
     '-Interior-From-Entrance': ('-Interior-To-Entrance',),
 }
-_OPTIONAL_VIEWS = ('-View-Ortho-Primary', '-View-Ortho-Opposite', *(f'-{s}' for s in ROOFTOP_EDGE_VIEWS))
+_OPTIONAL_VIEWS = ('-View-Ortho-Primary', '-View-Ortho-Opposite', '-View-Center-To-Left', '-View-Center-To-Right',
+                   *(f'-{s}' for s in ROOFTOP_EDGE_VIEWS))  # rooms cast before them lack them
 
 
 def _counterpart_slugs(location_keys, available) -> list[str]:
@@ -443,6 +457,8 @@ _VIEW_TO_AXIS = {
     'View-Opposite':           'Far-wall  (1-x drives lateral: x>0.65→frame-left, x<0.35→frame-right; depth: high-Y=FG)',
     'View-From-Left-Wall':     'Left-wall (1-y drives lateral: y>0.65→frame-left, y<0.35→frame-right; depth: low-X=FG)',
     'View-From-Right-Wall':    'Right-wall (y drives lateral: y<0.35→frame-left, y>0.65→frame-right; depth: high-X=FG)',
+    'View-Center-To-Right':    'Left-wall (1-y drives lateral: y>0.65→frame-left, y<0.35→frame-right; depth: low-X=FG)',
+    'View-Center-To-Left':     'Right-wall (y drives lateral: y<0.35→frame-left, y>0.65→frame-right; depth: high-X=FG)',
     'View-Ortho-Primary':      'Cross-axis (1-y drives lateral: y>0.65→frame-left, y<0.35→frame-right; depth: low-X=FG)',
     'View-Ortho-Opposite':     'Cross-axis (y drives lateral: y<0.35→frame-left, y>0.65→frame-right; depth: high-X=FG)',
 }
@@ -461,6 +477,8 @@ _VIEW_TO_DIRECTION = {
     'Interior-To-Entrance':    'toward the windshield (camera behind the rear seat)',
     'View-From-Left-Wall':     'toward right wall (away from left wall)',
     'View-From-Right-Wall':    'toward left wall (away from right wall)',
+    'View-Center-To-Right':    'toward right wall (away from left wall)',
+    'View-Center-To-Left':     'toward left wall (away from right wall)',
     'View-Ortho-Primary':      'from the left side toward the x=1 side (90° right of primary)',
     'View-Ortho-Opposite':     'from the right side toward the x=0 side (90° left of primary)',
 }
