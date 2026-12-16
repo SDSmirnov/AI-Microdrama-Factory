@@ -124,6 +124,7 @@ CENTER: no obstructions, open floor space.
 CEILING/FLOOR: recessed LED strip lighting, warm tone; dark oak parquet.
 ```
 {{RAKED_SEATING}} ROOM SIZE then gives the rows, their rise and the full height.
+{{HALL_SCALE}} ROOM SIZE names the hall's kind first.
 This format MUST be used for every Room ref so that per-view renders know exactly what is visible from each angle.
 
 - For every room generate TWO SEPARATE ref entries (two distinct names, two distinct JSON objects):

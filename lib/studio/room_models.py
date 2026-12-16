@@ -8,7 +8,7 @@ Boxes and cylinders are the last resort: anything unmatched is `generic`.
 """
 import re
 
-from lib.core.prompts import RAKE_RISE_M
+from lib.core.prompts import CINEMA_RISE_M, RAKE_RISE_M, THEATRE_RISE_M
 
 DEFAULT_CATEGORY = 'generic'
 
@@ -445,12 +445,17 @@ def row_count(obj: dict) -> int:
 _RAKED = re.compile(r'\b(?:raked|tiered|stepped|rising|amphitheat\w*|stadium)\b', re.I)
 _TIER_COUNT = re.compile(r'\b(\d+|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty)'
                          r'(?:\s+[\w-]+){0,2}?\s+(?:tiers|rows)\b', re.I)
+# A block in rows stating no rise rises as its kind: the first match wins ('cinema auditorium', 'lecture theatre')
+_KIND_RISES = ((re.compile(r'\b(?:cinema|movie)', re.I), CINEMA_RISE_M),
+               (re.compile(r'\blecture', re.I), RAKE_RISE_M),
+               (re.compile(r'\b(?:theat(?:re|er)|opera|concert)', re.I), THEATRE_RISE_M),
+               (re.compile(rf'{_RAKED.pattern}|\bauditorium', re.I), RAKE_RISE_M))
 _MORE_WORDS = {'nine': 9, 'ten': 10, 'eleven': 11, 'twelve': 12, 'fifteen': 15, 'twenty': 20}
 
 
 def tiers(obj: dict) -> tuple[int, float]:
     """(rows, rise per row in metres) of a seating block: its `tiers` and `tier_rise_m`, else what its notes count
-    ('eight raked tiers': a rake of RAKE_RISE_M); (0, 0.0) for anything that is not rows of seats."""
+    ('eight raked tiers') and its kind's rise (_KIND_RISES; flat pews: 0); (0, 0.0) for anything not rows of seats."""
     if classify_object(obj) not in ('chair', 'bench', 'sofa'):
         return 0, 0.0
     text = ' '.join(str(obj.get(k) or '') for k in ('label', 'notes', 'description'))
@@ -462,8 +467,9 @@ def tiers(obj: dict) -> tuple[int, float]:
     if rows < 2:
         return 0, 0.0
     rise = obj.get('tier_rise_m')
-    rise = float(rise) if isinstance(rise, (int, float)) and rise >= 0 else RAKE_RISE_M if _RAKED.search(text) else 0.0
-    return rows, rise
+    if not (isinstance(rise, (int, float)) and rise >= 0):
+        rise = next((r for kind, r in _KIND_RISES if kind.search(text)), 0.0)
+    return rows, float(rise)
 
 
 def is_ring(obj: dict) -> bool:

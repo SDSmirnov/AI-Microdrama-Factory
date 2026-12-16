@@ -617,7 +617,7 @@ class InteriorViewTests(unittest.TestCase):
 
     def test_annotate_writes_the_profile_token_and_a_square_chest(self):
         """Billionaire-fresh S1P4: Pass 2 wrote '3Q-REAR, chest->rear-left-seat' for a front passenger the block had in
-        profile, square in his seat; every render turned his seat round."""
+        profile, square in his seat; every render turned his seat round. A rear passenger is unbelted: her chest stays."""
         from lib.studio.room_blocking import annotate
         crew = [actor('Ruslan', 'x', seat='front-passenger', gaze='Alisa'), actor('Alisa', 'x', seat='rear-left', gaze='Ruslan')]
         p = {**panel(crew, scale='MS', vehicle_shot='mirror-back'), 'references': ['Ruslan', 'Alisa'],
@@ -627,7 +627,7 @@ class InteriorViewTests(unittest.TestCase):
         annotate([{'location': 'Black-SUV', 'panels': [p]}], self.REFS.get)
         ruslan, alisa = p['visual_start'].splitlines()[1:]
         self.assertIn('SIDE→gaze:Alisa,chest->windshield,head->Alisa', ruslan)
-        self.assertIn('→gaze:Ruslan,chest->windshield,head->Ruslan', alisa)
+        self.assertIn('→gaze:Ruslan,chest->front-passenger-seat,head->Ruslan', alisa)
 
     def test_a_car_panel_takes_the_seat_cameras_header_and_no_street_anchors(self):
         """Billionaire S1: Pass 2 stood the camera at a bus shelter of the street the windows show, with a 133 mm lens,
@@ -683,6 +683,20 @@ class InteriorViewTests(unittest.TestCase):
         self.assertEqual(len(panel_lint.state_issues(p1a, 1)), 1)  # S2P5
         out = {'panels': [{'panel_index': 1, 'state': {'actors': [{**crew[0], 'vehicle_position': 'none'}]}}]}
         self.assertEqual(panel_lint.state_issues(out, 1), [])  # a room: no seat to keep square
+
+    def test_a_rear_passenger_may_turn_in_the_seat(self):
+        """Shekley S2P4: Frelain on a taxi's back seat, 'hips pivoting' to aim out of the window, failed Pass 2 as if
+        belted in front."""
+        from lib.studio import panel_lint
+        rider = {'name': 'Stenton-Freleyn', 'vehicle_position': 'rear-right', 'in_frame': True,
+                 'pose': 'seated, torso turned toward the open window, arm along the seatback'}
+        p1a = {'panels': [{'panel_index': 1, 'state': {'actors': [rider]}}]}
+        self.assertEqual(panel_lint.state_issues(p1a, 1), [])
+        p2 = {'panels': [{'panel_index': 1, 'visual_end': 'Stenton-Freleyn: frame-left MG, hips pivoting toward the '
+                          'window, pistol raised'}]}
+        self.assertEqual(panel_lint.visual_issues(p2, p1a, 1), [])
+        p1a['panels'][0]['state']['actors'] = [{**rider, 'vehicle_position': 'driver'}]
+        self.assertEqual([i.character for i in panel_lint.state_issues(p1a, 1)], ['Stenton-Freleyn'])
 
     def test_pass2_gets_the_computed_view(self):
         from lib.studio.screenwriter import passes

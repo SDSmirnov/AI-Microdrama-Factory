@@ -184,6 +184,10 @@ PANEL_STATE_SCHEMA = {
       "type": "string",
       "description": "The place this panel is in: one of the scene's environment places, verbatim; the scene's location when it has one place."
     },
+    "storey": {
+      "type": ["integer", "null"],
+      "description": "In a stairwell only (STOREYS): the floor whose landing is at the foot of the flights shown, as the story counts floors; null elsewhere."
+    },
     "actors": {
       "type": "array",
       "description": "Full roster of actors in the panel's place. Every actor present there must be listed, regardless of in_frame status.",
@@ -274,7 +278,7 @@ PANEL_STATE_SCHEMA = {
       "description": "Atmospheric or environmental state (e.g., 'lights dimming', 'rain hitting window')."
     }
   },
-  "required": ["place", "actors", "props", "complete_disposition", "environment"],
+  "required": ["place", "storey", "actors", "props", "complete_disposition", "environment"],
   "additionalProperties": False
 }
 

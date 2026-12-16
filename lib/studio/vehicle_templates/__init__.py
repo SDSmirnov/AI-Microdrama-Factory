@@ -1,4 +1,5 @@
-"""Fixed, checked floor plans of well-known walk-in vehicles (a suburban train carriage, a metro car).
+"""Fixed, checked floor plans of well-known walk-in vehicles (a suburban train carriage, a metro car) and of a
+building's stairwell (`kind` building), one storey of it.
 
 A model asked for a carriage's plan turned it sideways and invented partitions (Doppelganger); a template's anchors and
 vocabulary are written once by hand, pass room_plan.validate_plan (tests/test_vehicle_templates.py), and stand for
@@ -21,9 +22,10 @@ def templates() -> dict[str, dict]:
     return {p.stem: json.loads(p.read_text(encoding='utf-8')) for p in sorted(DIR.glob('*.json'))}
 
 
-def match(text: str) -> str:
-    """The template whose match words come first in text ('' for none): 'suburban train carriage' → commuter."""
-    hits = [(m.start(), name) for name, t in templates().items() for word in t['match']
+def match(text: str, kind: str = 'vehicle') -> str:
+    """The template of that kind whose match words come first in text ('' for none): 'suburban train carriage' →
+    commuter."""
+    hits = [(m.start(), name) for name, t in templates().items() if t.get('kind', 'vehicle') == kind for word in t['match']
             if (m := re.search(rf'(?<!\w){re.escape(word)}{_ENDING if word.isascii() else _CASE}(?!\w)', text or '', re.I))]
     return min(hits)[1] if hits else ''
 

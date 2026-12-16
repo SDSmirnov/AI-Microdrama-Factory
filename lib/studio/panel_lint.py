@@ -2,7 +2,7 @@
 import re
 from collections.abc import Callable
 
-from lib.core.prompts import (AGENTS, CAR_SEATED, CLIP_MIN_SECONDS, DIALOGUE_WORDS, REMOTE_PARTY, SCALE_RUN, captions_on,
+from lib.core.prompts import (AGENTS, BELTED_SEATS, CAR_SEATED, CLIP_MIN_SECONDS, DIALOGUE_WORDS, REMOTE_PARTY, SCALE_RUN, captions_on,
                               dialogue_words, video_max_seconds)
 from lib.animation.prompt_builder import acts_in, clean_motion, in_end_frame
 from lib.core.utils import speaker_lines
@@ -117,10 +117,14 @@ def _setup(panel: dict) -> tuple:
     return dr.get('shot_scale'), dr.get('camera_angle'), (dr.get('focus_priority') or {}).get('primary_target')
 
 
-def seated(p1a: dict | None) -> dict[int, set[str]]:
-    """{panel: names (and visual_refs) Pass 1A seats in a vehicle}."""
-    return {i: {n for a in (p.get('state') or {}).get('actors', [])
-                if str(a.get('vehicle_position') or '').strip().lower() not in _NOT_SEATS
+def seated(p1a: dict | None, seats=None) -> dict[int, set[str]]:
+    """{panel: names (and visual_refs) Pass 1A seats in a vehicle}, or in one of `seats` (BELTED_SEATS: those
+    CAR_SEATED keeps square)."""
+    def on(a: dict) -> bool:
+        seat = str(a.get('vehicle_position') or '').strip().lower()
+        return seat in seats if seats else seat not in _NOT_SEATS
+
+    return {i: {n for a in (p.get('state') or {}).get('actors', []) if on(a)
                 for n in (a.get('name'), a.get('visual_ref')) if n}
             for i, p in _by_index(p1a).items()}
 
@@ -183,7 +187,7 @@ def state_issues(p1a: dict | None, scene_id) -> list[Issue]:
         issues += [Issue(scene_id, p.get('panel_index'), name, message)
                    for name, message in seating.hand_issues(state.get('actors') or [])]
         for a in state.get('actors') or []:
-            if str(a.get('vehicle_position') or '').strip().lower() not in _NOT_SEATS and (name := a.get('name')):
+            if str(a.get('vehicle_position') or '').strip().lower() in BELTED_SEATS and (name := a.get('name')):
                 pose = f"{name}: {a.get('pose') or ''}. {name}: {a.get('motion_action') or ''}"
                 issues += twist_issues(pose, {name}, scene_id, p.get('panel_index'), 'pose')
         for e in (state.get('actors') or []) + (state.get('props') or []):
@@ -484,7 +488,7 @@ def visual_issues(p2: dict | None, p1a: dict | None, scene_id,
     render followed the text; `cars`: {panel: occupants the VEHICLE BLOCKING does not draw}, whose over-the-shoulder
     partner and seat-camera framing Pass 2 copies whatever Pass 1A flagged); a prop the panel's action uses hidden out of frame at its start (the video model
     would have to invent it); an ECU on a face describing a body below the chin (the image pulls back to show it)."""
-    states, frames, cars, riders = _by_index(p1a), frames or {}, cars or {}, seated(p1a)
+    states, frames, cars, riders = _by_index(p1a), frames or {}, cars or {}, seated(p1a, BELTED_SEATS)
     skeletons = _by_index(p1)
     # a blocked panel's framing is the camera's (frames, cars), not Pass 1A's flag
     out_of_frame = {i: {a['name'] for a in (p.get('state') or {}).get('actors', [])
@@ -589,7 +593,7 @@ def motion_issues(p3: dict | None, scene_id, source: str = '', p1a: dict | None 
     voice over the TTS budget of the clip the video model makes; dialogue not in the source; `speech_issues`;
     `duration_issues`; an actor who acts in motion_prompt but is in neither the start frame nor the end frame
     (`unseen_actor_issues`)."""
-    states, scales, riders = _by_index(p1a), {i: _setup(p)[0] for i, p in _by_index(p1).items()}, seated(p1a)
+    states, scales, riders = _by_index(p1a), {i: _setup(p)[0] for i, p in _by_index(p1).items()}, seated(p1a, BELTED_SEATS)
     ends = _by_index(p2)
     issues = []
     for p in (p3 or {}).get('panels', []):

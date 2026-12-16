@@ -49,7 +49,7 @@ Bible casting runs when the bible has a chapter whose id is the novel's file ste
 - **Vehicles**:
   - A vehicle with Room entities of its own (`<vehicle>-…`, or a saloon its text names: `bible_casting.vehicle_of`) gets only an `Exterior`; the rooms are its inside. The bible names compartments as Rooms under the vehicle (`archivist._RULES` 5), sized as the 4–8 m section where action happens (`vehicle_interior`).
   - A walk-in vehicle without compartments (bus, trolleybus, minibus, train carriage, tram, airliner: `vehicle_geometry.vehicle_kind`, `bible_casting.walk_in`) gets an `Exterior` plus a Room's ten views under its own name.
-  - A passenger space of a known kind gets a **vehicle template** (`lib/studio/vehicle_templates/`, picked by `bible_casting.template_for`). Its refs carry `template`, prompts get its fixed LAYOUT, and a changed template rewrites the ref.
+  - A passenger space of a known kind gets a **vehicle template** (`lib/studio/vehicle_templates/`, picked by `bible_casting.template_for`); a Room outside any vehicle whose own names or aliases say stairwell, back or fire stairs, лестничная клетка or подъезд (a bare staircase may be any shape) gets the `building` template `stairwell` (`vehicle_templates.match(text, kind)`; never by its looks). Its refs carry `template`, prompts get its fixed LAYOUT, and a changed template rewrites the ref.
 - **Staleness**:
   - Refs carry `bible_hash` and the view camera they were cast with (`bible_camera`, `cast_camera`; `_LEGACY_CAMERA` for older refs). A change rewrites them, and the rewrite drops their derived data (`--no-update` keeps them).
   - A rewrite keeps `anchor_points` while the entity is unchanged (`bible_casting._save`).

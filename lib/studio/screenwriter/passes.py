@@ -3,7 +3,7 @@ import copy
 import json
 import logging
 
-from lib.core.prompts import (CAR_SEATED, DIALOGUE_ADAPTATION, INTENSITY_FIRST, NEAR_SIDE, SCALE_RHYTHM, TARGET_LANGUAGE,
+from lib.core.prompts import (CAR_SEATED, DIALOGUE_ADAPTATION, INTENSITY_FIRST, NEAR_SIDE, SCALE_RHYTHM, STOREYS, TARGET_LANGUAGE,
                               captions_on, place_physics, scene_arc, scene_setting)
 from lib.core.schemas import (
     PASS1_SCHEMA,
@@ -15,7 +15,7 @@ from lib.core.schemas import (
 from lib.llm.base import BaseLLM
 from lib.core.utils import rooftop
 from lib.studio.artist.view_catalog import ROOFTOP_ALIKE, ROOFTOP_EDGE_VIEWS
-from lib.studio.ledger import environment_kind, scene_places, terrain
+from lib.studio.ledger import environment_kind, scene_places, stairwell, terrain
 from lib.studio.blocking_sketch import block_text, panel_blocking
 from lib.studio.room_blocking import RoomBlocking, repoint_camera, subject, world_disposition
 from lib.studio.screenwriter import cast
@@ -186,6 +186,7 @@ def _pass1a_state(
 
 SCENE: {scene_spec.get('location', '')}
 {environment_block(scene_spec)}
+{STOREYS if any(stairwell(p, (character_info or {}).get) for p in scene_places(scene_spec)) else ''}
 PANEL COUNT: {panel_count} panels — produce EXACTLY {panel_count} panel state entries.
 
 INITIAL DISPOSITION (scene open — map every positional term to a named ROOM ANCHOR POINT above; anchor-relative relations only, no coordinates):

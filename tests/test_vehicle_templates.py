@@ -13,7 +13,8 @@ TEMPLATES = sorted((Path(__file__).parent.parent / 'lib/studio/vehicle_templates
 
 class VehicleTemplateTests(unittest.TestCase):
     def test_templates_exist(self):
-        self.assertEqual({'commuter-carriage', 'subway-carriage', 'city-bus', 'coach', 'school-bus', 'tram', 'minibus'},
+        self.assertEqual({'commuter-carriage', 'subway-carriage', 'city-bus', 'coach', 'school-bus', 'tram', 'minibus',
+                          'stairwell'},
                          {p.stem for p in TEMPLATES})
 
     def test_each_template_passes_the_plan_checks(self):
@@ -89,6 +90,49 @@ class VehicleTemplateTests(unittest.TestCase):
             anchors = {o['id'] for o in a['objects']} | {z['id'] for z in a['zones']}
             placed = {v['id'] for v in t['room_vocabulary'] if v['kind'] != 'room-wide'}
             self.assertEqual(anchors, placed, path.stem)
+
+
+
+class StairwellTests(unittest.TestCase):
+    """A hero going from the roof down to the basement: one storey of a stairwell, walked storey by storey."""
+    T = json.loads((Path(__file__).parent.parent / 'lib/studio/vehicle_templates/stairwell.json').read_text(encoding='utf-8'))
+
+    def test_its_spots_climb_a_storey_flight_by_flight(self):
+        from lib.studio.room_geometry import STOREY_M, underfoot_m
+        a = self.T['anchor_points']
+        room = a['room_m']
+        self.assertEqual(a['room_height_m'], STOREY_M)
+        floors = {z['id']: round(underfoot_m(z['x'] * room[0], z['y'] * room[1], a, room), 2) for z in a['zones']}
+        self.assertEqual(floors, {'floor-landing': 0.0, 'lower-flight-steps': 0.75, 'half-landing': 1.5,
+                                  'upper-flight-steps': 2.25})
+        head = next(o for o in a['objects'] if o['id'] == 'upper-stair-flight')
+        self.assertGreater(underfoot_m(head['x'] * room[0], (head['y'] - head['depth_y'] / 2) * room[1] + 0.1, a, room),
+                           STOREY_M - 0.2)  # its head reaches the next storey's floor
+
+    def test_a_building_template_is_matched_only_as_one(self):
+        from lib.studio.vehicle_templates import match
+        for text in ('Back stairwell', 'лестничная клетка', 'в подъезде', 'Sosedniy Podezd', 'the fire stairs'):
+            self.assertEqual('stairwell', match(text, 'building'), text)
+            self.assertEqual('', match(text), text)  # never a vehicle's
+        self.assertEqual('', match('a crowded tram', 'building'))
+        for text in ('Montresor Catacombs Staircase', 'винтовая лестница в катакомбы', 'Upstairs Bedroom'):
+            self.assertEqual('', match(text, 'building'), text)  # a bare staircase may be any shape
+
+    def test_casting_takes_it_by_a_rooms_own_names(self):
+        from lib.studio.bible_casting import template_for
+        stairs = {'key': 's', 'ref_name': 'Podezd', 'type': 'Room', 'aliases': ['подъезд'], 'visual_desc': 'grim'}
+        hall = {'key': 'h', 'ref_name': 'Grand-Hall', 'type': 'Room', 'visual_desc': 'a hall with a sweeping staircase'}
+        ship = {'key': 'v', 'ref_name': 'Aurora', 'type': 'Vehicle', 'visual_desc': 'a cruiser, its staircase aft'}
+        ladder = {'key': 'l', 'ref_name': 'Back-Stairs', 'type': 'Outdoor', 'visual_desc': 'a fire escape'}
+        bible = {'entities': {e['key']: e for e in (stairs, hall, ship, ladder)}}
+        self.assertEqual([template_for(bible, e) for e in (stairs, hall, ship, ladder)], ['stairwell', '', '', ''])
+
+    def test_it_is_filmed_across_its_well_too(self):
+        from lib.studio.room_blocking import axial
+        refs = {'Stairs-View-From-Entrance': {'template': 'stairwell', 'anchor_points': self.T['anchor_points']},
+                'Tram-View-From-Entrance': {'template': 'tram', 'anchor_points': {'room_m': [2.4, 4.0]}}}
+        self.assertFalse(axial('Stairs', refs.get))  # 2.15 times deeper than wide, yet side views stay
+        self.assertTrue(axial('Tram', refs.get))
 
 
 if __name__ == '__main__':

@@ -27,7 +27,8 @@ _CARRYING = re.compile(r'([^.;,|]{1,60}?)\s+carrying\s+(?=[A-Z])')  # 'the tram 
 ANCHOR = re.compile(r'\[([a-z0-9]+(?:-[a-z0-9]+)+)\]')
 _MOVE = re.compile(
     r'\b(?:mov|walk|step|cross|climb|scrambl|slid|lung|enter|exit|crawl|jump|approach|retreat|return|leav|arriv|'
-    r'switch|scoot|shift|yank|shov|dash|rush|kneel|duck|drag|pull|push|throw)\w*'
+    r'switch|scoot|shift|yank|shov|dash|rush|kneel|duck|drag|pull|push|throw|descend|ascend)\w*'
+    r'|\b(?:go|goes|going|went) (?:down|up)\b'
     r'|\b(?:get|gets|got|sit|sits|sat|stand|stands|stood|rise|rises|rose|run|runs|ran|fall|falls|fell|thrown|knelt)\b',
     re.I)
 _WARDROBE = re.compile(r'\b(?:puts? on|takes? off|took off|remov\w*|chang\w*|dress\w*|undress\w*|wrap\w*|strip\w*'
@@ -42,6 +43,7 @@ class Place:
     look: str
     xy: tuple[float, float] | None = None   # metres, from a resolved pos
     end: str | None = None  # the anchor the end of their seat is toward ('the end toward [entrance-door]')
+    storey: int | None = None  # a stairwell's storey (prompts.STOREYS)
 
 
 @dataclass(frozen=True)
@@ -146,9 +148,15 @@ def same_spot(declared: str, have: Place, anchors: dict | None) -> bool:
     return bool(here and there) and math.dist(here, there) <= SAME_PLACE_M
 
 
+def stairwell(place: str, lookup) -> bool:
+    """A place cast from the stairwell template: one storey drawn for all of them (prompts.STOREYS)."""
+    return (lookup(f'{area_of(place)}-View-From-Entrance') or {}).get('template') == 'stairwell'
+
+
 def places(panel: dict, scene: dict | None = None) -> dict[str, Place]:
     """Character name → place in this panel."""
     area = area_of(panel_place(panel, scene))
+    storey = s if isinstance(s := panel.get('state', {}).get('storey'), int) else None
     out = {}
     for a in panel.get('state', {}).get('actors', []):
         explicit = a.get('vehicle_position')
@@ -158,7 +166,7 @@ def places(panel: dict, scene: dict | None = None) -> dict[str, Place]:
         pos = a.get('pos') or {}
         xy = (pos['x_m'], pos['y_m']) if 'x_m' in pos else None
         out[a.get('name', '')] = Place(area, seat, pos.get('anchor') or (anchor[1] if anchor else None),
-                                       a.get('visual_ref') or '', xy, seating.end_anchor(position))
+                                       a.get('visual_ref') or '', xy, seating.end_anchor(position), storey)
     return out
 
 
@@ -234,6 +242,9 @@ def panel_issues(panels: list[dict], scene: dict, lookup=None) -> list[Issue]:
                 if not _MOVE.search(why):
                     issues.append(Issue(sid, cur.get('panel_index'), name,
                                         f'goes from {was.area} to {now.area} with no move in motion_action'))
+            elif None not in (was.storey, now.storey) and was.storey != now.storey and not _MOVE.search(why):
+                issues.append(Issue(sid, cur.get('panel_index'), name,
+                                    f'goes from storey {was.storey} to {now.storey} with no move in motion_action'))
             elif (move := _moved(was, now, anchors(now.area))) and not _MOVE.search(why):
                 issues.append(Issue(sid, cur.get('panel_index'), name, f'moves {move} with no move in motion_action'))
             if _changed_look(was, now) and not _WARDROBE.search(why):

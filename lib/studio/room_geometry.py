@@ -8,7 +8,7 @@ import logging
 import math
 import re
 
-from lib.core.prompts import RAKE_HEADROOM_M, RAKE_RISE_M
+from lib.core.prompts import HALL_SCALES, RAKE_HEADROOM_M, RAKE_RISE_M, article
 from lib.studio.render3d.shapes import HEADROOM_M
 from lib.studio.room_models import (DEFAULT_HEIGHT_M, classify_object, is_cabin, is_oval, is_ring, is_sloped, tiers,
                                    walkable_floor_m)
@@ -129,6 +129,31 @@ DRESSED_SET = ("DRESSED SET: the room is furnished as a real one of its kind and
                "sink, cupboards and refrigerator or icebox; a bedroom its wardrobe and lamps; a shop its till, stock "
                "and display. A wall is called bare only to forbid an invented door or window, never to leave it "
                "empty of what such a room puts there.")
+# HALL_SCALES (prompts): scale_issues checks a room against the table HALL_SCALE states
+_HALL_KINDS = [(kind, re.compile(rf'\b(?:{words})', re.I), h, area) for kind, words, h, area in HALL_SCALES]
+
+
+def hall_scale(text: str) -> tuple[str, float, float] | None:
+    """(kind, least height m, least floor m²) of the hall its first clause names ('Small neighborhood cinema
+    auditorium, 10 x 7 m'); None for any other room."""
+    head = re.split(r'[,.;\n]', re.sub(r'^\W*room size:\s*', '', text or '', flags=re.I), maxsplit=1)[0]
+    return next(((kind, h, area) for kind, words, h, area in _HALL_KINDS if words.search(head)), None)
+
+
+def scale_issues(text: str, room_m, height_m: float | None) -> list[str]:
+    """HALL_SCALE in code: a hall lower or smaller than its kind."""
+    if not (scale := hall_scale(text)) or not scale[1]:
+        return []
+    kind, least_h, least_area = scale
+    issues = []
+    if height_m and height_m < least_h:
+        issues.append(f"{article(kind)} {kind} {height_m:g} m high: a real one is at least {least_h:g} m; raise its ceiling")
+    if room_m and (area := room_m[0] * room_m[1]) < least_area:
+        issues.append(f"{article(kind)} {kind} of {area:.0f} m²: a real one is at least {least_area:g} m²; give it its real "
+                      f"size")
+    return issues
+
+
 _NOT_PIECES = frozenset({'door', 'window', 'gate', 'panel'})
 _TABLES, _SEATS_AT = frozenset({'table'}), frozenset({'chair', 'sofa', 'bench'})
 
@@ -301,13 +326,17 @@ def _stated_height_m(anchor_points: dict, visual_desc: str) -> tuple[float, str]
     explicit = anchor_points.get('room_height_m')
     if isinstance(explicit, (int, float)) and ROOM_HEIGHT_RANGE_M[0] <= explicit <= ROOM_HEIGHT_RANGE_M[1]:
         return float(explicit), 'anchor_points.room_height_m'
-    for pattern in _CEILING_PATTERNS:
-        match = pattern.search(visual_desc or '')
-        if match:
-            value = float(match.group(1))
-            if ROOM_HEIGHT_RANGE_M[0] <= value <= ROOM_HEIGHT_RANGE_M[1]:
-                return value, 'visual_desc ceiling phrase'
+    if (value := ceiling_stated_m(visual_desc)) is not None:
+        return value, 'visual_desc ceiling phrase'
     return FALLBACK_ROOM_HEIGHT_M, '3.0 m fallback (web viewer constant)'
+
+
+def ceiling_stated_m(text: str) -> float | None:
+    """The first ceiling height a description states within ROOM_HEIGHT_RANGE_M; None when it states none."""
+    for pattern in _CEILING_PATTERNS:
+        if (match := pattern.search(text or '')) and ROOM_HEIGHT_RANGE_M[0] <= (value := float(match[1])) <= ROOM_HEIGHT_RANGE_M[1]:
+            return value
+    return None
 
 
 # A sill higher than this is another level (a gallery, the head of a stair shaft), not a step.

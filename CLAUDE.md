@@ -102,8 +102,10 @@ A rule that the render, critique and QA prompts must all agree on is one constan
 | `prompts.INTENSITY_FIRST` | panels go to the most intense moments; a spectacle is shown, its performers actors, its watchers extras (episode plan, Pass 1, Pass 1A) |
 | `prompts.REMOTE_PARTY` | the far end of a call is in another place: shown only in a crosscut of both places, else heard only, as voiceover (episode plan, Pass 1A; `panel_lint.call_issues`) |
 | `prompts.SECRET_KEPT` | what a reveal shows on a body stays hidden in every earlier panel of its bearer, across episodes |
-| `prompts.CAR_SEATED` | car seat posture: body square, only the head turns |
+| `prompts.CAR_SEATED` | car seat posture: belted front seats (`BELTED_SEATS`) keep the body square, only the head turns; a rear passenger may turn and lean |
 | `prompts.RAKED_SEATING` | rows rise ~0.5 m in a lecture theatre, entrance at the top, ceiling ~3 m over the top row; stands round an arena are one ring block (facing −1, `inner_x`/`inner_y`) (casting, vocabulary, `PLAN_RULES`; `room_geometry.resolve_room_height_m`) |
+| `prompts.HALL_SCALE` | a hall is as high and big as a real one of its kind (`HALL_SCALES`: a cinema 5 m over 150 m², an arena 12 m over 1500 m²); a gallery seen from its floor is wall (casting, vocabulary, its critique, `PLAN_RULES`; `room_geometry.scale_issues`) |
+| `prompts.STOREYS` | a stairwell is one storey drawn once; a panel there names its `state.storey`, a change of storey is a walk down the flights (Pass 1A; `room_blocking.storey_line`, `ledger.panel_issues`) |
 | `prompts.NEAR_SIDE` | beside someone states whose left or right; the near arm goes around the other's back (Pass 1A, `room_blocking.side_line`, `seating.hand_issues`) |
 | `prompts.REVEAL_REACTION` | a revelation is followed by the face that recognises it |
 | `prompts.MINOR_VIOLENCE` | a child struck is staged around the blow (threat, reaction, aftermath), never the blow landing nor a held wide shot |
@@ -171,7 +173,7 @@ lib/studio/      # pipeline stages, one module per stage, plus:
   critic.py, qa_gate.py, promotion.py, editor.py
   render3d/      #   sketch scenes, meshes, Blender and pyvista engines
   room_geometry.py, room_models.py, room_blocking.py, blocking.py, positions.py, vehicle_geometry.py
-  vehicle_templates/  # walk-in vehicle floor plans
+  vehicle_templates/  # walk-in vehicle floor plans, and one storey of a stairwell
 lib/animation/   # video providers, prompt builder, ref selection
 lib/audio/       # TTS, SFX, dubbing, ducking, subtitles
 tests/           # unittest suite

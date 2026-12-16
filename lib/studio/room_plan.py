@@ -16,8 +16,8 @@ from PIL import Image, ImageDraw, ImageFont
 
 from lib.core.utils import atomic_write, safe_name
 from lib.studio.render3d.shapes import HEADROOM_M, custom_parts
-from lib.core.prompts import RAKED_SEATING
-from lib.studio.room_geometry import (AISLE_STEP_M, CABIN, CABIN_FACE_M, CABIN_INSIDE_M, cabin_at, FRONT_CLEAR_M, FUNCTIONAL_LAYOUT, LEVEL_M, LEVEL_OPENING, LOW_M, SERVICE_COUNTER, STAFF_AISLE_M, STEP_REACH_M, door_sill_m, flight_facing, reaches, resolve_room_height_m,
+from lib.core.prompts import HALL_SCALE, RAKED_SEATING
+from lib.studio.room_geometry import (AISLE_STEP_M, CABIN, CABIN_FACE_M, CABIN_INSIDE_M, cabin_at, FRONT_CLEAR_M, FUNCTIONAL_LAYOUT, LEVEL_M, LEVEL_OPENING, LOW_M, SERVICE_COUNTER, STAFF_AISLE_M, STEP_REACH_M, door_sill_m, flight_facing, reaches, resolve_room_height_m, scale_issues,
                                      landmark_issues,
                                      raked_floor_m, ring_share, ringed, seats_in_rows, tier_of, underfoot_m, up_a_level)
 from lib.studio.room_models import (CATEGORY_HEX, DEFAULT_HEIGHT_M, FLOOR_STANDING, PARTITION, WALL_TOL_M, ZERO_FOOTPRINT, classify_object,
@@ -33,7 +33,7 @@ AISLE_M = 0.6  # floor a person stands in: behind a counter, beside a table
 REACH_M = 0.4         # a spot counts as reached from a free cell this close
 CELL_M = 0.1
 UNSIZED = ('patch', 'panel', 'artwork')  # surfaces and wall decor take their size from the room
-NOT_OBSTACLES = {'door', 'window', 'patch', 'panel', 'artwork'}
+NOT_OBSTACLES = {'door', 'window', 'patch', 'panel', 'artwork', 'rake'}  # a rake is floor, walked up its aisles
 BEDSIDE_GAP_M = 0.3  # a bedside table stands this close to its bed at most, beside the head half
 _BEDSIDE = re.compile(r'\b(?:bedside|night ?stand|night ?table)\b')
 SEAT_REACH_M = 0.5  # a seated person works at a desk or console no farther than this past the seat's front edge
@@ -72,7 +72,7 @@ PLAN_RULES = (
     "row 1 is the front; its height_m is one seat (about 0.9 m). The rows' steps, the stepped aisles and the "
     "landing behind the top row are drawn from it: plan no platform, pedestal or flight for them. A seat the "
     "description names stands inside its block, on its row, never in an aisle. "
-    f"{RAKED_SEATING} room_height_m counts it; the entrance door's sill stands at the top row's floor.\n"
+    f"{RAKED_SEATING} room_height_m counts it; the entrance door's sill stands at the top row's floor.\n"    f"- {HALL_SCALE}\n"
     "- A bed's, gurney's or stretcher's facing_degrees_y points to its foot; its head end is opposite (head end "
     "toward the far wall: 0; headboard against the image-right wall: 270).\n"
     f"- {LEVEL_OPENING} A flight up to another level runs to the ceiling under that opening; no landing, spot or "
@@ -501,6 +501,18 @@ def _slab_stands(anchors: dict) -> list[str]:
             and (share := _num(o.get('width_x')) * _num(o.get('depth_y'))) > HALL_DECK_SHARE]
 
 
+def rows_described(anchors: dict, vocabulary: list[dict] | None) -> dict:
+    """Each seating block's rows and rise (`tiers`), read from its vocabulary description too: Shekley's Kino planned
+    'four rows of cinema seats' with no tiers and came out flat."""
+    said = {p['id']: p.get('description') or '' for p in vocabulary or [] if p.get('id')}
+
+    def counted(o: dict) -> dict:
+        rows, rise = tiers({**o, 'description': f"{o.get('description') or ''} {said.get(o.get('id'), '')}"})
+        return {**o, 'tiers': rows, 'tier_rise_m': rise} if rows else o
+
+    return {**anchors, 'objects': [counted(o) for o in anchors.get('objects', [])]}
+
+
 def _aisle_seats(anchors: dict) -> list[str]:
     """A single seat beside a raked block (in its aisle) rather than in it: its sitter is drawn in the aisle."""
     room_m = anchors.get('room_m') or (1, 1)
@@ -562,6 +574,8 @@ def validate_plan(anchors: dict, spec: dict, vocabulary: list[dict] | None = Non
     if spots:
         issues.append(f"standing spots listed as objects, move them to zones: {', '.join(spots)}")
 
+    if room := ' '.join(p.get('description') or '' for p in vocabulary or [] if p.get('kind') == 'room-wide'):
+        issues += scale_issues(room, (w, d), resolve_room_height_m(anchors)[0])
     category = {o['id']: o['category'] for o in spec['objects']}
     issues += _aisle_seats(anchors)
     issues += _slab_stands(anchors)
@@ -811,6 +825,7 @@ def _plan_room(project, llm, config: dict, name: str, info: dict, attempts: int)
                 anchors, llm, ref_dir=project.ref_dir,
                 room_vocabulary=vocabulary, visual_desc=info.get('visual_desc', ''),
             )
+            anchors = rows_described(anchors, vocabulary)
         try:
             spec = build_sketch_spec(anchors, [name], config, info.get('visual_desc', '')) if anchors else None
         except ValueError as exc:

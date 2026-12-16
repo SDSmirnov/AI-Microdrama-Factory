@@ -50,27 +50,65 @@ POSTURE_CLASSES = (
 # the side (`positions`), the blocking block states it (`room_blocking.side_line`), lint checks the hands
 # (`seating.hand_issues`).
 RAKE_RISE_M = 0.5  # one row of a raked lecture theatre over the one in front
+THEATRE_RISE_M, CINEMA_RISE_M = 0.35, 0.2  # a theatre's and a cinema's rows, gentler for the sightline to a stage or screen
 RAKE_HEADROOM_M = 3.0  # ceiling over a raked hall's top row
 RAKED_SEATING = (f"RAKED SEATING: seats in rows that rise (a lecture theatre, an auditorium, a cinema, a stand) step "
-                 f"up away from what they face, about {RAKE_RISE_M:g} m a row in a lecture theatre (0.3–0.45 m in a "
-                 f"theatre, 0.15–0.25 m in a cinema), aisles stepped with them. The entrance is usually at the top, "
+                 f"up away from what they face, about {RAKE_RISE_M:g} m a row in a lecture theatre ({THEATRE_RISE_M:g} m in a "
+                 f"theatre, {CINEMA_RISE_M:g} m in a cinema), aisles stepped with them. The entrance is usually at the top, "
                  f"onto a landing behind the last row, looking down over the rows to the stage or board. The ceiling "
                  f"stands about {RAKE_HEADROOM_M:g} m over the top row: a twelve-row lecture theatre is 8–10 m high, "
                  f"never a 3–4 m room. Stands all around an arena, circus ring, pit or pitch are one seating block "
                  f"over the whole floor they and the arena take, with tiers and tier_rise_m, facing_degrees_y -1 "
                  f"(they face inward), inner_x and inner_y the arena floor's share of the block, ring_shape oval when "
                  f"round, aisles_deg the gangways' directions; never a platform under the arena.")
+def article(noun: str) -> str:
+    return 'an' if noun[:1].lower() in 'aeiou' else 'a'
+
+
+# Shekley's Kino: a cinema planned 10 x 7 m under a 3.6 m ceiling, a screening room. Casting, the vocabulary, its
+# critique and PLAN_RULES read HALL_SCALE; scale_issues checks the room against the same table.
+HALL_SCALES = (  # (kind, its words, least ceiling height m, least floor m²); the first match wins
+    ('lecture theatre', r'lecture|operating', 0, 0),  # sized by its rows (RAKED_SEATING)
+    ('cinema', r'cinema|movie', 5, 150),
+    ('theatre', r'theat(?:re|er)|opera house|concert hall', 8, 300),
+    ('cathedral', r'cathedral|basilica', 15, 600),
+    ('church', r'church', 7, 120),
+    ('arena', r'arena|stadium|circus|ice rink|velodrome', 12, 1500),
+    ('sports hall', r'sports hall|gymnasium|indoor (?:pool|court)', 7, 400),
+    ('shopping mall', r'shopping (?:mall|cent(?:re|er))|mall', 10, 600),
+    ('station hall', r'concourse|airport terminal|station hall|waiting hall', 10, 600),
+    ('hangar', r'hangar', 12, 1500),
+    ('factory hall', r'factory floor|assembly hall', 6, 300),
+    ('warehouse', r'warehouse', 5, 0),  # a storeroom may be small, never low
+    ('ballroom', r'ballroom|banquet hall', 5, 150),
+)
+HALL_SCALE = ("HALL SCALE: a hall is the size of a real one of its kind, never a room-sized set: "
+              + '; '.join(f"{article(kind)} {kind} at least {h:g} m high" + (f" over {area:g} m²" if area else '')
+                          for kind, _, h, area in HALL_SCALES if h)
+              + ". A gallery, balcony or upper storey seen from its floor is part of its tall walls; walked on, it is "
+                "a place of its own.")
+# A descent from the roof to the basement: the stairwell is one storey drawn once (vehicle_templates stairwell), so
+# the storey is the panel's state.storey; Pass 1A reads STOREYS, the blocking states it, the ledger holds its changes.
+STOREYS = ("STOREYS: a stairwell is one storey of its building, drawn once; every storey looks the same. Each panel "
+           "there gives state.storey, the floor whose landing is at the foot of the flights it shows, as the story "
+           "counts floors (the fifth floor 5, the ground floor 1, a basement 0 or below). Going down from the fifth "
+           "floor's landing, the upper flight, the half landing and the lower flight are storey 4, and so is the "
+           "landing they end on. A change of storey is a walk down or up the flights in motion_action. Elsewhere "
+           "state.storey is null.")
 NEAR_SIDE = ("SIDE BY SIDE: someone beside another person states the side, as that person's own left or right "
              "('on Martin's left'). The near arm, hand and shoulder are the ones toward the other: an arm around the "
              "other's back or shoulders is the near arm, and the other's near shoulder is on that side; a far hand "
              "reaches across the chest only when the text says so.")
 
+BELTED_SEATS = frozenset({'driver', 'front-passenger'})  # CAR_SEATED's square body; a rear seat is freer
 CAR_SEATED = (
-    "SEATED IN A VEHICLE: a belted passenger keeps hips, torso and shoulders square in a seat that faces the hood, "
-    "so their chest faces the windshield. To look at someone beside or behind, only the head turns over the "
-    "shoulder, about 100° at most, and the eyes do the rest. Never a torso or body turned, rotated or twisted toward "
-    "the rear, never an arm draped or hooked over a seatback or headrest, never sitting sideways or turned round in "
-    "the seat. Hands rest on the lap, an armrest, the console, a door handle or the wheel."
+    "SEATED IN A VEHICLE: the driver and the front passenger, belted, keep hips, torso and shoulders square in a "
+    "seat that faces the hood, so their chest faces the windshield. To look at someone beside or behind, only the "
+    "head turns over the shoulder, about 100° at most, and the eyes do the rest. Never a torso or body turned, "
+    "rotated or twisted toward the rear, never an arm draped or hooked over a seatback or headrest, never sitting "
+    "sideways or turned round in the seat. Hands rest on the lap, an armrest, the console, a door handle or the "
+    "wheel. A rear passenger may lean forward between the front seats, turn hips and torso toward a window or the "
+    "person beside, rest an arm along the seatback or lean out of an open window; the seat itself never turns."
 )
 
 # Blocking-sketch legend shared by room and car blocking: the mannequin's face and hair cap are direction
@@ -451,6 +489,7 @@ def _substitute(text: str, config: dict | None = None) -> str:
             .replace("{{INTENSITY_FIRST}}", INTENSITY_FIRST)
             .replace("{{NEAR_SIDE}}", NEAR_SIDE)
             .replace("{{RAKED_SEATING}}", RAKED_SEATING)
+            .replace("{{HALL_SCALE}}", HALL_SCALE)
             .replace("{{FILM_SCOPE}}", FILM_SCOPE[film_mode(config)])
             .replace("{{FILM_SHAPE}}", FILM_SHAPE[film_mode(config)]))
 

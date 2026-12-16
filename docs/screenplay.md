@@ -49,6 +49,7 @@
 - Code fills each Pass 1A state's `place` (`enforce.fill_places`); a wrong place is a lint retry (`panel_lint.place_issues`). Whoever is in frame stays in the scene's places: at no anchor of another place, on no vehicle seat when none is a vehicle; Pass 1's `primary_target` person is an actor (`panel_lint.scope_issues`). Two people on a call at one place in one panel are its two ends put together (`prompts.REMOTE_PARTY`, `panel_lint.call_issues`).
 - Every pass gets a SCENE ENVIRONMENT block (`passes.environment_block`).
 - **A panel's place** is its first `location_references`, else `state.place`, else the scene's location (`ledger.panel_place`).
+- **Storeys** (`prompts.STOREYS`, Pass 1A only when a scene place is a stairwell, `ledger.stairwell`): `state.storey` is the floor whose landing is at the foot of the flights shown, null elsewhere; the blocking states it and its plate (`room_blocking.storey_line`); a storey change with no walk in `motion_action` is a ledger issue.
 - **Inside vs outside**:
   - People outside a vehicle or building are never set in its rooms (`episodes.DETOUR_RULE`).
   - Only the narratives keep the source language; every other field is English, with ref and anchor ids verbatim, speaker labels included (`episodes.FIELD_LANGUAGE`).

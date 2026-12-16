@@ -12,7 +12,7 @@ from lib.studio.positions import resolve, solids
 from lib.studio.room_geometry import (entrance_floor_m, raked_floor_m, rebased, resolve_room_height_m, stepped_by_rake,
                                       tier_of, underfoot_m)
 from lib.studio.room_models import tiers
-from lib.studio.room_plan import _aisle_seats
+from lib.studio.room_plan import _aisle_seats, rows_described, validate_plan
 from lib.studio.room_sketch import build_sketch_spec
 
 ROOM = (13.0, 16.0)
@@ -43,6 +43,39 @@ class TestRakedSeating(unittest.TestCase):
         self.assertEqual(tiers({**LEFT, 'notes': 'eight rows of pews'}), (8, 0.0))  # rows, not raked: flat
         self.assertEqual(tiers({**LEFT, 'tiers': 12, 'tier_rise_m': 0.2}), (12, 0.2))
         self.assertEqual(tiers(THEATRE['objects'][0]), (0, 0.0))
+
+    def test_rows_stating_no_rise_rise_as_their_kind(self):
+        block = {'id': 'seat-block', 'label': 'seat-block', 'category': 'sofa', 'tiers': 6}
+        rise = {notes: tiers({**block, 'notes': notes})[1] for notes in (
+            'cinema auditorium rows', 'movie theater rows', 'lecture theatre rows', 'theatre stalls', 'opera house',
+            'amphitheatre rows', 'church pews', '')}
+        self.assertEqual(rise, {'cinema auditorium rows': 0.2, 'movie theater rows': 0.2, 'lecture theatre rows': 0.5,
+                                'theatre stalls': 0.35, 'opera house': 0.35, 'amphitheatre rows': 0.5,
+                                'church pews': 0.0, '': 0.0})
+        self.assertEqual(tiers({**block, 'notes': 'cinema', 'tier_rise_m': 0}), (6, 0.0))  # a stated rise wins
+
+    def test_the_plan_takes_the_rows_its_vocabulary_counts(self):  # Shekley's Kino: four rows planned flat
+        door = {'id': 'entrance-door', 'label': 'entrance-door', 'category': 'door', 'tier_rise_m': 0.26}
+        block = {'id': 'cinema-seat-block', 'label': 'cinema-seat-block', 'category': 'sofa', 'x': 0.5, 'y': 0.45,
+                 'width_x': 0.44, 'depth_y': 0.5, 'height_m': 0.9, 'facing_degrees_y': 180}
+        shelf = {'id': 'shelf', 'label': 'shelf', 'category': 'shelf'}
+        vocabulary = [{'id': 'cinema-seat-block', 'description': 'Four rows of upholstered cinema seats facing the screen.'},
+                      {'id': 'shelf', 'description': 'Two rows of tins.'}]
+        planned = rows_described({'objects': [door, block, shelf]}, vocabulary)['objects']
+        self.assertEqual(planned[1], {**block, 'tiers': 4, 'tier_rise_m': 0.2})
+        self.assertEqual((planned[0], planned[2]), (door, shelf))  # not seats: as planned
+        self.assertEqual(rows_described({'objects': [block]}, [])['objects'], [block])  # nothing counts its rows
+
+    def test_a_low_rake_is_floor_walked_in_from_the_entrance(self):  # Kino's 0.8 m rake blocked its own doors
+        kino = {'room_m': [10, 7], 'room_height_m': 3.6, 'zones': [{'id': 'center-aisle-center', 'x': 0.5, 'y': 0.5}],
+                'objects': [{'id': 'entrance-doors', 'label': 'entrance-doors', 'category': 'door', 'x': 0.5, 'y': 0.0,
+                             'z': 0.28, 'height_m': 2.0, 'width_x': 0.18, 'depth_y': 0.04, 'facing_degrees_y': -1},
+                            {'id': 'cinema-seat-block', 'label': 'cinema-seat-block', 'category': 'sofa', 'x': 0.5,
+                             'y': 0.45, 'z': 0.12, 'width_x': 0.44, 'depth_y': 0.5, 'height_m': 0.9,
+                             'facing_degrees_y': 180, 'tiers': 4}]}
+        spec = build_sketch_spec(kino, ['Kino-View-From-Entrance'], {}, '')
+        self.assertIn('cinema-seat-block-rake', [o['id'] for o in spec['objects']])
+        self.assertEqual(validate_plan(kino, spec), [])
 
     def test_each_row_stands_a_step_above_the_one_in_front(self):
         front, back = (2.5, 11.8), (2.5, 4.5)  # the front faces the stage (far wall)

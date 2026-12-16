@@ -7,9 +7,9 @@ import os
 import re
 from dataclasses import dataclass
 
-from lib.core.prompts import MANNEQUIN_LEGEND, NEAR_SIDE
+from lib.core.prompts import BELTED_SEATS, MANNEQUIN_LEGEND, NEAR_SIDE
 from lib.core.utils import VIEW_CANONICAL, rooftop
-from lib.studio import blocking, room_plan, seating, vehicle_geometry
+from lib.studio import blocking, room_plan, seating, vehicle_geometry, vehicle_templates
 from lib.studio.artist.view_catalog import (
     _OUTDOOR_VIEW_SUFFIXES,
     _VIEW_CAMERA_PHRASES,
@@ -76,6 +76,7 @@ from lib.studio.positions import (
     terrain,
     worn_by,
 )
+from lib.studio.ledger import stairwell
 from lib.studio.qa_gate import EXTRAS
 from lib.studio.render3d import shapes
 from lib.studio.room_geometry import (
@@ -201,6 +202,7 @@ class RoomBlocking:
     audience: tuple = ()  # ((x, y, floor, facing), ...) metres: extras in raked seats, the same every panel
     carried: tuple = ()  # ((prop, zone id, label), ...) lost-and-found props on a zone: boxes in the sketch
     gate: bool = False  # open gate: the sketch spans the whole GATE_ASPECT render, unmarked
+    storey: str = ''  # storey_line: which storey of a stairwell this is
 
     def __hash__(self):
         return hash((self.location, self.suffix, self.camera, tuple(self.poses.items()), self.aspect, self.hidden,
@@ -211,6 +213,12 @@ class RoomBlocking:
 
 
 DUTCH_DEG = 10.0
+
+
+def storey_line(storey: int) -> str:
+    """The storey of a stairwell a panel is on (prompts.STOREYS): the flights are every storey's, the plate is not."""
+    plate = f'the plate beside the storey door reads {storey}' if storey >= 1 else 'a basement: no plate, bare walls'
+    return f'Storey: floor {storey} of the stairwell, its flights the same as every storey\'s; {plate}.'
 
 
 def view_suffix(location_ref: str) -> str | None:
@@ -553,10 +561,12 @@ def axial(base: str, lookup) -> bool:
     """A cabin filmed along its length: a vehicle template (bus, carriage, tram: the entrance is an end) or a place at
     least _AXIAL_RATIO times deeper than wide. Films shoot a carriage or an airliner from one end to the other, so two
     people side by side on one bench keep one view and their sides; a camera on a side wall, across the aisle, is rare
-    (Doppelganger S2 cut between the two side walls)."""
+    (Doppelganger S2 cut between the two side walls). A stairwell is filmed across too, through its well."""
     info = lookup(f'{base}-View-From-Entrance') or {}
+    if t := vehicle_templates.template(info):
+        return t.get('kind', 'vehicle') == 'vehicle'
     w, d = (info.get('anchor_points') or {}).get('room_m') or (1, 1)
-    return bool(info.get('template')) or d >= _AXIAL_RATIO * w
+    return d >= _AXIAL_RATIO * w
 
 
 def usable_views(base: str, suffix: str, lookup) -> list[str]:
@@ -1808,6 +1818,8 @@ def panel_blocking(panel: dict, scene: dict | None, lookup, aspect: str = '9:16'
                         carried=_carried(panel, anchors, lookup),
                         audience=tuple(seating.audience(anchors, room_m, ((scene or {}).get('background_activity') or {})
                                                         .get('density', ''), [q.metres(room_m) for q in poses.values()])),
+                        storey=storey_line(s) if isinstance(s := panel.get('state', {}).get('storey'), int)
+                        and stairwell(ref, lookup) else '',
                         **_parallel_actions(panel, camera, poses, drawn, anchors, room_h))
 
 
@@ -2432,7 +2444,7 @@ def blocking_block(b: RoomBlocking, with_sketch: bool = False, colors: dict[str,
         *door_lines(dict(b.doors), b.anchors, b.suffix in _OUTDOOR_VIEW_SUFFIXES,
                     {i for i, pts in _projected(b, {o['id'] for o in b.anchors.get('objects', []) if o.get('id')}).items()
                      if any(w > 0 and 0 <= u <= 1 and 0 <= v <= 1 for u, v, w in pts)}),
-        *filter(None, [b.sun]),
+        *filter(None, [b.sun, b.storey]),
         *([f'Camera roll: dutch tilt {b.roll:g}°, the horizon and verticals lean as in the sketch; keep the tilt.']
           if b.roll else []),
         *filter(None, [order_line(b), side_line(b), neighbour_line(b), table_line(b)]),
@@ -3351,6 +3363,7 @@ def _car_shot(panel: dict, scene: dict, lookup, aspect: str, cast: dict | None =
     if refs and refs[0].endswith(('-Interior-From-Entrance', '-Interior-To-Entrance')) and refs[0] != b.view:
         panel['location_references'] = [b.view, *refs[1:]]
     seated, hidden, gone = {o.name for o in b.occupants}, set(b.hidden), set()
+    belted = {o.name for o in b.occupants if o.seat in BELTED_SEATS}
     tokens, heads = vehicle_geometry.profile_tokens(b), {}
     for actor in panel.get('state', {}).get('actors', []):
         if (key := actor.get('visual_ref') or actor.get('name')) in seated:
@@ -3359,7 +3372,7 @@ def _car_shot(panel: dict, scene: dict, lookup, aspect: str, cast: dict | None =
             if key in hidden:
                 gone |= names
             elif key in tokens:
-                heads.update(dict.fromkeys(names, tokens[key]))
+                heads.update(dict.fromkeys(names, (tokens[key], key in belted)))
             if actor.get('implied_driver') and key not in hidden and actor.get('visual_ref') \
                     and key not in (refs := panel.setdefault('references', [])):
                 refs.append(key)
@@ -3412,12 +3425,14 @@ _PROFILE_TOKEN = re.compile(r'\b(?:FRONTAL|3Q-FRONT|SIDE|3Q-REAR|BACK)(?=\s*→)
 _CHEST = re.compile(r'chest->\[?[^,\]]*\]?')
 
 
-def _seated_line(line: str, heads: dict[str, str]) -> str:
-    """An ACTOR line of a seated occupant with the block's PROFILE token and the chest square to the hood: a seat faces
-    it (prompts.CAR_SEATED); Pass 2 wrote '3Q-REAR, chest->rear-left-seat' for a head the block had in profile."""
-    if (token := heads.get(line.split(':', 1)[0].strip())) is None:
+def _seated_line(line: str, heads: dict[str, tuple[str, bool]]) -> str:
+    """An ACTOR line of a seated occupant with the block's PROFILE token and, belted, the chest square to the hood: a
+    front seat faces it (prompts.CAR_SEATED); Pass 2 wrote '3Q-REAR, chest->rear-left-seat' for a head the block had
+    in profile. A rear passenger's chest stays as written."""
+    if (head := heads.get(line.split(':', 1)[0].strip())) is None:
         return line
-    return _CHEST.sub('chest->windshield', _PROFILE_TOKEN.sub(token, line, count=1), count=1)
+    line = _PROFILE_TOKEN.sub(head[0], line, count=1)
+    return _CHEST.sub('chest->windshield', line, count=1) if head[1] else line
 
 
 ANNOTATE_PASSES = 4  # a pass writes the widened scale, in_frame and the turned view: inputs of the next pass's blocking

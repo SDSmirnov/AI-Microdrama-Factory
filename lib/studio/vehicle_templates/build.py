@@ -270,7 +270,73 @@ def wheeled() -> list[dict]:
     ]
 
 
+def stairwell():
+    """One storey of a dog-leg stairwell (a block of flats, an office, a hotel): every storey of the building is this
+    module, so a descent from the roof to the basement walks it storey by storey."""
+    W, D, H, LANDING, FLIGHT, WELL = 2.7, 5.8, 3.0, 1.6, 1.25, 0.2
+    p = Plan(W, D, H)
+    rise, mid = H / 2, LANDING + (D - LANDING - LANDING) / 2
+    for id, label, wall, u, hinge, notes in (
+            ('storey-door', 'Storey door', 'entrance', W / 2, 'x0',
+             "Door off the floor landing into this storey's corridor (in the basement the cellar door, on the ground "
+             "floor the street door); the camera of the long view stands in it."),
+            ('left-flat-door', 'Left flat door', 'left', LANDING / 2, 'y0', 'Door of a flat in the left wall of the floor landing.'),
+            ('right-flat-door', 'Right flat door', 'right', LANDING / 2, 'y0', 'Door of a flat in the right wall of the floor landing.')):
+        x0, x1, y0, y1 = ((u - 0.45, u + 0.45, 0, 0.02) if wall == 'entrance' else
+                          (0, 0.02, u - 0.45, u + 0.45) if wall == 'left' else (W - 0.02, W, u - 0.45, u + 0.45))
+        p.obj(id, label, x0, x1, y0, y1, 2.05, facing={'entrance': 180, 'left': 90, 'right': 270}[wall], notes=notes,
+              hinge_side=hinge, opens='outward', leaf_state='closed')
+    p.obj('lower-stair-flight', 'Lower stair flight', 0, FLIGHT, LANDING, D - LANDING, rise, facing=0,
+          notes=f'Flight of nine steps along the left wall, its foot at the floor landing, climbing {rise:g} m toward '
+                'the far wall to the half landing; a railing on its well side.',
+          vocab='The flight up from the floor landing to the half landing, along the left wall; going down, the last '
+                'flight before this storey.')
+    p.obj('half-landing-platform', 'Half landing', 0, W, D - LANDING, D, rise,
+          notes=f'Half landing across the far wall, {rise:g} m up, between the two flights.',
+          vocab='The half landing between storeys, across the far wall under the window.')
+    p.obj('upper-stair-flight', 'Upper stair flight', W - FLIGHT, W, LANDING, D - LANDING, rise, z0=rise, facing=180,
+          notes=f'Flight of nine steps along the right wall, its foot at the half landing, climbing {rise:g} m back '
+                'toward the entrance to the opening in the ceiling over the floor landing, where the next storey begins; '
+                'a railing on its well side.',
+          vocab='The flight from the half landing up to the next storey, along the right wall; going down from the '
+                'storey above, the first flight of this one.')
+    p.obj('stair-window', 'Stair window', W / 2 - 0.6, W / 2 + 0.6, D - 0.02, D, 0.9, z0=rise + 0.45, facing=0,
+          notes='Window in the far wall over the half landing, its sill 0.45 m above the landing.',
+          vocab='Window lighting the stairwell from the far wall over the half landing.')
+    p.obj('wall-radiator', 'Wall radiator', W / 2 - 0.5, W / 2 + 0.5, D - 0.12, D - 0.02, 0.5, z0=rise + 0.1, facing=0,
+          notes='Cast-iron radiator under the window, standing on the half landing.',
+          vocab='Radiator under the stair window on the half landing.')
+    p.obj('ceiling-lamp', 'Ceiling lamp', W / 2 - 0.15, W / 2 + 0.15, LANDING / 2 - 0.15, LANDING / 2 + 0.15, 0.1,
+          z0=H - 0.1, notes='Lamp on the ceiling over the floor landing.', vocab='Lamp over the floor landing.',
+          placement='ceiling')
+    p.obj('storey-sign', 'Storey sign', W / 2 + 0.6, W / 2 + 0.9, 0, 0.02, 0.3, z0=1.5, facing=180,
+          notes='Small storey-number plate on the entrance wall beside the storey door.',
+          vocab="Plate beside the storey door; it carries the number of the storey a shot is on, blank in the empty views.")
+    p.zone('floor-landing', 'Floor landing', W / 2, LANDING / 2,
+           'Standing spot on the floor landing between the storey door and the flat doors.')
+    p.zone('lower-flight-steps', 'Lower flight steps', FLIGHT / 2, mid, 'On the steps of the lower flight, halfway.')
+    p.zone('half-landing', 'Half landing', W / 2, D - LANDING / 2, 'Standing spot on the half landing by the window.')
+    p.zone('upper-flight-steps', 'Upper flight steps', W - FLIGHT / 2, mid, 'On the steps of the upper flight, halfway.')
+    return {
+        'name': 'stairwell', 'kind': 'building',
+        # a building's stair cage only: a bare 'staircase' may be a spiral down to catacombs (Amontillado)
+        'match': ['stairwell', 'stair well', 'back stairs', 'service stairs', 'fire stairs', 'emergency stairs',
+                  'лестничн', 'подъезд', 'lestnichnaya', 'podezd', 'podyezd'],
+        'description': (f'One storey of a dog-leg stairwell, {W} m wide, {D} m deep, {H} m from floor to floor; every '
+                        f'storey is the same. A {LANDING} m floor landing at the storey door, a flat door in each side '
+                        f'wall; from it a flight of nine steps climbs along the left wall to a half landing {rise:g} m '
+                        'up across the far wall under a window; a second flight climbs back along the right wall to the '
+                        f'opening over the floor landing, where the next storey begins; a {WELL} m well between the '
+                        'flights, railings on their well sides.'),
+        'anchor_points': p.anchors(),
+        'room_vocabulary': [{'id': 'stairwell', 'kind': 'room-wide',
+                             'description': f'The stairwell itself, one storey of it: {W} x {D} m, {H} m from floor '
+                                            'to floor, the flights of the storeys above and below seen through the '
+                                            'well.'}] + p.vocab,
+    }
+
+
 if __name__ == '__main__':
-    for t in (commuter(), subway(), *wheeled()):
+    for t in (commuter(), subway(), *wheeled(), stairwell()):
         (OUT / f"{t['name']}.json").write_text(json.dumps(t, indent=1, ensure_ascii=False) + '\n', encoding='utf-8')
         print(t['name'], len(t['anchor_points']['objects']), 'objects', len(t['anchor_points']['zones']), 'zones')

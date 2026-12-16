@@ -6,7 +6,7 @@ import re
 from concurrent.futures import ThreadPoolExecutor
 
 from lib.core.project import Project
-from lib.core.prompts import DOOR_HANDEDNESS, RAKED_SEATING
+from lib.core.prompts import DOOR_HANDEDNESS, HALL_SCALE, RAKED_SEATING
 from lib.core.schemas import (
     ROOM_DETAIL_CRITIQUE_SCHEMA, ROOM_DETAIL_SCHEMA, ROOM_VOCABULARY_CRITIQUE_SCHEMA,
     ROOM_VOCABULARY_SCHEMA,
@@ -18,7 +18,8 @@ from lib.studio.archivist import complex_of, find_entity, load_bible, place_bloc
 from lib.studio.artist.catalog import load_character_refs
 from lib.studio.artist.view_catalog import _ROOM_VIEWS
 from lib.studio.artist.view_geometry import _parse_room_dims
-from lib.studio.room_geometry import CABIN, DRESSED_SET, FUNCTIONAL_LAYOUT, SERVICE_COUNTER, dressing_issues, view_rule
+from lib.studio.room_geometry import (CABIN, DRESSED_SET, FUNCTIONAL_LAYOUT, SERVICE_COUNTER, ceiling_stated_m,
+                                     dressing_issues, scale_issues, view_rule)
 from lib.studio.room_models import _singular, classify_object, count_before
 
 logger = logging.getLogger(__name__)
@@ -172,6 +173,7 @@ def _build_vocabulary_prompt(base: str, text: str, views: dict, bible: str = '')
         f"- {SPOT_RULE}\n"
         f"- {SEAT_ROWS_RULE}\n"
         f"- {RAKED_SEATING}\n"
+        f"- {HALL_SCALE} The room-wide entry states the size and ceiling height.\n"
         f"- {DRESSED_SET}\n"
         f"- {FUNCTIONAL_LAYOUT}\n"
         f"- {SERVICE_COUNTER}\n"
@@ -267,6 +269,8 @@ def _build_vocabulary_critique_prompt(base: str, text: str, entrance_desc: str,
         "11. Separate wall art, tabletop monitors and floor stripes into distinct object entries; remove any "
         "future-state debris/damage entry that is not present at scene baseline.\n"
         f"12. Dressing: {DRESSED_SET} A missing typical piece is a defect: add it.\n"
+        f"13. Scale: {HALL_SCALE} A hall lower or smaller than its kind is a defect: correct the size and ceiling "
+        "height in its room-wide entry.\n"
         f"{note}\n"
         "Return every defect in issues and the corrected named_positions. Typical set "
         "dressing the story does not contradict may stay; invented openings may not."
@@ -364,7 +368,9 @@ def _build_vocabulary(llm: BaseLLM, base: str, text: str, views: dict, story_bib
     entrance_desc = views.get('View-From-Entrance', {}).get('visual_desc', '').strip()
     vocabulary = _critique_vocabulary(llm, base, text, entrance_desc, vocab_result['named_positions'], bible)
     room_m = (views.get('View-From-Entrance', {}).get('anchor_points') or {}).get('room_m') or _parse_room_dims(entrance_desc)
-    if issues := dressing_issues(vocabulary, room_m):  # one more round, told what is short
+    room = ' '.join(p.get('description') or '' for p in vocabulary if p.get('kind') == 'room-wide') or entrance_desc
+    if issues := (dressing_issues(vocabulary, room_m)  # one more round, told what is short
+                  + scale_issues(room, room_m or _parse_room_dims(room), ceiling_stated_m(room))):
         logger.warning(f"  ⚠️  {base}: {'; '.join(issues)}")
         vocabulary = _critique_vocabulary(llm, base, text, entrance_desc, vocabulary, bible,
                                           "DETERMINISTIC CHECK: " + '; '.join(issues) + '.')

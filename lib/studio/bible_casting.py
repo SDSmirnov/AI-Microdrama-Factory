@@ -334,14 +334,16 @@ def vehicle_interior(bible: dict, entity: dict) -> bool:
 
 
 def template_for(bible: dict, entity: dict) -> str:
-    """The vehicle template of a passenger space: a walk-in vehicle's own inside, or a Room whose own name is a
-    passenger saloon ('Elektrichka-Carriage', 'Suburban-Train-Carriage'; not '-Vestibule' or a cockpit), read with its
-    vehicle's text; '' for anything else."""
+    """The template of a passenger space: a walk-in vehicle's own inside, or a Room whose own name is a passenger saloon
+    ('Elektrichka-Carriage', 'Suburban-Train-Carriage'; not '-Vestibule' or a cockpit), read with its vehicle's text;
+    a building's stairwell by its names ('Podezd', 'Back-Stairs'); '' for anything else."""
     if entity['type'] == 'Vehicle':
         return vehicle_templates.match(_entity_text(entity)) if walk_in(entity) else ''
     if entity['type'] != 'Room':
         return ''
     vehicle = vehicle_of(bible, entity)
+    if not vehicle and (kind := vehicle_templates.match(' '.join(_names(entity)), 'building')):
+        return kind  # by its own names: a hall whose looks mention a staircase is no stairwell
     name = entity['ref_name'].lower()
     own = name[len(vehicle['ref_name']):] if vehicle and name.startswith(vehicle['ref_name'].lower() + '-') else name
     if not _SALOON.search(own.replace('-', ' ')):
