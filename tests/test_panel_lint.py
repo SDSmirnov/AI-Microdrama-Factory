@@ -5,7 +5,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from lib.core.prompts import DIALOGUE_ADAPTATION, _substitute, load_prompts, resolve_style_file
+from lib.core.prompts import DIALOGUE_ADAPTATION, REMOTE_PARTY, _substitute, load_prompts, resolve_style_file
 from lib.studio import panel_lint
 from lib.studio.ledger import Issue
 from lib.studio.screenwriter.enforce import _enforce_lint, _retry
@@ -138,6 +138,12 @@ class InventedDialogueTests(unittest.TestCase):
         self.assertEqual(len(issues), 1)
         self.assertIn("'Ты мне отвратителен.' is not in the source text", str(issues[0]))
 
+    def test_translated_lines_are_not_compared(self):
+        """Seventh Victim 9:16: a Russian source with TARGET_LANGUAGE English moved every spoken line to voiceover."""
+        self.assertEqual(panel_lint.invented_lines("Stenton (male): May I sit here?", self.SOURCE + " <note>"), [])
+        self.assertEqual(panel_lint.invented_lines("Bride (female): You disgust me.", "The show is over. Bride: Don't."),
+                         ["You disgust me."])
+
     def test_without_a_source_nothing_is_checked(self):
         self.assertEqual(panel_lint.motion_issues({'panels': [{'panel_index': 1, 'dialogue': 'A: Hi.'}]}, 1), [])
 
@@ -241,6 +247,59 @@ class PatchRetryTests(unittest.TestCase):
         for reply in ({'panels': []}, None):
             self.assertIsNone(_retry(self.FIRST, [Issue(1, 2, '', 'x')], 'ISSUES', lambda c, r=reply: r))
 
+
+
+class ScopeTests(unittest.TestCase):
+    """Seventh Victim 9:16: a taxi scene staged at the cafe table, a cafe scene ending in the taxi, a focus left out."""
+    IDS, CARS = {'Sidewalk-Cafe': {'janets-table'}, 'Drugstore': {'counter'}}, {'Taxi'}
+
+    def issues(self, scene, actors, focus=''):
+        p1 = {'panels': [{'panel_index': 1, 'drama_requirements': {'focus_priority': {'primary_target': focus}}}]}
+        p1a = {'panels': [{'panel_index': 1, 'state': {'actors': actors}}]}
+        return [i.message for i in panel_lint.scope_issues(p1a, p1, scene, 4, self.IDS, self.CARS,
+                                                           lambda n: n if n in ('Stenton', 'Janet') else None)]
+
+    def test_in_frame_at_another_places_anchor(self):
+        janet = {'name': 'Janet', 'position': 'seated at [janets-table]'}
+        self.assertIn('[janets-table] is an anchor of Sidewalk-Cafe', self.issues({'location': 'Taxi'}, [janet])[0])
+        self.assertEqual(self.issues({'location': 'Taxi'}, [{**janet, 'in_frame': False}]), [])
+        both = {'location': 'Taxi', 'environment': {'kind': 'area', 'places': ['Taxi', 'Sidewalk-Cafe']}}
+        self.assertEqual(self.issues(both, [janet]), [])
+
+    def test_seated_in_a_vehicle_the_scene_lacks(self):
+        rider = {'name': 'Stenton', 'vehicle_position': 'rear-left'}
+        self.assertIn('on a vehicle seat', self.issues({'location': 'Sidewalk-Cafe'}, [rider])[0])
+        self.assertEqual(self.issues({'location': 'Taxi'}, [rider]), [])
+        self.assertEqual(self.issues({'location': 'Sidewalk-Cafe'}, [{**rider, 'vehicle_position': 'outside'}]), [])
+
+    def test_focus_person_is_an_actor(self):
+        self.assertIn('primary_target', self.issues({'location': 'Taxi'}, [{'name': 'Stenton'}], 'Janet')[0])
+        self.assertEqual(self.issues({'location': 'Taxi'}, [{'name': 'Stenton'}], 'Stenton'), [])
+        self.assertEqual(self.issues({'location': 'Taxi'}, [{'name': 'Stenton'}], 'lighter'), [])
+
+
+class CallTests(unittest.TestCase):
+    """Seventh Victim 9:16 S2: the B.E.K. clerk took Frelane's call behind the drugstore counter, handset to his ear."""
+
+    def panel(self, clerk):
+        return {'panels': [{'panel_index': 1, 'state': {'place': 'Drugstore', 'actors': [
+            {'name': 'Stenton', 'position': 'inside the booth', 'pose': 'handset held to his ear'},
+            {'name': 'Clerk', 'position': 'behind [counter]', 'pose': clerk}]}}]}
+
+    def test_both_ends_of_a_call_in_one_place(self):
+        issues = panel_lint.call_issues(self.panel('standing, handset to his ear, papers in hand'), 2)
+        self.assertEqual(len(issues), 1)
+        self.assertIn(REMOTE_PARTY, issues[0].message)
+        self.assertEqual(panel_lint.call_issues(self.panel('speaking into the phone'), 2)[0].panel_index, 1)
+
+    def test_a_listener_in_the_room_is_no_far_end(self):
+        self.assertEqual(panel_lint.call_issues(self.panel('standing, papers in hand, ear cocked to the booth'), 2), [])
+
+    def test_the_plan_and_pass_1a_get_the_rule(self):
+        styles = Path(__file__).resolve().parents[1] / 'lib' / 'prompting'
+        for style in sorted(p.parent.name for p in styles.glob('*/config.json')):
+            for name in ('screenplay_episodes', 'pass1a_state'):
+                self.assertIn(REMOTE_PARTY, _substitute(resolve_style_file(style, name) or ''), (style, name))
 
 if __name__ == '__main__':
     unittest.main()

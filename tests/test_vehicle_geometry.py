@@ -88,6 +88,15 @@ class SeatTests(unittest.TestCase):
         occ = vg.occupants(panel([actor('Girl', 'rear-right', gaze='door handle')]), 'lhd', vg.BODIES['suv'])
         self.assertEqual(occ[0].gaze, 'window')
 
+    def test_a_person_keeps_one_colour_all_scene(self):
+        """Shekley S9: Zhanet drew red alone in the back, then blue once Stenton took the red beside her."""
+        alone = panel([actor('Stenton', 'by the rear right door', seat='outside'), actor('Zhanet', 'rear-right')])
+        both = panel([actor('Stenton', 'rear-left'), actor('Zhanet', 'rear-right')])
+        cast = vg.scene_cast(alone, {'panels': [alone, both]})
+        colours = [{o.name: o.color for o in vg.occupants(p, 'lhd', vg.BODIES['sedan'], cast)} for p in (alone, both)]
+        self.assertEqual(colours[0]['Zhanet'], colours[1]['Zhanet'])
+        self.assertNotEqual(colours[1]['Stenton'], colours[1]['Zhanet'])
+
     def test_explicit_non_seat_does_not_fall_back_to_position_text(self):
         standing = actor('Father', 'by the rear left door', seat='outside')
         legacy = actor('Kidnapper', 'in the rear left seat')
@@ -390,6 +399,36 @@ class ShotChoiceTests(unittest.TestCase):
             self.assertNotIn('rear-left', vg.sketch_spec(b)['seats'])
 
 
+class DoorTests(unittest.TestCase):
+    """Shekley S9P4: the man at the open rear door was missing from the car sketch and its block."""
+
+    def door_panel(self, where='outside the SUV at the open rear door, 0.5m from Girl', scale='MS'):
+        return panel([actor('Father', where, gaze='Girl', seat='outside'), actor('Girl', 'rear-right', gaze='Father')],
+                     scale=scale, camera_position='side-rear-right')
+
+    def test_who_stands_at_a_door_is_drawn_there_and_the_door_opens(self):
+        b = blocking(self.door_panel())
+        self.assertEqual([(u.name, u.door) for u in b.outsiders], [('Father', 'rear-right')])
+        self.assertNotIn('Father', b.hidden)
+        text = vg.blocking_block(b)
+        self.assertIn('Father — standing outside the car at the open rear right door', text)
+        self.assertIn('The rear right door stands open', text)
+        spec = vg.sketch_spec(b)
+        self.assertEqual(spec['open_doors'], ['rear right door'])
+        father = next(o for o in spec['occupants'] if o['name'] == 'Father')
+        self.assertEqual(father['posture'], 'standing')
+        self.assertGreater(father['hip'][0], vg.BODIES['suv'].half_width)
+
+    def test_the_seated_one_looks_out_at_them(self):
+        girl = next(o for o in blocking(self.door_panel()).occupants if o.name == 'Girl')
+        self.assertEqual(girl.gaze, 'Father')
+        self.assertLess(vg.head_yaw(girl, vg.BODIES['suv'], 'lhd')[0], -45)  # toward the vehicle's right
+
+    def test_a_named_door_wins_and_a_passer_by_beyond_the_window_is_not_at_it(self):
+        self.assertEqual(blocking(self.door_panel('by the rear left door')).outsiders[0].door, 'rear-left')
+        self.assertEqual(blocking(self.door_panel('on the sidewalk, beyond the right rear window')).outsiders, ())
+
+
 class AspectTests(unittest.TestCase):
     def test_wide_mounts_fix_horizontal_fov(self):
         p = panel(REAR_PAIR, scale='WS', vehicle_shot='front-center-back')
@@ -468,7 +507,7 @@ class WiringTests(unittest.TestCase):
                                   ref_dir=Path('/nonexistent'))
         p = panel(REAR_PAIR, camera_position='between-front-seats')
         with mock.patch('lib.studio.blocking_sketch.panel_sketch', side_effect=AssertionError('rendered')):
-            text, sketch = _panel_blocking_context({}, p, project, '9:16', with_sketch=False)
+            text, sketch, _ = _panel_blocking_context({}, p, project, '9:16', with_sketch=False)
         self.assertIsNone(sketch)
         self.assertNotIn('IMAGE 1', text)
         self.assertNotIn('mannequin', text)
@@ -479,14 +518,14 @@ class WiringTests(unittest.TestCase):
                                   ref_dir=Path('/nonexistent'))
         p = panel(REAR_PAIR, camera_position='between-front-seats')
         with mock.patch.dict(os.environ, {'AI_BLOCKING': 'text'}):
-            text, sketch = _panel_blocking_context({}, p, project, '16:9')
+            text, sketch, _ = _panel_blocking_context({}, p, project, '16:9')
         self.assertIn('VEHICLE BLOCKING', text)
         self.assertIsNone(sketch)
         self.assertNotIn('IMAGE 1', text)
         with mock.patch.dict(os.environ, {'AI_BLOCKING': 'off'}):
-            self.assertEqual(_panel_blocking_context({}, p, project, '9:16'), ('', None))
+            self.assertEqual(_panel_blocking_context({}, p, project, '9:16'), ('', None, False))
         with mock.patch.dict(os.environ, {'AI_BLOCKING': '', 'AI_CAR_BLOCKING': 'off'}):  # legacy name still read
-            self.assertEqual(_panel_blocking_context({}, p, project, '9:16'), ('', None))
+            self.assertEqual(_panel_blocking_context({}, p, project, '9:16'), ('', None, False))
 
     def test_qa_block_uses_judged_image_aspect(self):
         from lib.studio.critic import _blocking_qa_block
@@ -624,24 +663,6 @@ class InteriorViewTests(unittest.TestCase):
         self.assertGreater(vg._face_cos(b.camera, ruslan, b.body, b.side), vg._FACE_SEEN)
         listening = {**quiet, 'dialogue': 'Alisa (f): "Красиво."'}  # her face is seen: the shot stands
         self.assertEqual(vg.panel_blocking(listening, {'location': 'Black-SUV'}, self.REFS.get).shot, 'mirror-back')
-
-    def test_the_crop_test_sends_the_frame_band_alone_and_no_band_line(self):
-        """AI_SKETCH_CROP=1: CU and ECU rendered as MS (Billionaire S1), as if the model drew the dimmed cabin too."""
-        import tempfile
-        from PIL import Image
-        from lib.studio import blocking_sketch
-        with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / 'sketch.png'
-            Image.new('RGB', (1152, 1024), 'grey').save(path)
-            blocking_sketch._mark_frame(path, 576)
-            with Image.open(path) as img:
-                band = blocking_sketch.frame_crop(img.convert('RGB'), 2.0)
-        self.assertEqual(band.size, (568, 1024))
-        self.assertGreater(min(band.getpixel((x, 500))[0] for x in range(band.width)), 60)  # no black edge, not dimmed
-        b = vg.panel_blocking({**panel(REAR_PAIR, scale='CU'), 'references': ['Girl']}, {'location': 'Black-SUV'},
-                              self.REFS.get)
-        self.assertIn('undimmed central band', blocking_sketch.block_text(b, with_sketch=True))
-        self.assertNotIn('undimmed central band', blocking_sketch.block_text(b, with_sketch=True, band=False))
 
     def test_seated_twists_fail_every_pass(self):
         """Pass 1A, 2 and 3 all wrote Ruslan's torso turned toward the rear (CAR_SEATED); a head turn is fine."""

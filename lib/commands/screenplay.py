@@ -388,6 +388,7 @@ def cmd_positions(args):
     story = scenes = _load_scenes(project)
     if args.scene != 'all':
         scenes = [s for s in scenes if str(s.get('scene_id')) == args.scene]
+    _place_stations(project, story, args.write)
     stats = annotate(scenes, project.character_info.get, config['image_generation'].get('aspect_ratio', '9:16'),
                      project.character_info)
     # after annotate: a body's spot is its fresh pos. The whole story: a scene filter cuts no record
@@ -429,6 +430,48 @@ def cmd_positions(args):
         atomic_write(path, json.dumps(data, ensure_ascii=False, indent=2))
         logger.info(f"💾 Positions and cameras written to {path} (backup: animation_metadata_before_positions.json)")
 
+
+
+def _place_stations(project, story: list[dict], write: bool) -> None:
+    """Outdoor derived views not yet rendered stand where the story's people are (positions.active_stations): set in
+    memory before the cameras are solved, saved to the truth view's anchor_points.custom_stations only with --write.
+    A station set by hand is kept: only the views listed in anchor_points.auto_stations are the code's to replace."""
+    from lib.studio.positions import active_stations
+
+    def rendered(name: str) -> bool:
+        return ((project.ref_dir / f'{safe_name(name)}.png').exists()
+                and not (project.character_info.get(name) or {}).get('needs_regenerate'))
+
+    for base, views in active_stations(story, project.character_info.get, rendered).items():
+        name = f'{base}-View-Primary'
+        info = project.character_info[name]
+        custom, auto = dict(info['anchor_points'].get('custom_stations') or {}), set(
+            info['anchor_points'].get('auto_stations') or [])
+        for s, v in views.items():
+            if s in custom and s not in auto:
+                logger.info(f"  📐 {base}-{s}: its station set by hand is kept")
+                continue
+            custom.pop(s, None)
+            auto.discard(s)
+            if v:
+                custom[s] = v
+                auto.add(s)
+            logger.info(f"  📐 {base}-{s}: " + (f"station ({v[0]:.2f}, {v[1]:.2f}) on the active area" if v
+                                                 else "the default station frames the active area"))
+        stations = ({'custom_stations': custom} if custom else {}) | ({'auto_stations': sorted(auto)} if auto else {})
+
+        def placed(anchors: dict) -> dict:
+            return {k: v for k, v in anchors.items() if k not in ('custom_stations', 'auto_stations')} | stations
+
+        if (anchors := placed(info['anchor_points'])) == info['anchor_points']:
+            continue
+        project.character_info[name] = {**info, 'anchor_points': anchors}
+        if write:
+            path = project.ref_dir / f'{safe_name(name)}.json'
+            data = json.loads(path.read_text(encoding='utf-8'))
+            data['anchor_points'] = placed(data['anchor_points'])
+            atomic_write(path, json.dumps(data, indent=2, ensure_ascii=False))
+            logger.info(f"  💾 {name}: custom_stations saved")
 
 
 def register(sub):

@@ -107,7 +107,7 @@ class PromptTest(unittest.TestCase):
                     mock.patch('lib.studio.blocking_sketch.mannequin_layer', return_value=pngs['layer']), \
                     mock.patch.object(panels, '_panel_anchor_context', return_value=''), \
                     mock.patch.dict(os.environ, {'AI_MANNEQUIN_LAYER': '1', 'AI_BLOCKING': 'sketch'}):
-                text, parts = panels._panel_blocking_context({}, {'panel_index': 1}, project, '16:9')
+                text, parts, _ = panels._panel_blocking_context({}, {'panel_index': 1}, project, '16:9')
             ref_label = panels._ref_label(view, 'Room', 'hall')
             face, view_copy = object(), object()
             refs = panels._with_sketch(['# library', face, 'FACE', view_copy, ref_label], parts)

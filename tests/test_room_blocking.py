@@ -433,7 +433,7 @@ class CameraTests(unittest.TestCase):
             Image.new('RGB', (9, 16)).save(png)
             project = SimpleNamespace(character_info=REFS, character_images={}, ref_dir=Path(tmp))
             with mock.patch('lib.studio.blocking_sketch.panel_sketch', return_value=png) as sketch_of:
-                text, sketch = _panel_blocking_context({}, panel(actor('Max', 'at the [long-sofa]'), scale='ECU'),
+                text, sketch, _ = _panel_blocking_context({}, panel(actor('Max', 'at the [long-sofa]'), scale='ECU'),
                                                        project, '9:16')
         sketch_of.assert_called_once()
         self.assertIsNotNone(sketch)
@@ -784,7 +784,7 @@ class OutdoorSketchTests(unittest.TestCase):
         cam = SimpleNamespace(position=(4.0, 1.0, 1.6), target=(4.0, 6.0, 1.6), hfov=60)
         for suffix in [*_OUTDOOR_VIEW_SUFFIXES, 'View-From-Entrance']:
             b = SimpleNamespace(anchors={'room_m': [8, 8]}, camera=cam, aspect=(9, 16), poses={}, room_m=[8, 8],
-                                location='Street', suffix=suffix, cut_back=False, roll=0.0, cast=(), view_aspect=0.0, carried=(),
+                                location='Street', suffix=suffix, cut_back=False, roll=0.0, cast=(), view_aspect=0.0, carried=(), gate=False,
                                 audience=())
             self.assertEqual(sketch_spec(b)['outdoor'], suffix in _OUTDOOR_VIEW_SUFFIXES, suffix)
 

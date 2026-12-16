@@ -4,6 +4,7 @@ y: entrance→far), from a Pass 1B placement or, for legacy panels, the position
 The LLM names an anchor and a relation; code computes the metres.
 """
 import functools
+import json
 import logging
 import math
 import re
@@ -23,6 +24,8 @@ RELATIONS = ('at', 'on', 'in-front-of', 'behind', 'left-of', 'right-of', 'beside
 POSTURES = ('standing', 'seated', 'lying', 'kneeling', 'crouching')
 HEAD_Z = {'standing': 1.6, 'seated': 1.2, 'kneeling': 1.0, 'crouching': 0.9, 'lying': 0.35}
 _SITTABLE = {'chair', 'bench', 'sofa', 'bed'}
+_SURFACES = frozenset({'sidewalk', 'patch'})  # ground one stands on: 'at [right-sidewalk]' is on it, not beside it
+_WORKTOPS = frozenset({'table', 'counter'})
 _GAP_M = 0.35        # standing clearance from furniture
 _PERSONAL_M = 0.45   # minimum distance between two people
 _MARGIN_M = 0.25     # distance kept from the location bounds
@@ -241,6 +244,29 @@ def _stated_direction(actor: dict, placement: dict, anchors: dict, room_m) -> tu
     return float(item.get('x', 0.5)) * room_m[0], float(item.get('y', 0.5)) * room_m[1]
 
 
+_WALKED = re.compile(r'\b(\d+(?:\.\d+)?)\s*m\s+toward\s+\[([^\]]+)\]\s+from\s+\[([^\]]+)\]', re.I)
+_FACING = re.compile(r'\bfacing\s+(?:the\s+)?\[([^\]]+)\]', re.I)
+
+
+def _walked(actor: dict, anchors: dict, room_m) -> tuple[float, float] | None:
+    """'1m toward [janets-table] from [right-lamppost-near-cafe]': that point, in metres; None unsaid."""
+    if not (m := _WALKED.search(actor.get('position') or '')):
+        return None
+    ends = [match_anchor(m[i], anchors, strict=True) for i in (2, 3)]
+    if not all(ends):
+        return None
+    (ax, ay), (bx, by) = ((float(o.get('x', 0.5)) * room_m[0], float(o.get('y', 0.5)) * room_m[1]) for o in ends)
+    u = _unit(ax - bx, ay - by)
+    return bx + u[0] * float(m[1]), by + u[1] * float(m[1])
+
+
+def _faced(actor: dict, anchors: dict, room_m) -> tuple[float, float] | None:
+    """The point of the anchor the position text has them facing ('facing [roadway]'), in metres."""
+    m = _FACING.search(actor.get('position') or '')
+    item = m and match_anchor(m[1], anchors, strict=True)
+    return (float(item.get('x', 0.5)) * room_m[0], float(item.get('y', 0.5)) * room_m[1]) if item else None
+
+
 def _own_words(actor: dict, names: list[str]) -> str:
     """Position and pose minus clauses naming someone else ('…, Bride on the lower treads')."""
     text = f"{actor.get('position') or ''}, {actor.get('pose') or ''}"
@@ -317,6 +343,18 @@ def _place(p: dict, anchors: dict, room_m, placed: dict[str, _Spot]) -> _Spot | 
     zone = any(item is z for z in anchors.get('zones', [])) or is_spot(item)
     if zone and relation in ('at', 'on'):
         return _Spot(*base, item['id'], to_centre, False)
+    if classify_object(item) in _SURFACES and relation in ('at', 'on'):  # on it: where the text walks them, else mid
+        x, y = p.get('walked') or base
+        hx, hy = (max(0.0, half - _BODY_CLEAR_M) for half in (fw / 2, fd / 2))
+        return _Spot(min(base[0] + hx, max(base[0] - hx, x)), min(base[1] + hy, max(base[1] - hy, y)), item['id'],
+                     to_centre, False)
+    if (faces := p.get('faces')) and p.get('posture') == 'seated' and classify_object(item) in _WORKTOPS \
+            and relation in ('at', 'beside'):  # facing [roadway] at a table: on its far side, the table before them
+        k = 0 if abs(faces[0] - base[0]) * fd >= abs(faces[1] - base[1]) * fw else 1
+        sign = -1 if (faces[k] - base[k]) > 0 else 1
+        point = list(base)
+        point[k] += sign * ((fw, fd)[k] / 2 + (distance or 0.5))
+        return _Spot(*point, item['id'], _unit(base[0] - point[0], base[1] - point[1]), False)
     if relation == 'on' and walkable_floor_m(item) is not None:  # height: _underfoot
         front = _facing_vec(item, to_centre, anchors)  # a flight's foot is its front
         if not is_sloped(item):
@@ -415,11 +453,18 @@ _BUILT = re.compile(r'\b(?:facade|façade|wall|partition|building)\b')
 _WALL_THICK_M = 1.0  # thicker 'wall' anchors are cladding spanning the room
 
 
-def solids(anchors: dict, room_m, level: str = 'station') -> list[tuple[str, float, float, float, float, float]]:
-    """(id, x, y, half width, half depth, height) in metres of what people and cameras keep out of: floor-standing
-    furniture and walls with a footprint, not stairs, landings, doors or raked seating (sat and walked in: `tiers`);
-    on one level of a raised station."""
+OVERHEAD_M = 2.0  # a part whose foot stands this far over its object's is walked and filmed under (a tightrope)
+KERB_M = 0.2  # a part no taller over its object's foot is stepped onto (a ditch's floor slab)
+Part = tuple[str, tuple[float, float, float], tuple[float, float, float]]  # id, low corner, high corner (metres)
+
+
+def solid_parts(anchors: dict, room_m, level: str = 'station', glass: bool = True) -> list[Part]:
+    """What people and cameras keep out of: floor-standing furniture and walls with a footprint, not stairs, landings,
+    doors or raked seating (sat and walked in: `tiers`); on one level of a raised station. An object with a
+    custom_shape is its parts as the sketch draws them (`shapes.custom_parts`: a hollow fence, a booth's walls and
+    glass), none OVERHEAD_M up or under KERB_M; glass=False leaves out the glass a lens sees through."""
     w, d = room_m
+    shaped = _shaped_parts({'room_m': list(room_m), **anchors})
     out = []
     for obj in on_level(anchors, level).get('objects', []):
         fw, fd = _footprint(obj, room_m)
@@ -429,10 +474,50 @@ def solids(anchors: dict, room_m, level: str = 'station') -> list[tuple[str, flo
         floor_solid = category in FLOOR_STANDING - {'door'} or (
             obj.get('placement') == 'floor' and category not in ('door', 'window', 'patch', 'curb', 'sidewalk', 'pool', 'skip')
         )
-        if (built or floor_solid) and walkable_floor_m(obj) is None and not tiers(obj)[0] and fw > 0.1 and fd > 0.1:
-            h = obj.get('height_m')
-            height = float(h) if isinstance(h, (int, float)) and h > 0 else DEFAULT_HEIGHT_M.get(category, 3.0)
-            out.append((obj.get('id'), float(obj.get('x', 0)) * w, float(obj.get('y', 0)) * d, fw / 2, fd / 2, height))
+        if not ((built or floor_solid) and walkable_floor_m(obj) is None and not tiers(obj)[0] and fw > 0.1 and fd > 0.1):
+            continue
+        oid = obj.get('id')
+        if oid in shaped:
+            out += [(oid, lo, hi) for tone, lo, hi, foot, top in shaped[oid]
+                    if foot < OVERHEAD_M and top > KERB_M and (glass or tone != 'glass')]
+            continue
+        h = obj.get('height_m')
+        height = float(h) if isinstance(h, (int, float)) and h > 0 else DEFAULT_HEIGHT_M.get(category, 3.0)
+        x, y = float(obj.get('x', 0)) * w, float(obj.get('y', 0)) * d
+        out.append((oid, (x - fw / 2, y - fd / 2, 0.0), (x + fw / 2, y + fd / 2, height)))
+    return out
+
+
+def solids(anchors: dict, room_m, level: str = 'station', glass: bool = True) -> list[tuple[str, float, float, float, float, float]]:
+    """(id, x, y, half width, half depth, top) in metres of each solid part (solid_parts), for walking and standing;
+    glass=False for a lens, which sees through glass."""
+    return [(oid, (lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, (hi[0] - lo[0]) / 2, (hi[1] - lo[1]) / 2, hi[2])
+            for oid, lo, hi in solid_parts(anchors, room_m, level, glass)]
+
+
+def _shaped_parts(anchors: dict) -> dict[str, list]:
+    """Object id → its custom_shape parts as (tone, low corner, high corner, foot and top over the object's foot)."""
+    if not any((o.get('custom_shape') or {}).get('operations') for o in anchors.get('objects', [])
+               if isinstance(o.get('custom_shape'), dict)):
+        return {}
+    return _shaped_from_spec(json.dumps(anchors, sort_keys=True, default=str))
+
+
+@functools.lru_cache(maxsize=64)  # positions asks per panel and per camera move; the spec takes up to ~30 ms
+def _shaped_from_spec(key: str) -> dict[str, list]:
+    from lib.studio.render3d.shapes import custom_parts
+    from lib.studio.room_sketch import build_sketch_spec  # imports artist, which imports this module
+    out = {}
+    for obj in build_sketch_spec(json.loads(key), [], {})['objects']:
+        (cx, cy, cz), foot = obj['center_m'], obj['center_m'][2] - obj['size_m'][2] / 2
+        a = math.radians(obj['yaw_degrees'])
+        c, s = math.cos(a), math.sin(a)
+        for tone, (lx, ly, lz), (sx, sy, sz) in custom_parts(obj):
+            x, y = cx + lx * c - ly * s, cy + lx * s + ly * c
+            hx, hy = (abs(c) * sx + abs(s) * sy) / 2, (abs(s) * sx + abs(c) * sy) / 2
+            lo = (x - hx, y - hy, cz + lz - sz / 2)
+            hi = (x + hx, y + hy, cz + lz + sz / 2)
+            out.setdefault(obj['id'], []).append((tone, lo, hi, lo[2] - foot, hi[2] - foot))
     return out
 
 
@@ -656,6 +741,7 @@ def resolve(panel: dict, anchors: dict) -> dict[str, Pose]:
         lies = seating.lies_toward(f"{position}; {a.get('pose') or ''}")
         lain = match_anchor(lies[0], anchors, strict=True) if lies else None
         p = {**p, 'toward': _stated_direction(a, p, anchors, room_m), 'seat_side': side,
+             'walked': _walked(a, anchors, room_m), 'faces': _faced(a, anchors, room_m),
              'relation': _stated_relation(p, words, anchors), 'climbs': bool(_CLIMBING.search(words)),
              'end': end and seating.point(end, room_m), 'lies': lain and (seating.point(lain, room_m), lies[1]),
              'side': seating.person_side(position, p.get('target'), names),
@@ -821,3 +907,41 @@ def coverage(scenes: list[dict], lookup) -> dict:
                     stats['unresolved'].append((scene.get('scene_id'), panel.get('panel_index'), a.get('name'),
                                                 (a.get('position') or '')[:80]))
     return stats
+
+
+ACTIVE_VIEWS = ('View-Opposite', 'View-Ortho-Primary', 'View-Ortho-Opposite')  # never View-Primary: it is truth
+
+
+def active_stations(scenes: list[dict], lookup, rendered) -> dict[str, dict[str, list | None]]:
+    """Per outdoor place on the ground, a station (view_geometry.active_station) for each derived view not yet
+    rendered (rendered(name) False), framing where the story's panels there show people: each in-frame actor's
+    resolved pos, else their placement anchor's middle (a 12 m counter's footprint would frame the whole frontage);
+    None where the default station serves. A rendered view keeps its camera, so its image and the blocking agree."""
+    from lib.studio.artist.view_catalog import rooftop
+    from lib.studio.artist.view_geometry import active_station
+    spots: dict[str, list] = {}
+    for scene in scenes:
+        for panel in scene.get('panels', []):
+            for actor in (panel.get('state') or {}).get('actors', []):
+                if not actor.get('in_frame'):
+                    continue
+                pos, anchor = actor.get('pos'), (actor.get('placement') or {}).get('anchor')
+                spots.setdefault(area_of(panel_place(panel, scene)), []).append(
+                    (pos['x'], pos['y']) if isinstance(pos, dict) and {'x', 'y'} <= pos.keys() else anchor)
+    out = {}
+    for base, placed in spots.items():
+        anchors = (lookup(f'{base}-View-Primary') or {}).get('anchor_points')
+        if not anchors or not (room := _room_m(anchors)) or rooftop(base) or anchors.get('station_level_m'):
+            continue
+        by_id = {a.get('id'): a for a in [*anchors.get('objects', []), *anchors.get('zones', [])]}
+        points = [(x * room[0], y * room[1]) for x, y in (
+            spot if isinstance(spot, tuple) else (float(by_id[spot].get('x', 0.5)), float(by_id[spot].get('y', 0.5)))
+            for spot in placed if isinstance(spot, tuple) or spot in by_id)]
+        if not points:
+            continue
+        xs, ys = zip(*points)
+        views = {s: active_station(s, anchors, (min(xs), min(ys), max(xs), max(ys))) for s in ACTIVE_VIEWS
+                 if lookup(f'{base}-{s}') and not rendered(f'{base}-{s}')}
+        if views:
+            out[base] = {s: list(v) if v else None for s, v in views.items()}
+    return out

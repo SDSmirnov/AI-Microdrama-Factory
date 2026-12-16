@@ -56,7 +56,10 @@ RAKED_SEATING = (f"RAKED SEATING: seats in rows that rise (a lecture theatre, an
                  f"theatre, 0.15–0.25 m in a cinema), aisles stepped with them. The entrance is usually at the top, "
                  f"onto a landing behind the last row, looking down over the rows to the stage or board. The ceiling "
                  f"stands about {RAKE_HEADROOM_M:g} m over the top row: a twelve-row lecture theatre is 8–10 m high, "
-                 f"never a 3–4 m room.")
+                 f"never a 3–4 m room. Stands all around an arena, circus ring, pit or pitch are one seating block "
+                 f"over the whole floor they and the arena take, with tiers and tier_rise_m, facing_degrees_y -1 "
+                 f"(they face inward), inner_x and inner_y the arena floor's share of the block, ring_shape oval when "
+                 f"round, aisles_deg the gangways' directions; never a platform under the arena.")
 NEAR_SIDE = ("SIDE BY SIDE: someone beside another person states the side, as that person's own left or right "
              "('on Martin's left'). The near arm, hand and shoulder are the ones toward the other: an arm around the "
              "other's back or shoulders is the near arm, and the other's near shoulder is on that side; a far hand "
@@ -264,6 +267,14 @@ IMPLIED_PEOPLE = (
     "public place in use (a bar, a hotel desk, a shop at opening hours) has its staff at their posts unless the text "
     "says it is empty.")
 
+# Shekley S2: Frelane phoned the B.E.K. office from a drugstore booth; with no office in the scene, its clerk stood
+# behind the drugstore counter, handset to his ear, 5 m from the caller.
+REMOTE_PARTY = (
+    "REMOTE PARTY: the far end of a call (telephone, radio, intercom, video link) is in another place, never in the "
+    "caller's. To show them, the scene is a crosscut of the caller's place and theirs (a place with no reference is "
+    "requested and cast); otherwise they are heard only: in no panel's state.actors and no initial_disposition, "
+    "their lines voiceover in their own voice (voiceover_settings.actor).")
+
 SECRET_KEPT = (
     "SECRET KEPT UNTIL ITS REVEAL: what a reveal shows on a body or in a hand (a maimed hand, a wound, a hidden weapon, "
     "a face) stays out of sight in every earlier panel its bearer appears in, in every episode: each such panel says "
@@ -389,6 +400,7 @@ def _substitute(text: str, config: dict | None = None) -> str:
             .replace("{{SECRET_KEPT}}", SECRET_KEPT)
             .replace("{{MINOR_VIOLENCE}}", MINOR_VIOLENCE)
             .replace("{{IMPLIED_PEOPLE}}", IMPLIED_PEOPLE)
+            .replace("{{REMOTE_PARTY}}", REMOTE_PARTY)
             .replace("{{NARRATIVE_KEPT}}", narrative_kept(config))
             .replace("{{SCENE_GROWS}}", SCENE_GROWS)
             .replace("{{NEAR_SIDE}}", NEAR_SIDE)

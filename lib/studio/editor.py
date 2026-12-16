@@ -271,14 +271,16 @@ def regen_brief(qa: dict, block: str = '') -> str:
 
 
 def _regenerate_t2i(llm: BaseLLM, scene: dict, panel: dict, frame_type: str, char_refs: list, aspect_ratio: str,
-                    prompts: dict = None, anchor_context: str = '', brief: str = '', config: dict = None) -> bytes:
+                    prompts: dict = None, anchor_context: str = '', brief: str = '', config: dict = None,
+                    gate: bool = False) -> bytes:
     """Full T2I regeneration for panels too broken for I2I editing: the panel's own prompt under its MUST brief
-    (regen_brief), first and checked again last, where an image model reads hardest."""
-    from lib.studio.artist import _build_panel_prompt, _panel_image_size
-    prompt = _build_panel_prompt(scene, panel, frame_type, prompts or {}, aspect_ratio, anchor_context)
+    (regen_brief), first and checked again last, where an image model reads hardest. A gated panel is cropped here;
+    its uncropped image is not kept (a promotion drops the panel's stale one)."""
+    from lib.studio.artist import _build_panel_prompt, _panel_image_size, make_panel_image
+    prompt = _build_panel_prompt(scene, panel, frame_type, prompts or {}, aspect_ratio, anchor_context, gate)
     if brief:
         prompt = f"{brief}\n\n{prompt}\n\nBefore finishing, check every MUST line at the top and that nothing NOT IN THE FRAME shows."
-    return llm.make_image(prompt, refs=char_refs, aspect_ratio=aspect_ratio, image_size=_panel_image_size(config))
+    return make_panel_image(llm, prompt, char_refs, aspect_ratio, _panel_image_size(config), gate)[0]
 
 
 def refine_panel(
@@ -370,21 +372,22 @@ def refine_panel(
         char_refs.append("# CHARACTER/LOCATION REFERENCE LIBRARY\nUse these for accurate visual details:\n")
         char_refs.extend(ref_content)
 
-    def regen_context(with_sketch: bool) -> tuple[str, list]:
-        """(anchor context, refs): an I2I edit's image 1 is the panel itself, so only a full regeneration gets the sketch."""
+    def regen_context(with_sketch: bool) -> tuple[str, list, bool]:
+        """(anchor context, refs, open gate): an I2I edit's image 1 is the panel itself, so only a full regeneration
+        gets the sketch."""
         if not project:
-            return '', char_refs
+            return '', char_refs, False
         from lib.studio.artist import _panel_blocking_context, _with_sketch
-        anchor, sketch = _panel_blocking_context(scene, panel, project, aspect_ratio, with_sketch=with_sketch)
-        return anchor, _with_sketch(char_refs, sketch)
+        anchor, sketch, gate = _panel_blocking_context(scene, panel, project, aspect_ratio, with_sketch=with_sketch)
+        return anchor, _with_sketch(char_refs, sketch), gate
 
-    anchor_context, regen_refs = regen_context(force_regen)
+    anchor_context, regen_refs, gate = regen_context(force_regen)
 
     img_bytes = None
     try:
         if force_regen:
             logger.info(f"🔄 Full T2I regeneration for {why} (using {len(loaded_refs)} refs)...")
-            img_bytes = _regenerate_t2i(llm, scene, panel, frame_type, regen_refs, aspect_ratio, prompts=prompts, anchor_context=anchor_context, brief=regen_brief(qa_data, anchor_context), config=config)
+            img_bytes = _regenerate_t2i(llm, scene, panel, frame_type, regen_refs, aspect_ratio, prompts=prompts, anchor_context=anchor_context, brief=regen_brief(qa_data, anchor_context), config=config, gate=gate)
         elif ops:
             prompt = targeted_edit_prompt(ops)
             logger.info(f"🎯 Targeted edit, {why} (refs: {', '.join(loaded_refs) or 'none'}):\n{prompt}")
@@ -400,8 +403,8 @@ def refine_panel(
                 opened_ref_imgs.extend(full_imgs)
                 char_refs = ["# CHARACTER/LOCATION REFERENCE LIBRARY\nUse these for accurate visual details:\n",
                              *full_content] if full_content else []
-                anchor_context, regen_refs = regen_context(True)
-                img_bytes = _regenerate_t2i(llm, scene, panel, frame_type, regen_refs, aspect_ratio, prompts=prompts, anchor_context=anchor_context, brief=regen_brief(qa_data, anchor_context), config=config)
+                anchor_context, regen_refs, gate = regen_context(True)
+                img_bytes = _regenerate_t2i(llm, scene, panel, frame_type, regen_refs, aspect_ratio, prompts=prompts, anchor_context=anchor_context, brief=regen_brief(qa_data, anchor_context), config=config, gate=gate)
         else:
             logger.info(f"🎨 I2I refinement (fidelity={fidelity}, using {len(loaded_refs)} refs)...")
             disposition = panel.get('visual_disposition', '')
@@ -459,8 +462,8 @@ def refine_panel(
             except Exception as e:
                 logger.warning(f"  ⚠️  edit_image failed ({e}), falling back to T2I regeneration...")
                 mode = 'regen'
-                anchor_context, regen_refs = regen_context(True)
-                img_bytes = _regenerate_t2i(llm, scene, panel, frame_type, regen_refs, aspect_ratio, prompts=prompts, anchor_context=anchor_context, brief=regen_brief(qa_data, anchor_context), config=config)
+                anchor_context, regen_refs, gate = regen_context(True)
+                img_bytes = _regenerate_t2i(llm, scene, panel, frame_type, regen_refs, aspect_ratio, prompts=prompts, anchor_context=anchor_context, brief=regen_brief(qa_data, anchor_context), config=config, gate=gate)
     finally:
         original_img.close()
         for img in opened_ref_imgs:

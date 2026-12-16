@@ -43,7 +43,7 @@
   - `area`: open places in sight of each other, plus at most one interior; nobody changes place;
   - `crosscut`: exactly two places, nobody in both.
 - `location` is the main place (`lighting_master`, `entry_state`, fallback view).
-- Code fills each Pass 1A state's `place` (`enforce.fill_places`); a wrong place is a lint retry (`panel_lint.place_issues`).
+- Code fills each Pass 1A state's `place` (`enforce.fill_places`); a wrong place is a lint retry (`panel_lint.place_issues`). Whoever is in frame stays in the scene's places: at no anchor of another place, on no vehicle seat when none is a vehicle; Pass 1's `primary_target` person is an actor (`panel_lint.scope_issues`). Two people on a call at one place in one panel are its two ends put together (`prompts.REMOTE_PARTY`, `panel_lint.call_issues`).
 - Every pass gets a SCENE ENVIRONMENT block (`passes.environment_block`).
 - **A panel's place** is its first `location_references`, else `state.place`, else the scene's location (`ledger.panel_place`).
 - **Inside vs outside**:
@@ -118,7 +118,7 @@ A pass is retried once, keeping the better answer, on any of the checks below.
   - A `new_location` into the previous present scene's place is an error.
   - Pass 1A sees the previous scene's last panel, except after `new_location`.
 - **`panel_lint` hard rules** (all retry the pass):
-  - **Dialogue**: invented dialogue (under 75% of its word stems found in the narratives; voiceover may invent).
+  - **Dialogue**: invented dialogue (under 75% of its word stems found in the narratives; voiceover may invent; a line in another script than the source, a translation, is not compared: `panel_lint.invented_lines`).
   - **Motion**:
     - a `motion_prompt` missing its move's `[anchor]` or its posture verb;
     - a jump cut, i.e. the same scale, angle and focus as the previous panel;

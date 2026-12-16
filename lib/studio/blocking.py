@@ -119,6 +119,30 @@ def sketch_width(aspect: tuple[int, int], hfov: float, view_aspect: float) -> fl
     return k if k > 1.05 else 1.0
 
 
+GATE_ASPECT = (4, 3)  # open gate (AI_SKETCH_CROP): a portrait panel is rendered at this aspect, then cropped
+
+
+def gate_width(aspect: tuple[int, int]) -> float:
+    """Open-gate image width over frame width, at the frame's height."""
+    w, h = aspect
+    return GATE_ASPECT[0] * h / (GATE_ASPECT[1] * w)
+
+
+def gate_fits(aspect: tuple[int, int], hfov: float) -> bool:
+    """The gate's lens stays within SKETCH_HFOV_MAX: 9:16 frames up to 53.4°, every close scale."""
+    return gate_width(aspect) * math.tan(math.radians(hfov) / 2) <= math.tan(math.radians(SKETCH_HFOV_MAX) / 2)
+
+
+def gate_line(aspect: tuple[int, int]) -> str:
+    """The render's frame rule for an open-gate panel: the image is wider than the panel and cropped to it."""
+    w, h = aspect
+    return (f'OPEN GATE: render the whole {GATE_ASPECT[0]}:{GATE_ASPECT[1]} image; the panel is its central {w}:{h} '
+            f'strip ({1 / gate_width(aspect):.0%} of the width), cropped out after rendering. Compose for that strip: '
+            'every person, every named prop and the subject\'s whole head lie inside it, and the shot size is '
+            'measured on it. The sides only continue the place around it (walls, furniture, light, depth) and hold '
+            'no person the text does not place there.')
+
+
 def frame_band_line(place: str, image: int = 1) -> str:
     """The block's note for a widened sketch (`sketch_width` > 1): blocking_sketch._mark_frame dims its sides."""
     return (f'IMAGE {image} is wider than the panel: the panel frame is its undimmed central band between the two black lines. '

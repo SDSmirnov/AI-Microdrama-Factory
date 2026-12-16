@@ -7,13 +7,15 @@ import logging
 import math
 import os
 import re
-from dataclasses import dataclass
+import zlib
+from dataclasses import dataclass, replace
 
 from lib.core.prompts import MANNEQUIN_LEGEND
 from lib.core.utils import speaker_lines
 from lib.studio.blocking import (
-    BLOCKING_OVERRIDES, Camera, basis, equivalent_focal_mm, eyeline, facing, frame_band_line, frame_fovs, head_views, lateral,
-    on_frame, parse_aspect, placement, project, scale_of, screen_device, screen_line, shot_size_line, sketch_width, tight_fov,
+    BLOCKING_OVERRIDES, Camera, basis, equivalent_focal_mm, eyeline, facing, frame_band_line, frame_fovs, gate_width,
+    head_views, lateral, on_frame, parse_aspect, placement, project, scale_of, screen_device, screen_line, shot_size_line,
+    sketch_width, tight_fov,
 )
 from lib.studio.room_models import srgb_hex_to_linear
 from lib.studio.render3d.shapes import C_PILLAR_DEPTH_M, C_PILLAR_INSET_M, C_PILLAR_RAKE_M
@@ -26,11 +28,24 @@ SEATS = ('driver', 'front-passenger', 'rear-left', 'rear-center', 'rear-right',
          'third-left', 'third-center', 'third-right')
 SIDE_SEATS = tuple(s for s in SEATS if not s.endswith('center'))
 
-# Assigned in seat order; distinct from the grey cabin.
+# Distinct from the grey cabin; a person's colour is hashed from their name (palette).
 MANNEQUIN_COLORS = (
     ('red', '#d62828'), ('blue', '#1d6fd6'), ('yellow', '#f2c400'), ('green', '#2a9d3f'),
     ('magenta', '#c2188f'), ('cyan', '#10a5b8'), ('orange', '#ef7d10'), ('purple', '#6a3fc1'),
 )
+_DISTINCT = [c for c in MANNEQUIN_COLORS if c[0] in ('red', 'blue', 'yellow', 'magenta')]  # no furniture green
+_REST = [c for c in MANNEQUIN_COLORS if c not in _DISTINCT]
+
+
+def palette(names) -> dict[str, tuple[str, str]]:
+    """Name → (colour, hex) hashed from the name; one set of names (a scene's cast) gives every panel the same colours,
+    in a room and in a car alike."""
+    out = {}
+    for name in sorted(names):
+        start = zlib.crc32(name.encode()) % len(_DISTINCT)
+        probe = _DISTINCT[start:] + _DISTINCT[:start] + _REST
+        out[name] = next((c for c in probe if c not in out.values()), probe[0])
+    return out
 
 
 @dataclass(frozen=True)
@@ -111,7 +126,18 @@ class Occupant:
     color: str = 'red'
     color_hex: str = '#d62828'
     gaze_seat: str | None = None   # seat of the occupant they look at
-    gaze: str = 'forward'          # forward | window | down | <seat>
+    gaze: str = 'forward'          # forward | window | down | <seat> | <outsider's name>
+    gaze_at: tuple | None = None   # head of the outsider they look at
+
+
+@dataclass(frozen=True)
+class Outsider:
+    """Someone in frame standing outside the car at an open door: getting in or out, talking in, holding it."""
+    name: str
+    door: str                      # the seat whose door they stand at
+    color: str = 'red'
+    color_hex: str = '#d62828'
+    gaze_seat: str | None = None   # seat of the occupant they look at; else into the car at the door's seat
 
 
 # --------------------------------------------------------------------------- seats
@@ -180,6 +206,10 @@ def infer_seat(text: str | None, side: str = 'lhd') -> str | None:
     low = text.lower()
     if _OUTSIDE.search(low) and 'seat' not in low:
         return None
+    return _seat_in(low, side)
+
+
+def _seat_in(low: str, side: str) -> str | None:
     for seat, pattern in _SEAT_PATTERNS:
         if re.search(pattern, low):
             if seat == 'rear-driver-side':
@@ -251,8 +281,15 @@ def _matches(text: str, actor: dict) -> bool:
     return _mention(text, actor) is not None
 
 
-def occupants(panel: dict, side: str, body: Body) -> list[Occupant]:
-    """Seated actors; legacy panels without vehicle_position fall back to the position text."""
+def scene_cast(panel: dict, scene: dict | None) -> tuple[str, ...]:
+    """Everyone named in the scene's panels: the names palette colours, so a person keeps one colour all scene."""
+    return tuple(sorted({n for p in (scene or {}).get('panels', [panel])
+                         for a in p.get('state', {}).get('actors', []) if (n := a.get('name'))}))
+
+
+def occupants(panel: dict, side: str, body: Body, cast: tuple = ()) -> list[Occupant]:
+    """Seated actors, coloured by name over the scene's cast; legacy panels without vehicle_position fall back to the
+    position text."""
     seated = {}
     for actor in panel.get('state', {}).get('actors', []):
         explicit = actor.get('vehicle_position')
@@ -260,6 +297,7 @@ def occupants(panel: dict, side: str, body: Body) -> list[Occupant]:
         if seat and has_seat(body, seat):
             seated.setdefault(seat, actor)
     seated = sorted(seated.items(), key=lambda item: SEATS.index(item[0]))
+    colors = palette({*(cast or scene_cast(panel, None)), *(a.get('name') or f'occupant-{i}' for i, (_, a) in enumerate(seated))})
     result = []
     for i, (seat, actor) in enumerate(seated):
         gaze_text = (actor.get('gaze_target') or '').lower()
@@ -268,11 +306,103 @@ def occupants(panel: dict, side: str, body: Body) -> list[Occupant]:
         gaze_seat = min(hits)[1] if hits else None  # 'X, then Y' looks at X
         gaze = (gaze_seat or ('down' if re.search(r'\b(phone|lap|down|hands|floor)\b', gaze_text)
                               else 'window' if re.search(r'\b(window|door)', gaze_text) else 'forward'))
-        color, hex_ = MANNEQUIN_COLORS[i % len(MANNEQUIN_COLORS)]
+        color, hex_ = colors[actor.get('name') or f'occupant-{i}']
         result.append(Occupant(actor.get('visual_ref') or actor.get('name', f'occupant-{i}'),
                                seat, color, hex_, gaze_seat, gaze))
     return result
 
+
+
+# A door someone stands at outside the car: the image model drew the door shut and the person through it, or seated
+# them inside (Shekley S9P4: the man at the open rear door was missing from the sketch and the block).
+_AT_DOOR = re.compile(r"\b(?:at|by|beside|in|holding|leaning (?:in|on|into|through))\s+(?:the\s+)?(?:open(?:ed)?\s+)?"
+                      r"(?:[\w'-]+\s+){0,3}(?:door|doorway|window)\b")  # not 'beyond [rear-window]': a passer-by
+STAND_OUT_M = 0.45    # an outsider's centre beyond the door sill
+STAND_BACK_M = 0.1    # and toward the rear: in the V of the open door and the body, abreast of the seat
+STAND_HEAD_M = 1.6    # positions.HEAD_Z standing
+ROAD_Z = -0.65        # road surface under a car's floor (render3d.shapes._build_cabin)
+
+
+def door_of(seat: str | None) -> str | None:
+    """The seat whose door serves this seat: a third row's is the rear door; a middle seat has none."""
+    if not seat or seat.endswith('center'):
+        return None
+    return seat.replace('third-', 'rear-')
+
+
+def door_name(door: str, side: str = 'lhd', body: Body | None = None) -> str:
+    x = seat_xy(door, body or BODIES['sedan'], side)[0]
+    return f"{'front' if seat_row(door) == 'front' else 'rear'} {'left' if x < 0 else 'right'} door"
+
+
+def outsiders(panel: dict, occ: list[Occupant], body: Body, side: str, cast: tuple = ()) -> list[Outsider]:
+    """Who is in frame outside the car at a door: the door their position names, else that of the first occupant
+    their position or gaze names, else the first occupant's."""
+    actors = panel.get('state', {}).get('actors', [])
+    by_name = {a.get('visual_ref') or a.get('name'): a for a in actors}
+    seated = {o.name for o in occ}
+    colors = palette(cast or scene_cast(panel, None))
+    out = []
+    for a in actors:
+        name, pos = a.get('visual_ref') or a.get('name'), (a.get('position') or '').lower()
+        if not a.get('in_frame') or name in seated or not _AT_DOOR.search(pos) or not (
+                a.get('vehicle_position') == 'outside' or _OUTSIDE.search(pos)):
+            continue
+        gaze = (a.get('gaze_target') or '').lower()
+
+        def named(text):
+            hits = [(_mention(text, by_name.get(o.name, {'name': o.name})), i) for i, o in enumerate(occ)]
+            return [occ[i].seat for at, i in sorted(h for h in hits if h[0] is not None)]
+        door = next((d for d in (door_of(_seat_in(pos, side)), *map(door_of, named(pos) + named(gaze)),
+                                 *(door_of(o.seat) for o in occ)) if d and has_seat(body, d)), None)
+        if door:
+            color, hex_ = colors.get(a.get('name'), MANNEQUIN_COLORS[0])
+            out.append(Outsider(name, door, color, hex_, next(iter(named(gaze)), None)))
+    return out
+
+
+def outsider_head(u: Outsider, body: Body, side: str) -> tuple[float, float, float]:
+    x, y = seat_xy(u.door, body, side)
+    return (math.copysign(body.half_width + 0.06 + STAND_OUT_M, x), y - STAND_BACK_M,
+            ROAD_Z - body.floor_h + STAND_HEAD_M)
+
+
+def _look(head, target) -> tuple[float, float]:
+    """(yaw, pitch) in degrees from head to target; yaw 0 = toward the hood, +90 = toward the vehicle's left."""
+    dx, dy, dz = (t - h for t, h in zip(target, head))
+    return math.degrees(math.atan2(-dx, dy)), math.degrees(math.atan2(dz, math.hypot(dx, dy)))
+
+
+def outsider_yaw(u: Outsider, body: Body, side: str) -> tuple[float, float]:
+    return _look(outsider_head(u, body, side), head_point(u.gaze_seat or u.door, body, side))
+
+
+DOOR_CAMERA_OUT_M, DOOR_CAMERA_FORWARD_M = 1.1, 1.3  # door shot: beyond and ahead of the one at the door
+DOOR_SHOT = 'reframed forward of the open door to hold who stands at it'
+
+
+def door_camera(u: Outsider, subject: str | None, body: Body, side: str, aspect: tuple[int, int], scale: str) -> Camera:
+    """Forward of the open door, looking back past the one at it into the cabin: both faces turned to each other
+    read, and the door leaf stays behind them. A side window camera put them beside its lens."""
+    ox, oy, oz = outsider_head(u, body, side)
+    sx, sy, sz = head_point(subject or u.gaze_seat or u.door, body, side)
+    pos = (ox + math.copysign(DOOR_CAMERA_OUT_M, ox), oy + DOOR_CAMERA_FORWARD_M, oz + 0.1)
+    tgt = ((ox + sx) / 2, (oy + sy) / 2, (oz + sz) / 2 - (0.2 if scale in ('MS', 'MWS', 'WS') else 0.0))
+    aim = math.atan2(tgt[1] - pos[1], tgt[0] - pos[0])
+    spread = max(abs(math.degrees(math.remainder(math.atan2(y - pos[1], x - pos[0]) - aim, math.tau)))
+                 for x, y in ((ox, oy), (sx, sy)))
+    hfov, vfov = frame_fovs(min(90.0, 2 * spread + (16 if scale in ('CU', 'ECU', 'MCU') else 28)), aspect, 'h')
+    return Camera(pos, tgt, hfov, vfov)
+
+
+def facing_outsiders(occ: list[Occupant], outs: list[Outsider], panel: dict, body: Body, side: str) -> list[Occupant]:
+    """An occupant whose gaze names no other occupant but names someone at a door looks at them."""
+    actors = {a.get('visual_ref') or a.get('name'): a for a in panel.get('state', {}).get('actors', [])}
+    def turned(o):
+        gaze = (actors.get(o.name, {}).get('gaze_target') or '').lower()
+        hit = None if o.gaze_seat else next((u for u in outs if _matches(gaze, actors.get(u.name, {'name': u.name}))), None)
+        return replace(o, gaze=hit.name, gaze_at=outsider_head(hit, body, side)) if hit else o
+    return [turned(o) for o in occ]
 
 # --------------------------------------------------------------------------- the driver
 
@@ -560,6 +690,9 @@ def head_yaw(o: Occupant, body: Body, side: str) -> tuple[float, float]:
     """(yaw, pitch) in degrees; yaw 0 = toward the hood, +90 = toward the vehicle's left (−x); at most
     HEAD_TURN_MAX_DEG either way."""
     hx, hy, hz = head_point(o.seat, body, side)
+    if o.gaze_at:
+        yaw, pitch = _look((hx, hy, hz), o.gaze_at)
+        return math.copysign(min(abs(yaw), HEAD_TURN_MAX_DEG), yaw), pitch
     if o.gaze_seat:
         tx, ty, _ = head_point(o.gaze_seat, body, side)
         yaw = math.degrees(math.atan2(-(tx - hx), ty - hy))
@@ -593,6 +726,11 @@ def _placement(cam: Camera, o: Occupant, body: Body, side: str) -> tuple[str, bo
         return 'the camera IS this person (POV) — not visible', False, False
     hx, hy, hz = head_point(o.seat, body, side)
     return placement(cam, (hx, hy, hz), (hx, hy + 0.05, body.cushion_z + 0.3))
+
+
+def _out_placement(cam: Camera, u: Outsider, body: Body, side: str) -> tuple[str, bool, bool]:
+    hx, hy, hz = outsider_head(u, body, side)
+    return placement(cam, (hx, hy, hz), (hx, hy, hz - 0.6))
 
 
 def _inside_cabin(cam: Camera, body: Body) -> bool:
@@ -646,11 +784,15 @@ class Blocking:
     aspect: tuple[int, int]
     scale: str = 'WS'
     view_aspect: float = 0.0  # interior view PNG width / height (blocking_sketch.panel_blocking)
+    gate: bool = False  # open gate: the sketch spans the whole GATE_ASPECT render, unmarked
+    outsiders: tuple[Outsider, ...] = ()
 
     @property
     def sketch_width(self) -> float:
         """A portrait cabin sketch shows at least CAR_SKETCH_WIDTH frames across: the 3:4 interior view gave thin
-        side bands, too little cabin around a close shot to place it."""
+        side bands, too little cabin around a close shot to place it. An open gate's spans its render."""
+        if self.gate:
+            return gate_width(self.aspect)
         w, h = self.aspect
         least = CAR_SKETCH_WIDTH * w / h if h > w else 0.0
         return sketch_width(self.aspect, self.camera.hfov, max(self.view_aspect, least))
@@ -672,7 +814,8 @@ class Blocking:
         shoulder = _ots_seat(self.shot)
         return tuple(o.name for o in self.occupants
                      if not (_shoulder_side(self.camera, o, self.body, self.side) if o.seat == shoulder
-                             else _placement(self.camera, o, self.body, self.side)[1]))
+                             else _placement(self.camera, o, self.body, self.side)[1])) + tuple(
+            u.name for u in self.outsiders if not _out_placement(self.camera, u, self.body, self.side)[1])
 
 
 def panel_blocking(panel: dict, scene: dict | None, lookup, aspect: str = '9:16') -> Blocking | None:
@@ -686,8 +829,11 @@ def panel_blocking(panel: dict, scene: dict | None, lookup, aspect: str = '9:16'
         return None
     body = BODIES[body_key]
     side = drive_side(next((i for i in infos if i.get('drive_side')), None))
-    occ = occupants(panel, side, body)
+    cast = scene_cast(panel, scene)
+    occ = occupants(panel, side, body, cast)
     seated = {o.name for o in occ}
+    outs = outsiders(panel, occ, body, side, cast)
+    occ = facing_outsiders(occ, outs, panel, body, side)
     in_frame = [a for a in panel.get('state', {}).get('actors', []) if a.get('in_frame')]
     def outside(a):
         return a.get('vehicle_position') == 'outside' or bool(_OUTSIDE.search((a.get('position') or '').lower()))
@@ -699,6 +845,9 @@ def panel_blocking(panel: dict, scene: dict | None, lookup, aspect: str = '9:16'
     shot, reason = choose_shot(panel, occ, body, side)
     ratio, scale, subject, group = parse_aspect(aspect), scale_of(panel), _primary_seat(panel, occ), len(in_frame) >= 2
     cam = build_camera(shot, body, side, scale, ratio, subject, group=group)
+    if lost := next((u for u in outs if not _out_placement(cam, u, body, side)[1]), None):
+        cam, reason = door_camera(lost, subject, body, side, ratio, scale), f'{reason}; {DOOR_SHOT}'
+        return Blocking(base, body_key, side, shot, reason, cam, tuple(occ), ratio, scale, outsiders=tuple(outs))
     profile = 'profile' in (panel.get('camera_position') or '').lower()
     if scale in _FACE_SCALES and (turn := _face_turn(shot, cam, occ, body, side, scale, ratio, subject, group, profile)):
         if reason == 'vehicle_shot':  # Pass 2 wrote the frame text for this mount: a turned sketch contradicts it
@@ -715,7 +864,7 @@ def panel_blocking(panel: dict, scene: dict | None, lookup, aspect: str = '9:16'
         logger.info("panel %s: %s %s sees the back of the speaker's head: %s", panel.get('panel_index'), scale, shot, turn[0])
         shot, cam = turn
         reason = f'{reason}; turned to see the speaker'
-    return Blocking(base, body_key, side, shot, reason, cam, tuple(occ), ratio, scale)
+    return Blocking(base, body_key, side, shot, reason, cam, tuple(occ), ratio, scale, outsiders=tuple(outs))
 
 
 _FACE_SCALES = ('CU', 'ECU')
@@ -767,6 +916,8 @@ def _face_turn(shot: str, cam: Camera, occ: list[Occupant], body: Body, side: st
 def _eyeline(b: Blocking, o: Occupant) -> str | None:
     if o.gaze == 'down':
         return 'eyes lowered'
+    if o.gaze_at:
+        return eyeline(b.camera, head_point(o.seat, b.body, b.side), o.gaze_at, head_yaw(o, b.body, b.side)[1], o.gaze)
     looked_at = next((x for x in b.occupants if o.gaze_seat and x.seat == o.gaze_seat), None)
     if looked_at is None:
         return None
@@ -854,12 +1005,15 @@ def seat_truth(b: Blocking) -> dict[str, tuple]:
 
 
 def blocking_block(b: Blocking, with_sketch: bool = False, band: bool = True) -> str:
-    """band: the sketch is sent whole, its frame a band (False: cropped to the frame, `blocking_sketch.crop_mode`)."""
+    """band: the sketch is sent whole, its frame a band (False: no band note); an open gate's sketch spans the render
+    (`blocking.gate_line`, in the panel prompt)."""
     body = b.body
     wheel = 'left' if b.side == 'lhd' else 'right'
     rows = body.rows
     shoulder = _ots_seat(b.shot)
     size = shot_size_line(b.scale)
+    where = ('outside the car, forward of the open door, looking back past whoever stands at it into the cabin'
+             if b.reason.endswith(DOOR_SHOT) else describe_shot(b.shot, b.side))
     if (m := _SHOT_RE.match(b.shot)) and m['screen']:
         viewer = next((o.name for o in b.occupants if o.seat == shoulder), 'the occupant')
         size = screen_line(viewer, 'the dashboard centre display' if m['in_dash'] else 'the screen in their hands', b.scale)
@@ -868,7 +1022,7 @@ def blocking_block(b: Blocking, with_sketch: bool = False, band: bool = True) ->
         'visibility wording):',
         f"Vehicle: {b.vehicle}, {body.label}, {rows} seat row{'s' * (rows > 1)}, steering wheel on the vehicle's "
         f'{wheel} side.',
-        f'Shot: {b.shot} — camera {describe_shot(b.shot, b.side)}; lens ≈ {equivalent_focal_mm(b.camera)} mm full-frame equivalent.',
+        f'Shot: {b.shot} — camera {where}; lens ≈ {equivalent_focal_mm(b.camera)} mm full-frame equivalent.',
         size,
         _background(b.camera, body),
     ]
@@ -886,6 +1040,19 @@ def blocking_block(b: Blocking, with_sketch: bool = False, band: bool = True) ->
             else ' — do not draw this person'
         sketch = f' [{o.color} mannequin]' if with_sketch and visible else ''
         lines.append(f'- {o.name}{sketch} — {seat_label(o.seat, b.side)}: {place}{tail}.')
+    for u in b.outsiders:
+        place, visible, head = _out_placement(b.camera, u, body, b.side)
+        hp, (yaw, pitch) = outsider_head(u, body, b.side), outsider_yaw(u, body, b.side)
+        looked = next((o for o in b.occupants if o.seat == (u.gaze_seat or '')), None)
+        details = [facing(b.camera, hp, (-math.sin(math.radians(yaw)), math.cos(math.radians(yaw)))),
+                   looked and eyeline(b.camera, hp, head_point(looked.seat, body, b.side), pitch, looked.name)] if head else []
+        tail = ''.join(f'; {d}' for d in details if d) if visible else ' — do not draw this person'
+        sketch = f' [{u.color} mannequin]' if with_sketch and visible else ''
+        lines.append(f'- {u.name}{sketch} — standing outside the car at the open {door_name(u.door, b.side, body)}: '
+                     f'{place}{tail}.')
+    for door in dict.fromkeys(u.door for u in b.outsiders):
+        lines.append(f'The {door_name(door, b.side, body)} stands open on its front hinges, its rear edge swung out; '
+                     'whoever stands at it is outside the car, between the open door and the body, never in the cabin.')
     f, r, _ = basis(b.camera)
     if abs(f[1]) > 0.5:
         left_on = 'frame-right' if r[0] < 0 else 'frame-left'
@@ -899,7 +1066,9 @@ def blocking_block(b: Blocking, with_sketch: bool = False, band: bool = True) ->
                      'seat layout, pillars and window openings, and each coloured mannequin\'s place, size and head '
                      f'direction. {MANNEQUIN_LEGEND} Grey cabin shapes take the vehicle reference\'s materials; empty '
                      'window openings are tinted glass with the scene\'s exterior behind them.')
-        if band and b.sketch_width > 1:
+        if b.gate:
+            lines.append('IMAGE 1 spans the whole image you render, from this camera.')
+        elif band and b.sketch_width > 1:
             lines.append(frame_band_line('cabin'))
     return '\n'.join(lines)
 
@@ -910,7 +1079,7 @@ def sketch_spec(b: Blocking, max_px: int = 1024) -> dict:
     scale = max_px / max(w, h)
     k = b.sketch_width
     hfov = b.camera.hfov if k == 1 else math.degrees(2 * math.atan(math.tan(math.radians(b.camera.hfov) / 2) * k))
-    band = {'frame_width_px': max(1, round(w * scale))} if k > 1 else {}  # unwidened specs keep their cache keys
+    band = {'frame_width_px': max(1, round(w * scale))} if k > 1 and not b.gate else {}  # unwidened: same cache keys
     return {
         'body': {k: getattr(body, k) for k in Body.__dataclass_fields__ if k != 'label'},
         'drive_side': b.side,
@@ -921,7 +1090,13 @@ def sketch_spec(b: Blocking, max_px: int = 1024) -> dict:
             'head': [*head_point(o.seat, body, b.side)],
             'yaw_pitch': [*head_yaw(o, body, b.side)],
             'hidden': b.camera.hidden_seat == o.seat,
-        } for o in b.occupants],
+        } for o in b.occupants] + [{
+            'name': u.name, 'seat': f'outside-{u.door}', 'color': srgb_hex_to_linear(u.color_hex),
+            'hip': [*(hp := outsider_head(u, body, b.side))[:2]], 'head': [*hp],
+            'yaw_pitch': [*outsider_yaw(u, body, b.side)], 'body_yaw': math.copysign(90.0, hp[0]),
+            'posture': 'standing', 'floor_z': ROAD_Z - body.floor_h,
+        } for u in b.outsiders],
+        **({'open_doors': sorted({door_name(u.door, b.side, body) for u in b.outsiders})} if b.outsiders else {}),
         'camera': {'position': list(b.camera.position), 'target': list(b.camera.target), 'hfov': hfov},
         'width_px': max(1, round(w * scale * k)), 'height_px': max(1, round(h * scale)), **band,
     }

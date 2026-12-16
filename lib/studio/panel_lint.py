@@ -2,7 +2,7 @@
 import re
 from collections.abc import Callable
 
-from lib.core.prompts import AGENTS, CAR_SEATED, DIALOGUE_WORDS, captions_on, dialogue_words, video_max_seconds
+from lib.core.prompts import AGENTS, CAR_SEATED, DIALOGUE_WORDS, REMOTE_PARTY, captions_on, dialogue_words, video_max_seconds
 from lib.animation.prompt_builder import acts_in, clean_motion, in_end_frame
 from lib.core.utils import speaker_lines
 from lib.studio import seating
@@ -67,6 +67,11 @@ _NOT_SEATS = frozenset({'none', 'outside', 'cargo', 'trunk', ''})
 _OUT_OF_FRAME = re.compile(r'\b(?:below|beyond|outside|out of|off)[ -](?:the\s+)?(?:\w+\s+)?frame\b', re.I)
 # 6-letter stems absorb inflection; 5 matched 'отвратителен' to 'отвращением'
 _SOURCE_SHARE, _STEM = 0.75, 6
+_BRACKETED = re.compile(r'\[([\w-]+)\]')
+# a call device held to the ear, or talking into or over it
+_ON_CALL = re.compile(r'\b(?:handset|receiver|(?:tele)?phone|radio|walkie[- ]talkie|intercom)\b[^.;|]{0,40}?\b(?:to|at|'
+                      r'against)\s+(?:his|her|their|the)\s+ear\b|\b(?:on|into|over)\s+the\s+(?:tele)?(?:phone|line|radio|'
+                      r'intercom|handset|receiver)\b', re.I)
 
 
 # camera geometry Pass 2 leaves to the BLOCKING block on blocked panels. Millimetres are a lens only beside a lens word
@@ -81,10 +86,16 @@ def _stems(text: str) -> list[str]:
     return [w[:_STEM] for w in re.findall(r'\w+', text.lower().replace('ё', 'е')) if len(w) >= 3]
 
 
+def _cyrillic(text: str) -> bool:
+    letters = [c for c in text.lower() if c.isalpha()]
+    return sum('а' <= c <= 'я' or c == 'ё' for c in letters) * 2 > len(letters)
+
+
 def invented_lines(dialogue: str, source: str) -> list[str]:
-    """Dialogue lines (speaker tags dropped) whose word stems are mostly missing from the source."""
-    known = set(_stems(source))
-    return [line for _, line in speaker_lines(dialogue) if (stems := _stems(line))
+    """Dialogue lines (speaker tags dropped) whose word stems are mostly missing from the source. A line in another
+    script than the source is a translation (TARGET_LANGUAGE): its stems cannot match, so it is not compared."""
+    known, script = set(_stems(source)), _cyrillic(source)
+    return [line for _, line in speaker_lines(dialogue) if (stems := _stems(line)) and _cyrillic(line) == script
             and sum(s in known for s in stems) / len(stems) < _SOURCE_SHARE]
 
 
@@ -207,6 +218,49 @@ def place_issues(p1a: dict | None, scene: dict, scene_id) -> list[Issue]:
                          f"{', '.join(map(str, seen.values()))}): in {'an area' if kind == 'area' else 'a cross-cut'} "
                          "each person stays in one place; list a panel's actors only where they are")
                    for name, seen in where.items() if name and len(seen) > 1]
+    return issues
+
+
+def scope_issues(p1a: dict | None, p1: dict | None, scene: dict, scene_id, anchors: dict[str, set[str]],
+                 vehicles: set[str], person: Callable[[str], str | None]) -> list[Issue]:
+    """Pass 1A: whoever is in frame stays in the scene's places, at no [anchor] of another place (`anchors`: place ->
+    ids) and on no vehicle seat when none of them is a vehicle; the shot's primary_target person is an actor."""
+    places = scene_places(scene)
+    own, listed = {area_of(p) for p in places}, ', '.join(places)
+    here = set().union(*(anchors.get(p, set()) for p in own))
+    elsewhere = {i: p for p, ids in anchors.items() if p not in own for i in ids - here}
+    focus = {p.get('panel_index'): _setup(p)[2] for p in (p1 or {}).get('panels', [])}
+    issues = []
+    for p in (p1a or {}).get('panels', []):
+        idx, state = p.get('panel_index'), p.get('state') or {}
+        actors = state.get('actors') or []
+        shown = [a for a in actors if a.get('in_frame') is not False]
+        issues += [Issue(scene_id, idx, a.get('name') or '', f"[{i}] is an anchor of {elsewhere[i]}, none of the "
+                         f"scene's places ({listed}): stage them there, or out of frame")
+                   for a in shown for i in dict.fromkeys(_BRACKETED.findall(a.get('position') or '')) if i in elsewhere]
+        if not own & vehicles and (seated := [a.get('name') for a in shown
+                                              if str(a.get('vehicle_position') or '').strip().lower() not in _NOT_SEATS]):
+            issues.append(Issue(scene_id, idx, '', f"{', '.join(seated)} on a vehicle seat in frame, but none of the "
+                                f"scene's places ({listed}) is a vehicle: stage them there (vehicle_position 'none')"))
+        if (target := focus.get(idx)) and (who := person(target)) and who not in {
+                person(n) for a in actors for n in (a.get('name'), a.get('visual_ref')) if n}:
+            issues.append(Issue(scene_id, idx, target, f"{target} is the shot's primary_target but not in "
+                                "state.actors: list them, in frame"))
+    return issues
+
+
+def call_issues(p1a: dict | None, scene_id) -> list[Issue]:
+    """Pass 1A: two people on a call in one place at one panel are the two ends of it put together (REMOTE_PARTY);
+    once per pair."""
+    seen, issues = set(), []
+    for p in (p1a or {}).get('panels', []):
+        state = p.get('state') or {}
+        talking = [a.get('name') for a in state.get('actors') or [] if _ON_CALL.search(' '.join(
+            str(a.get(k) or '') for k in ('position', 'pose', 'parallel_action', 'motion_action')))]
+        if len(talking) >= 2 and (pair := tuple(sorted(talking))) not in seen:
+            seen.add(pair)
+            issues.append(Issue(scene_id, p.get('panel_index'), '', f"{', '.join(pair)} are on a call in one place "
+                                f"({state.get('place') or 'the scene'}): {REMOTE_PARTY}"))
     return issues
 
 

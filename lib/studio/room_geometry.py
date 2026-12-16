@@ -4,12 +4,16 @@ Used by both the room-view prompt builder (``artist.py``) and the Blender
 sketch spec builder (``room_sketch.py``) so both sides resolve the ceiling
 height and the view aspect ratio the same way.
 """
+import logging
 import math
 import re
 
 from lib.core.prompts import RAKE_HEADROOM_M, RAKE_RISE_M
 from lib.studio.render3d.shapes import HEADROOM_M
-from lib.studio.room_models import DEFAULT_HEIGHT_M, classify_object, is_sloped, tiers, walkable_floor_m
+from lib.studio.room_models import (DEFAULT_HEIGHT_M, classify_object, is_cabin, is_oval, is_ring, is_sloped, tiers,
+                                   walkable_floor_m)
+
+logger = logging.getLogger(__name__)
 
 # web/index.js:1123 uses 3.0 m when a description gives no ceiling height.
 FALLBACK_ROOM_HEIGHT_M = 3.0
@@ -120,6 +124,42 @@ SERVICE_COUNTER = (f"SERVICE COUNTERS: a counter served across (a bar, a shop, c
                    f"that spot is its own zone (bar-behind-counter); a back bar, till shelf or bottle shelves may line "
                    f"the wall behind that aisle. Customers stand and sit on the other side. A worktop used from its "
                    f"front (a kitchen counter, a galley) stands against the wall.")
+# A booth row 0.54 m deep with its doors 0.9 m out and its zone outside it (Shekley's Drugstore): the man stood in front
+# of the glass, and the close shot filmed through the back panel. Read by the vocabulary, its critique and PLAN_RULES;
+# room_plan._cabin_issues checks it, room_models.is_cabin names a cabin.
+CABIN_INSIDE_M = 0.9  # the least a person stands in
+CABIN_FACE_M = 0.15  # a door or zone this far off a cabin's footprint is on its face
+CABIN = (f"CABINS: a booth, cubicle, kiosk or lift car a person stands in (a phone booth, a shower cabin) is one object "
+         f"whose custom_shape draws its walls, roof and door, panes in tone glass, at least {CABIN_INSIDE_M:g} m inside "
+         f"each way (a row of booths: one object, a partition between each). The zone of whoever stands in it lies "
+         f"inside its footprint, and its door object, if any, on its front face.")
+
+
+def cabin_at(x: float, y: float, anchors: dict, room_m) -> str | None:
+    """The cabin (room_models.is_cabin) whose footprint, CABIN_FACE_M around, holds this point in metres: its door
+    stands in the cabin's own wall, not in a partition across the room."""
+    w, d = room_m
+    for o in anchors.get('objects', []):
+        if is_cabin(o):
+            cx, cy = float(o.get('x', 0.5)) * w, float(o.get('y', 0.5)) * d
+            hx, hy = float(o.get('width_x') or 0) * w / 2, float(o.get('depth_y') or 0) * d / 2
+            if abs(x - cx) <= hx + CABIN_FACE_M and abs(y - cy) <= hy + CABIN_FACE_M:
+                return o.get('id')
+    return None
+
+
+_GLASS_WORD = re.compile(r'\b(?:glass|glazed|glazing)\b', re.I)
+
+
+def glazed(door: dict, anchors: dict, room_m) -> bool:
+    """A door drawn as a pane in its frame: its id or label names glass, or it is a cabin's door and the cabin's
+    custom_shape has glass parts (Shekley S2: the booth doors drew as solid leaves over the man inside)."""
+    if _GLASS_WORD.search(f"{door.get('id', '').replace('-', ' ')} {door.get('label', '')}"):
+        return True
+    w, d = room_m
+    cabin = cabin_at(float(door.get('x', 0.5)) * w, float(door.get('y', 0.5)) * d, anchors, room_m)
+    shape = next((o.get('custom_shape') for o in anchors.get('objects', []) if cabin and o.get('id') == cabin), None)
+    return any(op.get('tone') == 'glass' for op in (shape or {}).get('operations', []))
 
 
 def view_rule(view_suffix: str) -> str:
@@ -342,6 +382,9 @@ def tier_of(obj: dict, x: float, y: float, room_m, aisle: float = 0.0) -> int | 
     rows, _ = tiers(obj)
     if not rows:
         return None
+    if is_ring(obj):
+        share = ring_share(obj, x, y, room_m)
+        return None if share is None or share > 1 else min(rows - 1, int(share * rows))
     w, d = room_m
     bx, by = float(obj.get('x', 0.5)) * w, float(obj.get('y', 0.5)) * d
     hx, hy = max(0.0, float(obj.get('width_x') or 0)) * w / 2, max(0.0, float(obj.get('depth_y') or 0)) * d / 2
@@ -361,6 +404,9 @@ def rake_floor_m(obj: dict, x: float, y: float, room_m) -> float | None:
     landing behind its top row up to the wall it rises toward; None in front of it and for anything not raked."""
     rows, rise = tiers(obj)
     deg = obj.get('facing_degrees_y')
+    if rise and is_ring(obj):  # around an arena: up from the opening's edge, none on the arena floor, the top row's
+        # beyond its outer edge
+        return None if (share := ring_share(obj, x, y, room_m)) is None else min(rows - 1, int(share * rows)) * rise
     if not rise or not isinstance(deg, (int, float)) or deg < 0:
         return None
     w, d = room_m
@@ -369,6 +415,62 @@ def rake_floor_m(obj: dict, x: float, y: float, room_m) -> float | None:
     depth = abs(fx) * float(obj.get('width_x') or 0) * w + abs(fy) * float(obj.get('depth_y') or 0) * d
     back = depth / 2 - (x - bx) * fx - (y - by) * fy  # from its front edge
     return None if back < 0 or not depth else min(rows - 1, int(back / depth * rows)) * rise
+
+
+def ring_share(obj: dict, x: float, y: float, room_m) -> float | None:
+    """How far out through a ring's rows (room_models.is_ring) a point in metres lies: 0 at the opening's edge, 1 at
+    the block's, more beyond it (the landing behind the top row, to the walls); None on the arena floor. A rect ring's
+    rows run parallel to its sides, an oval's (is_oval) around the ellipses between the opening's and the block's."""
+    w, d = room_m
+    u, v = abs(x - float(obj.get('x', 0.5)) * w), abs(y - float(obj.get('y', 0.5)) * d)
+    hx, hy = float(obj.get('width_x') or 0) * w / 2, float(obj.get('depth_y') or 0) * d / 2
+    ix, iy = hx * obj['inner_x'], hy * obj['inner_y']
+    if not is_oval(obj):
+        return None if u <= ix and v <= iy else max((u - ix) / (hx - ix), (v - iy) / (hy - iy))
+    if math.hypot(u / ix, v / iy) <= 1:
+        return None
+    rho = math.hypot(u, v)
+    inner, outer = (1 / math.hypot(u / rho / ax, v / rho / ay) for ax, ay in ((ix, iy), (hx, hy)))
+    return (rho - inner) / (outer - inner)
+
+
+_RING_CENTRED = 0.1  # an arena floor this share of the stands' size off their centre lies in their middle
+_WARNED_RINGS: set = set()
+
+
+def ringed(anchors: dict) -> dict:
+    """Stands facing -1 around an arena (`tiers`) given their opening (`inner_x`, `inner_y`) when the plan left it
+    out: the largest patch (the arena floor), else fence, centred inside them. One with neither stays a block, flat,
+    warned once (Shekley's gladiatorium stands drew one rake across the hall, the sand under it)."""
+    if not (room_m := anchors.get('room_m')):
+        return anchors
+    w, d = room_m
+
+    def box(o: dict) -> tuple[float, float, float, float]:
+        return (float(o.get('x', 0.5)) * w, float(o.get('y', 0.5)) * d,
+                float(o.get('width_x') or 0) * w, float(o.get('depth_y') or 0) * d)
+
+    def opened(o: dict) -> dict:
+        deg = o.get('facing_degrees_y')
+        if not tiers(o)[0] or (isinstance(deg, (int, float)) and deg >= 0) or is_ring(o):
+            return o
+        bx, by, bw, bd = box(o)
+        floors = [(classify_object(p) == 'patch', pw * pd, pw / bw, pd / bd)
+                  for p in anchors.get('objects', []) if p is not o and classify_object(p) in ('patch', 'fence')
+                  for px, py, pw, pd in [box(p)]
+                  if abs(px - bx) <= _RING_CENTRED * bw and abs(py - by) <= _RING_CENTRED * bd and 0 < pw < bw
+                  and 0 < pd < bd]
+        if floors:
+            _, _, ix, iy = max(floors)
+            return {**o, 'inner_x': ix, 'inner_y': iy}
+        if isinstance(deg, (int, float)) and o.get('id') not in _WARNED_RINGS:
+            _WARNED_RINGS.add(o.get('id'))
+            logger.warning(f"  ⚠️  {o.get('id')}: rows facing -1 with no inner_x/inner_y and no arena floor inside "
+                           f"them: drawn as one block")
+        return o
+
+    objects = [opened(o) for o in anchors.get('objects', [])]
+    return {**anchors, 'objects': objects} if objects != anchors.get('objects', []) else anchors
 
 
 def raked_floor_m(anchors: dict | None, x: float, y: float) -> float:
@@ -615,9 +717,9 @@ def raked_up(anchors: dict) -> dict:
 
 def rebased(anchors: dict | None) -> dict | None:
     """Anchors in code's convention, every object and zone tagged 'station' or 'ground', blocks in rows as seats
-    (`seats_in_rows`), seats in their raked blocks (`seated_in_blocks`) and heights kept in a hall the rake raised
+    (`seats_in_rows`), stands around an arena opened (`ringed`), seats in their raked blocks (`seated_in_blocks`) and heights kept in a hall the rake raised
     (`raked_up`); unraised ones otherwise as they are."""
-    anchors = raked_up(seated_in_blocks(seats_in_rows(anchors))) if anchors else anchors
+    anchors = raked_up(seated_in_blocks(ringed(seats_in_rows(anchors)))) if anchors else anchors
     level = station_level_m(anchors)
     if not level or not anchors.get('room_m'):
         return anchors

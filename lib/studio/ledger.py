@@ -104,6 +104,13 @@ def location_anchors(location_ref: str, lookup) -> dict | None:
     return None
 
 
+def anchor_ids(refs: dict) -> dict[str, set[str]]:
+    """{place: its anchor ids} for every room and outdoor place among refs."""
+    return {p: {i['id'] for i in (*a.get('objects', []), *a.get('zones', [])) if i.get('id')}
+            for p in {area_of(n) for n, info in refs.items() if (info.get('type') or '').lower() in PLACE_TYPES}
+            if (a := location_anchors(p, refs.get))}
+
+
 def _room_m(anchors: dict):
     room = anchors.get('room_m')
     return room if isinstance(room, (list, tuple)) and len(room) == 2 and min(room) > 0 else None

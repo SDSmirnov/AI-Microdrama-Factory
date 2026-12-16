@@ -33,7 +33,7 @@ from lib.studio.artist.panels import SKETCH_LABEL, _build_panel_prompt, _panel_a
 from lib.studio.artist.render_utils import _load_scenes, _ref_label, known_refs, require_rendered_views
 from lib.studio.artist.sheets import build_sheets
 from lib.studio.blocking_sketch import (
-    block_text, label, render_blockings, scene_blockings, sketch_dir, write_index,
+    block_text, gate_path, label, render_blockings, scene_blockings, sketch_dir, write_index,
 )
 from lib.studio.room_blocking import RoomBlocking
 from lib.studio.promotion import BestPanelKeeper, panel_score
@@ -553,6 +553,7 @@ def _panel_by_panel_scene(scene, metadata, panel_filter, args, project, prompts,
                         sidecar.unlink()
                     continue
                 shutil.copy2(refined_path, panel_path)
+                gate_path(panel_path).unlink(missing_ok=True)  # the refinement replaced its crop
                 panel_result = refined_result
                 refined_path.unlink()
                 sidecar = refined_path.with_suffix('.json')

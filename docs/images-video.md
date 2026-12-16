@@ -20,6 +20,7 @@
   - a `[CRITICAL]` or `BLOCKING:` artifact.
 - **Nobody in frame** (no actor `in_frame`): only fidelity gates; the judge gets `qa_gate.NOBODY` (character consistency 10, an atmospheric panel is not failed on drama), and a style's `qa.md` never says an empty panel scores 0.
 - **What the judge sees** (`critic._qa_sketch`): the refs, then the panel's blocking sketch as geometry truth, then the panel, plus earlier fixes and how they ended.
+- **Open gate** (`AI_SKETCH_CROP`, [environment.md](environment.md)): a gated render keeps its uncropped image as `panels/NNN_PP_static.gate.png` (`blocking_sketch.gate_path`); a re-render or promoted refinement of the panel drops it.
 - **Results** go to `panels/NNN_PP_static.qa.json`, holding the kept image's scores, artifacts, `seats_seen` and fix (`must`, `not_in_frame`).
 - **One run per scene**: `panel-by-panel-with-qa` holds `panels/.scene_NNN.lock` (`storyboard._scene_lock`); a second run skips a held scene and exits non-zero.
 - **`--skip-existing`**: passed, unchanged panels are skipped; existing panels that never passed are only judged again, not re-rendered. To force a re-render of a passed panel, move its PNG and `.qa.json` aside.

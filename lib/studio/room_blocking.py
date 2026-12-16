@@ -5,7 +5,6 @@ import logging
 import math
 import os
 import re
-import zlib
 from dataclasses import dataclass
 
 from lib.core.prompts import MANNEQUIN_LEGEND, NEAR_SIDE
@@ -72,6 +71,7 @@ from lib.studio.positions import (
     prop_holder,
     resolve,
     screen_viewer,
+    solid_parts,
     solids,
     terrain,
     worn_by,
@@ -104,7 +104,7 @@ from lib.studio.room_models import (
     walkable_floor_m,
 )
 from lib.studio.room_sketch import _cut, build_sketch_spec, view_lens_m
-from lib.studio.vehicle_geometry import MANNEQUIN_COLORS
+from lib.studio.vehicle_geometry import palette, scene_cast
 
 # camera_angle → height on the camera_z ladder (camera_z_scale_m); eye level is CAMERA_HEIGHT_M
 _ANGLE_Z = {"Worm's-eye": 0.18, 'Low-angle': 0.3, 'High-angle': 0.8, "Bird's-eye": 0.95}
@@ -200,30 +200,17 @@ class RoomBlocking:
     pov: str = ''  # a point of view past the subject's shoulder: what the lens looks at beyond them
     audience: tuple = ()  # ((x, y, floor, facing), ...) metres: extras in raked seats, the same every panel
     carried: tuple = ()  # ((prop, zone id, label), ...) lost-and-found props on a zone: boxes in the sketch
+    gate: bool = False  # open gate: the sketch spans the whole GATE_ASPECT render, unmarked
 
     def __hash__(self):
         return hash((self.location, self.suffix, self.camera, tuple(self.poses.items()), self.aspect, self.hidden,
-                     self.doors))
+                     self.doors, self.gate))
 
     def colors(self) -> dict[str, str]:
         return {name: color for name, (color, _) in palette(self.cast or self.poses).items()}
 
 
-_DISTINCT = [c for c in MANNEQUIN_COLORS if c[0] in ('red', 'blue', 'yellow', 'magenta')]  # no furniture green
-_REST = [c for c in MANNEQUIN_COLORS if c not in _DISTINCT]
-
-
 DUTCH_DEG = 10.0
-
-
-def palette(names) -> dict[str, tuple[str, str]]:
-    """Name → (colour, hex) hashed from the name; one set of names (a scene's cast) gives every panel the same colours."""
-    out = {}
-    for name in sorted(names):
-        start = zlib.crc32(name.encode()) % len(_DISTINCT)
-        probe = _DISTINCT[start:] + _DISTINCT[:start] + _REST
-        out[name] = next((c for c in probe if c not in out.values()), probe[0])
-    return out
 
 
 def view_suffix(location_ref: str) -> str | None:
@@ -374,12 +361,23 @@ def facing_view(panel: dict, suffix: str, poses: dict[str, Pose], base: str, loo
             return best
     if not _tight(panel, poses, scale, subject, (w, d)):
         return suffix
-    if (up := poses[subject]).posture == 'lying' and up.body_deg is not None and not up.looks_at and not up.face_down:
-        return suffix  # a face up to the sky, shot from above: every view sees it; past the head it hangs upside down
+    back = scale_frame_m(scale, aspect) / 2 / math.tan(math.radians(_TIGHT_SHORT_FOV[scale]) / 2)
+    if _face_up(up := poses[subject]):
+        # shot from above across the body, from the room's side of it (a bed's other side is its wall): past the
+        # head the face hangs upside down, from the feet the lens looks up the legs (Shekley S3: the lying CUs filmed
+        # the crown, the MSs the soles)
+        hx, hy, _ = _head(up, (w, d))
+        rad = math.radians(up.axis_deg)
+
+        def across(s: str) -> tuple:
+            _, _, fdx, fdy = view_camera(s, anchors)
+            return (round(abs(fdx * math.sin(rad) - fdy * math.cos(rad)), 3),
+                    fdx * (w / 2 - hx) + fdy * (d / 2 - hy) >= 0, s != suffix)
+
+        return min((suffix, *usable_views(base, suffix, lookup)), key=across)
     rad = math.radians(poses[subject].facing_deg)
     face = (math.sin(rad), -math.cos(rad))
     sx, sy = poses[subject].metres((w, d))
-    back = scale_frame_m(scale, aspect) / 2 / math.tan(math.radians(_TIGHT_SHORT_FOV[scale]) / 2)
 
     def along(s: str) -> float:  # 1 = the camera looks the way the subject faces: their back
         _, _, fdx, fdy = view_camera(s, anchors)
@@ -408,6 +406,37 @@ def facing_view(panel: dict, suffix: str, poses: dict[str, Pose], base: str, loo
         return suffix
     best = min(usable_views(base, suffix, lookup), key=key, default=suffix)
     return best if along(best) < along(suffix) else suffix
+
+
+def open_view(panel: dict, suffix: str, poses: dict[str, Pose], base: str, lookup, anchors: dict,
+              aspect: tuple[int, int] = (9, 16)) -> str:
+    """A close shot's view, unless its dolly would see the subject's head only through an opaque part (a phone
+    booth's back panel: Shekley S2P1 filmed the panel): then the usable view through glass or the open side that sees
+    most of the face; the view itself, logged, when every one is walled."""
+    scale, subject = scale_of(panel), _subject(panel, poses)
+    room_m = tuple(anchors['room_m'])
+    if not subject or not _tight(panel, poses, scale, subject, room_m):
+        return suffix
+    opaque = solid_parts(anchors, room_m, glass=False)
+    head = _head(poses[subject], room_m)
+    back = scale_frame_m(scale, aspect) / 2 / math.tan(math.radians(_TIGHT_SHORT_FOV.get(scale, 37.0)) / 2)
+
+    def walled(s: str) -> bool:
+        _, _, fdx, fdy = view_camera(s, anchors)
+        return _hides((head[0] - fdx * back, head[1] - fdy * back, head[2]), head, opaque)
+
+    if not walled(suffix):
+        return suffix
+    rad = math.radians(poses[subject].facing_deg)
+
+    def along(s: str) -> float:  # 1: the lens looks the way the subject faces, at their back
+        _, _, fdx, fdy = view_camera(s, anchors)
+        return fdx * math.sin(rad) - fdy * math.cos(rad)
+
+    if views := [s for s in usable_views(base, suffix, lookup) if s != suffix and not walled(s)]:
+        return min(views, key=along)
+    logger.warning(f'    ⚠️  P{panel.get("panel_index")}: every view sees {subject} through a wall; keeping {suffix}')
+    return suffix
 
 
 def _wants_landmark(panel: dict, pose: Pose, anchors: dict) -> bool:
@@ -603,14 +632,11 @@ def _inside_body(point, pose: Pose, room_m) -> bool:
     return math.hypot(point[0] - hx, point[1] - hy) < 0.3
 
 
-def _in_solid(x: float, y: float, z: float, blocks: list) -> bool:
-    return any(abs(x - ox) < hx + 0.1 and abs(y - oy) < hy + 0.1 and z < h for _, ox, oy, hx, hy, h in blocks)
-
-
 def _clear_view(x: float, y: float, z: float, forward: tuple[float, float], poses: dict[str, Pose], room_m,
-                skip: str | None, inside: bool, anchors: dict | None = None) -> tuple[float, float, float]:
-    """Step past anyone in the first half-metre of the lens, back off out of any body, then out of any solid along
-    the axis (forward first, never into a person).
+                skip: str | None, inside: bool, anchors: dict | None = None,
+                target: tuple[float, float, float] | None = None) -> tuple[float, float, float]:
+    """Step past anyone in the first half-metre of the lens, back off out of any body, then clear of furniture
+    (_free_lens) looking at target (3 m along the axis when unknown).
 
     inside: the camera stands in the room, so it stays there (only wall views have a section cut)."""
     w, d = room_m
@@ -629,17 +655,67 @@ def _clear_view(x: float, y: float, z: float, forward: tuple[float, float], pose
         if (nx, ny) == (x, y):  # against the wall: stop rather than leave the room
             break
         x, y = nx, ny
-    blocks = solids(anchors, room_m) if anchors else []
-    if _in_solid(x, y, z, blocks):
-        for sign in (1, -1):
-            for k in range(1, _SOLID_STEPS + 1):
-                nx, ny = keep(x + sign * fdx * 0.15 * k, y + sign * fdy * 0.15 * k)
-                if any(_inside_body((nx, ny, z), p, room_m) for p in poses.values()):
-                    break
-                if not _in_solid(nx, ny, z, blocks):
-                    return nx, ny, z
-        logger.warning(f'    ⚠️  camera at ({x:.1f}, {y:.1f}) stands inside furniture; the sketch drops it')
-    return x, y, z
+    if not anchors:
+        return x, y, z
+    aim = target or (x + fdx * 3, y + fdy * 3, z)
+    return _free_lens((x, y, z), aim, poses, room_m, anchors, keep)
+
+
+_LOW_TOP_M = 1.3  # furniture this low a lens may rise over (a table, a counter, a bed)
+_OVER_TOP_M = 0.35  # how far over its top
+
+
+def _lens_hits(pos, target, parts: list) -> list[str]:
+    """Ids of the parts in the lens's own space, as the sketch strikes them (shapes.blocks_lens)."""
+    d = [t - p for p, t in zip(pos, target)]
+    n = math.hypot(*d)
+    reach = min(shapes.LENS_CLEAR_M, max(0.0, n - shapes.SUBJECT_GAP_M)) / n if n > 1e-9 else 0.0
+    end = tuple(p + c * reach for p, c in zip(pos, d))
+    return [oid for oid, lo, hi in parts if _segment_hits(pos, end, lo, hi, 0.02)]
+
+
+_HOLDS_M = 0.3  # a part this close around the target holds it (the bed a man lies on): it never hides him
+
+
+def _hides(pos, target, opaque: list) -> bool:
+    """An opaque part across the line to the target, other than one holding it (glass is seen through)."""
+    d = [t - p for p, t in zip(pos, target)]
+    n = math.hypot(*d)
+    end = tuple(p + c * max(0.0, 1 - shapes.SUBJECT_GAP_M / n) for p, c in zip(pos, d)) if n > 1e-9 else tuple(pos)
+    return any(_segment_hits(pos, end, lo, hi, 0.0) for _, lo, hi in opaque
+               if not all(lo[i] - _HOLDS_M <= target[i] <= hi[i] + _HOLDS_M for i in range(3)))
+
+
+def _free_lens(pos, target, poses: dict[str, Pose], room_m, anchors: dict, keep=None) -> tuple[float, float, float]:
+    """A lens standing in furniture, or with furniture across its first LENS_CLEAR_M, takes the nearest clear spot:
+    along its axis (forward first, never into a person), over low furniture, then around the target as _unblock;
+    clear means outside every part and body, nothing struck and no opaque part hiding the target. Else it stays,
+    logged: the sketch strikes what it stands in (a bed at the head of a lying man, a booth's back panel)."""
+    parts = solid_parts(anchors, room_m)
+    if not (hit := _lens_hits(pos, target, parts)):
+        return pos
+    opaque = solid_parts(anchors, room_m, glass=False)
+    keep = keep or (lambda px, py: (px, py))
+    x, y, z = pos
+    n = math.hypot(target[0] - x, target[1] - y) or 1.0
+    ux, uy = (target[0] - x) / n, (target[1] - y) / n
+
+    def clear(c) -> bool:
+        return (not any(_inside_body(c, p, room_m) for p in poses.values())
+                and not any(all(lo[i] - 0.1 <= c[i] <= hi[i] + 0.1 for i in range(3)) for _, lo, hi in parts)
+                and not _lens_hits(c, target, parts) and not _hides(c, target, opaque))
+
+    along = [(*keep(x + sign * ux * 0.15 * k, y + sign * uy * 0.15 * k), z)
+             for sign in (1, -1) for k in range(1, _SOLID_STEPS + 1)]
+    over = [(x, y, top + _OVER_TOP_M) for top in sorted({hi[2] for oid, lo, hi in parts if oid in hit})
+            if top < _LOW_TOP_M]
+    rx, ry = x - target[0], y - target[1]
+    around = [(*keep(target[0] + rx * math.cos(a) - ry * math.sin(a), target[1] + rx * math.sin(a) + ry * math.cos(a)),
+               z + dz) for a, dz in ((math.radians(deg), dz) for deg, dz in _UNBLOCK_MOVES)]
+    if moved := next((c for c in (*along, *over, *around) if clear(c)), None):
+        return moved
+    logger.warning(f'    ⚠️  camera at ({x:.1f}, {y:.1f}) stands in {", ".join(sorted(set(hit)))}; the sketch strikes it')
+    return pos
 
 
 @functools.lru_cache(maxsize=512)
@@ -693,19 +769,34 @@ def _inside_part(point, pose: Pose, room_m, margin: float = 0.1) -> bool:
                for lo, hi, _ in _parts(pose, tuple(room_m)))
 
 
-def _blocked_by(pos, target, poses: dict[str, Pose], room_m, subject: str) -> list[str]:
+# a single's sightline passes no nearer another head, unless that head is this near the subject's (an embrace): over
+# the partner's crown on a couch, it filled the bottom third of a CU and an ECU's mouth (Shekley S8P3, S8P10)
+_HEAD_CLEAR_M = 0.3
+
+
+def _near_line(point, a, b) -> float:
+    ab = [q - p for p, q in zip(a, b)]
+    t = max(0.0, min(1.0, sum((c - p) * d for c, p, d in zip(point, a, ab)) / (sum(d * d for d in ab) or 1.0)))
+    return math.dist(point, [p + d * t for p, d in zip(a, ab)])
+
+
+def _blocked_by(pos, target, poses: dict[str, Pose], room_m, subject: str, clear: float = 0.0) -> list[str]:
     """Who stands between the lens and the subject's head: the segment crosses one of their sketch triangles (part
-    boxes only pick which parts to test). Over a shoulder and beside a head is clear, as in an over-the-shoulder."""
+    boxes only pick which parts to test), or passes within `clear` of their head. Over a shoulder and beside a head is
+    clear, as in an over-the-shoulder."""
     return [name for name, pose in poses.items() if name != subject
-            and not (subject in poses and _linked(pose, poses[subject], name, subject)) and any(
-        _segment_hits(pos, target, lo, hi, 0.0) and any(_segment_crosses(pos, target, t) for t in tris)
-        for lo, hi, tris in _parts(pose, tuple(room_m)))]
+            and not (subject in poses and _linked(pose, poses[subject], name, subject)) and (any(
+                _segment_hits(pos, target, lo, hi, 0.0) and any(_segment_crosses(pos, target, t) for t in tris)
+                for lo, hi, tris in _parts(pose, tuple(room_m)))
+                or clear and math.dist(head := _head(pose, room_m), target) > clear
+                and _near_line(head, pos, target) < clear)]
 
 
-def _unblock(pos, target, poses: dict[str, Pose], room_m, room_h: float, subject: str) -> tuple[float, float, float]:
+def _unblock(pos, target, poses: dict[str, Pose], room_m, room_h: float, subject: str,
+             clear: float = 0.0) -> tuple[float, float, float]:
     """The cheapest camera move (_UNBLOCK_MOVES) that gives a clear line to the subject's head from outside every
     body, else the original position (logged: the sketch will show the blocker)."""
-    if not (blockers := _blocked_by(pos, target, poses, room_m, subject)):
+    if not (blockers := _blocked_by(pos, target, poses, room_m, subject, clear)):
         return pos
     w, d = room_m
     rx, ry = pos[0] - target[0], pos[1] - target[1]
@@ -715,7 +806,7 @@ def _unblock(pos, target, poses: dict[str, Pose], room_m, room_h: float, subject
                 min(d - 0.1, max(0.1, target[1] + rx * math.sin(a) + ry * math.cos(a))),
                 min(room_h - 0.3, pos[2] + dz))
         if not any(_inside_body(cand, p, room_m) or _inside_part(cand, p, room_m) for p in poses.values()) \
-                and not _blocked_by(cand, target, poses, room_m, subject):
+                and not _blocked_by(cand, target, poses, room_m, subject, clear):
             return cand
     logger.warning(f'    ⚠️  {", ".join(blockers)} blocks every camera on {subject}; the sketch will show it')
     return pos
@@ -730,9 +821,12 @@ def _part_z(part: str, pose: Pose) -> float:
 
 
 def _aim_drop(panel: dict, pose: Pose, scale: str, aspect: tuple[int, int]) -> float:
-    """How far below the eyes a tight shot aims; a landscape MCU or MS keeps _HEADROOM_M over them."""
+    """How far below the eyes a tight shot aims; a landscape MCU or MS keeps _HEADROOM_M over them; a lying chest is
+    level with the head."""
     if part := part_shot(panel):
         return pose.head_z - pose.floor_m - _part_z(part, pose)
+    if pose.posture == 'lying':
+        return 0.0
     if orientation(aspect) == 'landscape' and scale in ('MCU', 'MS'):
         return max(0.0, scale_frame_m(scale, aspect) / 2 - _HEADROOM_M)
     return 0.25 if scale == 'MS' else 0.0
@@ -752,7 +846,8 @@ def _toward(origin, target, forward, min_dist: float = 0.5) -> bool:
 def _named_camera(panel: dict, anchors: dict, room_m, target, forward,
                   z: float = CAMERA_HEIGHT_M) -> tuple[float, float, float] | None:
     """camera_position naming an anchor ('inside taxi at street-curb') that looks at the target along the view, at
-    height z (camera_angle's) unless seated."""
+    height z (camera_angle's) unless seated: in a vehicle, or 'sitting' before that anchor ('sitting at bar-counter';
+    not 'near entrance-doors, Ann seated on the stand-seats': the people are), on the floor under it."""
     text = panel.get('camera_position') or ''
     for token in re.findall(r'[a-z0-9]+(?:-[a-z0-9]+)+', text.lower()) or [text]:
         item = match_anchor(token, anchors, strict=True)
@@ -764,8 +859,10 @@ def _named_camera(panel: dict, anchors: dict, room_m, target, forward,
         dx, dy = target[0] - ax, target[1] - ay
         n = math.hypot(dx, dy)
         step = min(_NAMED_STEP_M, n / 3)  # off a wall or furniture face, toward the subject
-        seated = IN_VEHICLE.search(text) or re.search(r'\b(?:seated|sitting)\b', text, re.I)
-        return ax + dx / n * step, ay + dy / n * step, _SEATED_EYE_M if seated else z
+        before = text if token == text else text[:text.lower().find(token)]
+        seated = IN_VEHICLE.search(text) or re.search(r'\b(?:seated|sitting)\b', before, re.I)
+        x, y = ax + dx / n * step, ay + dy / n * step
+        return x, y, _SEATED_EYE_M + raked_floor_m(anchors, x, y) if seated else z
     return None
 
 
@@ -960,6 +1057,7 @@ def _faces(camera: Camera, poses: dict[str, Pose], names, room_m) -> int:
 
 _OVER_SOLID_M = 0.2
 _OVER_SOLID_PITCH = math.tan(math.radians(40))
+_OVER_SOLID_TOP_M = 2.5  # a lens held over a solid reaches this high; a taller one (a lamppost) the cut takes
 
 
 def _solid_span(p0, p1, box) -> tuple[float, float] | None:
@@ -1034,7 +1132,8 @@ def _struck(camera: Camera, box, cut: float) -> bool:
 
 
 def _over_solids(shot: tuple, head, blocks: list) -> tuple:
-    """Over a low solid hiding the head (Sniper S2P4's parapet): the camera rises over it, or the sketch cuts it. A
+    """Over a low solid hiding the head (Sniper S2P4's parapet): the camera rises over it, or the sketch cuts it
+    (too steep a rise, or one over _OVER_SOLID_TOP_M). A
     solid the section cut already strikes stays under an eye-level lens (Learning S1P1: lifted to 2.15 m over the
     wardrobe a camera behind the wall stood in)."""
     camera, note, cut, ots = shot
@@ -1047,7 +1146,7 @@ def _over_solids(shot: tuple, head, blocks: list) -> tuple:
         if min(pos[2] + (head[2] - pos[2]) * t for t in span) >= height:
             continue
         z = height + _OVER_SOLID_M
-        if z - head[2] <= math.dist(pos[:2], head[:2]) * _OVER_SOLID_PITCH:
+        if z <= _OVER_SOLID_TOP_M and z - head[2] <= math.dist(pos[:2], head[:2]) * _OVER_SOLID_PITCH:
             pos = (pos[0], pos[1], z)
             camera = Camera(pos, camera.target, camera.hfov, camera.vfov)
         else:
@@ -1061,7 +1160,8 @@ def panel_camera(panel: dict, suffix: str, poses: dict[str, Pose], room_m, room_
     subject = _subject(panel, poses)
     if not anchors or subject not in poses or is_aerial(panel):
         return shot
-    return _over_solids(shot, _head(poses[subject], room_m), solids(anchors, room_m))
+    # a booth's glass front is seen through, not climbed (Shekley S2P3 rose over the booth its subject stood in)
+    return _over_solids(shot, _head(poses[subject], room_m), solids(anchors, room_m, glass=False))
 
 
 def _panel_camera(panel: dict, suffix: str, poses: dict[str, Pose], room_m, room_h: float,
@@ -1114,7 +1214,7 @@ def _panel_camera(panel: dict, suffix: str, poses: dict[str, Pose], room_m, room
             reach = min(n, 8.0)
             target = (hx + ux * reach, hy + uy * reach, max(0.3, hz - 0.2))
             fovs = frame_fovs(_TIGHT_SHORT_FOV['MS'], aspect, 'short')
-            bx, by, cz = _over_look((hx, hy, hz), (ux, uy), cz, target, fovs[1], solids(anchors, room_m))
+            bx, by, cz = _over_look((hx, hy, hz), (ux, uy), cz, target, fovs[1], solids(anchors, room_m, glass=False))
             pos = (min(w - 0.1, max(0.1, hx + bx - uy * _POV_SIDE_M)),
                    min(d - 0.1, max(0.1, hy + by + ux * _POV_SIDE_M)), cz)
             return Camera(pos, _keep_head(pos, (hx, hy, hz), target, fovs[1]), *fovs), None, 0.0, None
@@ -1139,9 +1239,9 @@ def _panel_camera(panel: dict, suffix: str, poses: dict[str, Pose], room_m, room
             named = _stand_off(named, (fdx, fdy), framed_poses, room_m,
                                *frame_fovs(min(hfov, _WIDE_HFOV_MAX), aspect, 'h'), inside=False)
             out = max(-named[0], named[0] - w, -named[1], named[1] - d, 0.0)
-        pos = _clear_view(*named, (fdx, fdy), poses, room_m, subject, inside=not out, anchors=anchors)
+        pos = _clear_view(*named, (fdx, fdy), poses, room_m, subject, inside=not out, anchors=anchors, target=aim)
         if tight:
-            pos = _unblock(pos, aim, poses, room_m, room_h, subject)
+            pos = _unblock(pos, aim, poses, room_m, room_h, subject, _HEAD_CLEAR_M)
         if width is None:
             camera = _fit_wide(Camera(pos, aim, *frame_fovs(min(hfov, _WIDE_HFOV_MAX), aspect, 'h')),
                                framed_poses, room_m, aspect)
@@ -1169,6 +1269,9 @@ def _panel_camera(panel: dict, suffix: str, poses: dict[str, Pose], room_m, room
         pos = (min(w - 0.1, max(0.1, px - ux * 0.55 + ox * side)), min(d - 0.1, max(0.1, py - uy * 0.55 + oy * side)),
                min(pz, max(aim[2] + 0.1, pz - _OTS_SHOULDER_DROP_M)))
         pos = _unblock(pos, aim, poses, room_m, room_h, subject)
+        if anchors:  # a seated partner's chair back at the lens (the sketch struck it)
+            pos = _free_lens(pos, aim, poses, room_m, anchors,
+                             lambda px, py: (min(w - 0.1, max(0.1, px)), min(d - 0.1, max(0.1, py))))
         short = _TIGHT_SHORT_FOV[scale]
         fit = math.degrees(2 * math.atan(scale_frame_m(scale, aspect) * 1.4 / 2 / math.dist(pos, aim)))
         if ots in deep and n > _OTS_GAZE_REACH_M and _focus_depth(panel) == 'Deep':
@@ -1197,7 +1300,7 @@ def _panel_camera(panel: dict, suffix: str, poses: dict[str, Pose], room_m, room
         # at the group's eyes, camera_angle as the close shots' offset: a standing eye over a seated family looked
         # down 22° at an 'Eye-level' MS (Learning S1P2)
         cz = min(room_h - 0.2, max(0.15, sum(h[2] for h in heads) / len(heads) + 0.3 + lift))
-        pos = _clear_view(*start, cz, (fdx, fdy), poses, room_m, None, inside=not out, anchors=anchors)
+        pos = _clear_view(*start, cz, (fdx, fdy), poses, room_m, None, inside=not out, anchors=anchors, target=aim)
         camera = Camera(pos, aim, *frame_fovs(short, aspect, 'short'))
         # outdoors, a solid that pushed it nearer widens the lens to hold them
         return (_fit_wide(camera, group, room_m, aspect) if out else camera), note, 0.0, None
@@ -1208,14 +1311,16 @@ def _panel_camera(panel: dict, suffix: str, poses: dict[str, Pose], room_m, room
         target = (sx, sy, pose.head_z - _aim_drop(panel, pose, scale, aspect))
         short = _TIGHT_SHORT_FOV[scale]
         back = scale_frame_m(scale, aspect) / 2 / math.tan(math.radians(short) / 2)
-        cz = close_z
+        # a face to the sky from 45° above, over a nightstand at the bed's head (Shekley S3P4)
+        cz = min(room_h - 0.2, max(close_z, target[2] + back)) if _face_up(pose) else close_z
         bx, by = sx - fdx * back, sy - fdy * back
         # a subject at a wall or in a doorway: the camera keeps its distance behind the wall, which a section cut
         # removes, as in the wall views; clamped inside it stood 0.1 m from the face (S2P5)
         out = max(-bx, bx - w, -by, by - d, 0.0)  # how far behind the wall's inner face
         start = (bx, by) if out else (min(w - 0.1, max(0.1, bx)), min(d - 0.1, max(0.1, by)))
-        pos = _clear_view(*start, cz, (fdx, fdy), poses, room_m, subject, inside=not out, anchors=anchors)
-        pos = _unblock(pos, target, poses, room_m, room_h, subject)
+        pos = _clear_view(*start, cz, (fdx, fdy), poses, room_m, subject, inside=not out, anchors=anchors,
+                          target=target)
+        pos = _unblock(pos, target, poses, room_m, room_h, subject, _HEAD_CLEAR_M)
         # clip just past the wall, never into the subject; _unblock may have moved the camera back inside
         cut = _wall_cut(Camera(pos, target, 0.0, 0.0), room_m)
         # the lens fits the scale at the distance the camera ended at: stepped back past someone in front, the
@@ -1542,7 +1647,8 @@ def panel_blocking(panel: dict, scene: dict | None, lookup, aspect: str = '9:16'
         suffix = _end_view(panel, poses, base, lookup, anchors, 'View-Primary')
     own = suffix = requested_view(panel, suffix, poses, base, lookup, anchors) or suffix
     framed = [a['name'] for a in actors if a.get('in_frame') and a.get('name') in poses]
-    suffix = facing_view(panel, suffix, poses, base, lookup, anchors, ratio)
+    faced = facing_view(panel, suffix, poses, base, lookup, anchors, ratio)
+    suffix = open_view(panel, faced, poses, base, lookup, anchors, ratio)
     shot = panel_camera(panel, suffix, poses, room_m, room_h, ratio, anchors)
     screen = _screen(panel, poses)
     if suffix != own and not screen and scale_of(panel) not in ('CU', 'ECU'):
@@ -1552,7 +1658,8 @@ def panel_blocking(panel: dict, scene: dict | None, lookup, aspect: str = '9:16'
             suffix, shot = own, kept[1]
     who = _subject(panel, poses)
     pov = _pov(panel, who, poses, anchors) if not screen else None
-    turned = (None if suffix == own else f"does not look past {who} at {pov[1]}" if pov
+    turned = (None if suffix == own else f"sees {who} only through a wall" if suffix != faced
+              else f"does not look past {who} at {pov[1]}" if pov
               else f"does not see {screen[0]} on {screen[1]}'s body"
               if screen and _insert_kind(panel, *screen) == 'worn'
               else f"does not see {screen[0]} in {screen[1]}'s hands"
@@ -1645,7 +1752,9 @@ def panel_blocking(panel: dict, scene: dict | None, lookup, aspect: str = '9:16'
             wide = {**wide, 'scale': scale, 'drama_requirements': {**(wide.get('drama_requirements') or {}),
                                                                    'shot_scale': scale}}
             trial = panel_camera(wide, suffix, poses, room_m, room_h, ratio, anchors)
-            if not near - (seen := _derived_framing(wide, trial, poses, room_m, show, hide)):
+            # never at the cost of the subject: a two-shot past Stenton's back hid Zhanet's face (Shekley S8P3)
+            if not near - (seen := _derived_framing(wide, trial, poses, room_m, show, hide)) \
+                    and not _blocked_by(trial[0].position, _head(poses[who], room_m), poses, room_m, who):
                 panel, shot, drawn = wide, trial, seen
                 break
     camera, note, cut, ots = shot
@@ -1662,8 +1771,7 @@ def panel_blocking(panel: dict, scene: dict | None, lookup, aspect: str = '9:16'
                         frozenset(poses) - drawn - {ots}, unplaced, turned if suffix != own else None, screen, tuple(doors.items()), sun,
                         DUTCH_DEG if (panel.get('drama_requirements') or {}).get('camera_angle') == 'Dutch-angle' else 0.0,
                         resting_props(panel.get('state', {}), anchors), tuple(below_frame_props(panel)),
-                        tuple(sorted({n for p in (scene or {}).get('panels', [panel])
-                                      for a in p.get('state', {}).get('actors', []) if (n := a.get('name'))} | set(poses))),
+                        tuple(sorted({*scene_cast(panel, scene), *poses})),
                         framed=drawn, unseen=hide, asked=own, insert=_insert_kind(panel, *screen) if screen else '',
                         pov=f"{who} → {pov[1]}" if pov and _pov_camera(shot[0], poses[who], pov, room_m) else '',
                         carried=_carried(panel, anchors, lookup),
@@ -1761,7 +1869,14 @@ def _framing(b: RoomBlocking, pose: Pose) -> tuple[str, bool, bool, tuple]:
     return *placement(b.camera, head, chest, _DEPTH_BANDS), head
 
 
+def _face_up(pose: Pose) -> bool:
+    """Lying on the back, looking at nobody: the face is to the sky, the facing is the head end."""
+    return pose.posture == 'lying' and pose.body_deg is not None and not pose.looks_at and not pose.face_down
+
+
 def _turn(b: RoomBlocking, pose: Pose, head: tuple) -> str:
+    if _face_up(pose):
+        return 'face up, seen from above'
     rad = math.radians(pose.facing_deg)
     return facing(b.camera, head, (math.sin(rad), -math.cos(rad)))
 
@@ -2273,7 +2388,8 @@ def view_apart_line(b: RoomBlocking, sketch_image: int | None = None) -> str | N
 def blocking_block(b: RoomBlocking, with_sketch: bool = False, colors: dict[str, str] | None = None,
                    image: int = 1, band: bool = True) -> str:
     """image: the sketch's place among the render's images (2 after the background in the mannequin-layer test);
-    band: the sketch is sent whole, its frame a band (False: cropped to the frame, `blocking_sketch.crop_mode`)."""
+    band: the sketch is sent whole, its frame a band (False: no band note); an open gate's sketch
+    spans the render (`blocking.gate_line`, in the panel prompt)."""
     lines = [
         f'{ROOM_BLOCKING_TITLE} — AUTHORITATIVE (positions resolved from the location anchors; {BLOCKING_OVERRIDES}):',
         f"Camera: {b.location}, {_VIEW_CAMERA_PHRASES.get(b.suffix, b.suffix)}; lens ≈ {equivalent_focal_mm(b.camera)} mm full-frame equivalent.",
@@ -2299,7 +2415,9 @@ def blocking_block(b: RoomBlocking, with_sketch: bool = False, colors: dict[str,
         lines.append(f'IMAGE {image} is a 3D blocking sketch of this exact camera: copy its camera position, lens, perspective, '
                      f'furniture layout and each coloured mannequin\'s place, posture and head direction. {MANNEQUIN_LEGEND} '
                      'Grey shapes take the location reference\'s materials.')
-        if band and sketch_width(b) > 1:
+        if b.gate:
+            lines.append(f'IMAGE {image} spans the whole image you render, from this camera.')
+        elif band and sketch_width(b) > 1:
             lines.append(frame_band_line('room', image))
     return '\n'.join(lines)
 
@@ -2926,10 +3044,12 @@ def head_pitch(name: str, poses: dict, room_m) -> float:
 def _mannequin(name: str, pose: Pose, poses: dict[str, Pose], room_m, color=(0.5, 0.5, 0.5)) -> dict:
     """render3d.shapes.build_mannequin occupant for a pose; poses (everyone) give the head pitch toward a gaze target."""
     sx, sy = pose.metres(room_m)
-    yaw = _model_yaw(pose.facing_deg)
+    up = _face_up(pose)  # pitched to the sky, the head turned about so its crown keeps to the pillow
+    yaw = _model_yaw(pose.facing_deg + 180 * up)
     return {'id': re.sub(r'[^a-z0-9]+', '-', name.lower()), 'color': color, 'hip': [sx, sy],
             'head': [sx, sy, pose.head_z],
-            'yaw_pitch': [yaw, max(-_NECK_PITCH, min(_NECK_PITCH, head_pitch(name, poses, room_m))) if name in poses else 0.0],
+            'yaw_pitch': [yaw, 90.0 if up else max(-_NECK_PITCH, min(_NECK_PITCH, head_pitch(name, poses, room_m)))
+                          if name in poses else 0.0],
             'body_yaw': _model_yaw(pose.axis_deg), 'posture': pose.posture, 'seat_z': 0.45, 'floor_z': pose.floor_m}
 
 
@@ -2970,8 +3090,8 @@ def _model_yaw(deg: float) -> float:
 
 
 def sketch_width(b: RoomBlocking) -> float:
-    """Sketch width over frame width: blocking.sketch_width for this panel's camera and location view."""
-    return blocking.sketch_width(b.aspect, b.camera.hfov, b.view_aspect)
+    """Sketch width over frame width: the open gate's, else blocking.sketch_width for this camera and location view."""
+    return blocking.gate_width(b.aspect) if b.gate else blocking.sketch_width(b.aspect, b.camera.hfov, b.view_aspect)
 
 
 def sketch_spec(b: RoomBlocking, max_px: int = 1024) -> dict:
@@ -2992,7 +3112,7 @@ def sketch_spec(b: RoomBlocking, max_px: int = 1024) -> dict:
     scale = max_px / max(w, h)
     k = sketch_width(b)
     hfov = cam.hfov if k == 1 else math.degrees(2 * math.atan(math.tan(math.radians(cam.hfov) / 2) * k))
-    band = {'frame_width_px': max(1, round(w * scale))} if k > 1 else {}  # unwidened specs keep their cache keys
+    band = {'frame_width_px': max(1, round(w * scale))} if k > 1 and not b.gate else {}  # unwidened: same cache keys
     colors = palette(b.cast or b.poses)
     mannequins = [_mannequin(name, pose, b.poses, b.room_m, srgb_hex_to_linear(colors[name][1]))
                   for name, pose in b.poses.items() if name not in b.hidden] + _extras(b)

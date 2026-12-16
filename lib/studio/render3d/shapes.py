@@ -30,6 +30,7 @@ def _make_material(name, rgb):
     return tuple(rgb)
 
 
+TONES = ('base', 'dark', 'light', 'accent', 'glass')  # an object's materials (_build_objects)
 GLASS_OPACITY = 0.3  # window panes: the room beyond shows through (a panoramic window drew as a solid wall)
 
 
@@ -470,7 +471,72 @@ def _rake(obj, mats):
         _box(obj, 'landing', mats, 'light', 0, sy / 2 - landing / 2, 0, sx, landing, sz)
 
 
+RING_SEGMENTS = 48  # an oval ring's rows, each in this many turned pieces
+RING_AISLE_M = 1.2  # a gangway cut through a ring's rows
+
+
+def _cut(lo: float, hi: float, gaps: list[float]) -> list[tuple[float, float]]:
+    """[lo, hi] less RING_AISLE_M around each gap."""
+    out = [(lo, hi)]
+    for g in gaps:
+        out = [p for a, b in out for p in ((a, min(b, g - RING_AISLE_M / 2)), (max(a, g + RING_AISLE_M / 2), b))
+               if p[1] - p[0] > 0.05]
+    return out
+
+
+def ring_boxes(obj) -> list[tuple[str, str, tuple, tuple, float]]:
+    """(name, tone, centre, size, yaw) in the object's own metres of a ring's rows (`tiers`; `ring`: the opening's
+    shares, oval, aisle directions in facing degrees): per row a riser up to its step and a bench on its tread, from
+    the opening out. A rect ring's sides run parallel to the opening's; an oval's rows are RING_SEGMENTS turned pieces
+    each. The sketch draws them and the lens meets them: a lens over the arena floor strikes none."""
+    (rows, rise), (inner_x, inner_y, oval, aisles) = obj['tiers'], obj['ring']
+    sx, sy, sz = obj['size_m']
+    hx, hy, z0, seat_h = sx / 2, sy / 2, -sz / 2, 0.45
+    ix, iy = hx * inner_x, hy * inner_y
+    ways = [(math.sin(math.radians(a)), -math.cos(math.radians(a))) for a in aisles]
+    out = []
+
+    def row(i: int, key: str, centre: tuple, size: tuple, yaw: float = 0.0) -> None:  # size: along it, its tread
+        (cx, cy), (bx, by) = centre, size
+        if (step := i * rise) > 0:
+            out.append((f'riser-{i}-{key}', 'dark', (cx, cy, z0 + step / 2), (bx, by, step), yaw))
+        out.append((f'bench-{i}-{key}', 'base', (cx, cy, z0 + step + seat_h / 2), (bx * 0.98, by * 0.45, seat_h), yaw))
+
+    for i in range(rows):
+        (a0, b0), (a1, b1) = ((ix + k * (hx - ix) / rows, iy + k * (hy - iy) / rows) for k in (i, i + 1))
+        if not oval:
+            for s in (-1, 1):  # the entrance and far sides run the whole width, the left and right between them
+                along_x = [ux / abs(uy) * (b0 + b1) / 2 for ux, uy in ways if uy * s > 0]
+                for lo, hi in _cut(-a1, a1, along_x):
+                    row(i, f'y{s}-{lo:.1f}', ((lo + hi) / 2, s * (b0 + b1) / 2), (hi - lo, b1 - b0))
+                along_y = [uy / abs(ux) * (a0 + a1) / 2 for ux, uy in ways if ux * s > 0]
+                for lo, hi in _cut(-b0, b0, along_y):
+                    row(i, f'x{s}-{lo:.1f}', (s * (a0 + a1) / 2, (lo + hi) / 2), (hi - lo, a1 - a0), 90.0)
+            continue
+        for k in range(RING_SEGMENTS):
+            phi = 2 * math.pi * (k + 0.5) / RING_SEGMENTS
+            c, s_ = math.cos(phi), math.sin(phi)
+            near, far = (1 / math.hypot(c / ax, s_ / ay) for ax, ay in ((a0, b0), (a1, b1)))
+            mid = (near + far) / 2
+            if any(math.hypot(mid * c - ux * mid, mid * s_ - uy * mid) < RING_AISLE_M / 2 + mid * math.pi / RING_SEGMENTS
+                   for ux, uy in ways):
+                continue
+            row(i, f'{k}', (mid * c, mid * s_), (mid * 2 * math.pi / RING_SEGMENTS * 1.04, far - near),
+                math.degrees(phi) - 90)
+    return out
+
+
+def _ring_tiers(obj, mats):
+    for name, tone, (lx, ly, lz), (bx, by, bz), yaw in ring_boxes(obj):
+        verts, faces = _prism_geom(bx, by, bx, by, bz)
+        CREATED.setdefault(obj['id'], []).append(_link_mesh_object(
+            f"{obj['id']}-{name}", verts, faces, _local(obj['center_m'], obj['yaw_degrees'], lx, ly, lz), mats[tone],
+            obj['yaw_degrees'] + yaw))
+
+
 def _chair(obj, mats):
+    if obj.get('ring'):
+        return _ring_tiers(obj, mats)
     if obj.get('tiers'):
         return _tiered_seats(obj, mats)
     if obj.get('swivel'):
@@ -881,9 +947,14 @@ def _door(obj, mats):
         bx, by = start or (cx + u0 * ux + v0 * nx, cy + u0 * uy + v0 * ny)
         lo = {'id': obj['id'], 'center_m': (bx + wx * width / 2, by + wy * width / 2, cz),
               'yaw_degrees': math.degrees(math.atan2(wy, wx))}
-        _box(lo, f'{name}-panel', mats, 'base', 0, 0, leaf_z, width, leaf_d, leaf_h)
-        _frame_box(lo, f'{name}-molding', mats, 'light', 0, 0, leaf_z + leaf_h * 0.05, width * 0.64,
-                   leaf_d + 0.012, leaf_h * 0.7, max(0.018, width * 0.04), max(0.018, leaf_h * 0.02))
+        if obj.get('glazed'):  # a pane in a stile frame: who stands behind it shows through
+            stile = max(0.04, width * 0.08)
+            _frame_box(lo, f'{name}-stiles', mats, 'base', 0, 0, leaf_z, width, leaf_d, leaf_h, stile, stile)
+            _box(lo, f'{name}-pane', mats, 'glass', 0, 0, leaf_z, width - 2 * stile, leaf_d * 0.3, leaf_h - 2 * stile)
+        else:
+            _box(lo, f'{name}-panel', mats, 'base', 0, 0, leaf_z, width, leaf_d, leaf_h)
+            _frame_box(lo, f'{name}-molding', mats, 'light', 0, 0, leaf_z + leaf_h * 0.05, width * 0.64,
+                       leaf_d + 0.012, leaf_h * 0.7, max(0.018, width * 0.04), max(0.018, leaf_h * 0.02))
         lever_x = width / 2 - min(0.09, width * 0.2)
         _box(lo, f'{name}-lever', mats, 'accent', lever_x, 0, leaf_z - leaf_h * 0.04, min(0.11, width * 0.3),
              leaf_d + 0.05, 0.02)
@@ -1989,13 +2060,14 @@ def _expand_custom_ops(ops: list) -> list[dict]:
     return out
 
 
-def _custom_shape(obj, mats):
-    """Build a compound 3D silhouette from LLM-generated (metric `dims_m`) or hand-written ([0..1]) primitives."""
+def _custom_layout(obj) -> tuple[list, tuple] | None:
+    """(parsed primitives, (kx, ky, kz, kr, min_z) scale into the object's box) of its LLM-generated (metric `dims_m`)
+    or hand-written ([0..1]) custom_shape; None without operations."""
     sx, sy, sz = obj['size_m']
     cs = obj.get('custom_shape') or {}
     ops = _expand_custom_ops(cs.get('operations') or [])
     if not ops:
-        return _generic(obj, mats)
+        return None
 
     dims = cs.get('dims_m')
     has_dims = isinstance(dims, (list, tuple)) and len(dims) == 3 and min(float(v) for v in dims) > 0
@@ -2013,7 +2085,7 @@ def _custom_shape(obj, mats):
         kind = str(p.get('type') or p.get('op') or 'box').lower()
         axis = str(p.get('axis') or 'Z').upper()
         axis = axis if axis in ('X', 'Y', 'Z') else 'Z'
-        tone = p.get('tone') if p.get('tone') in mats else 'base'
+        tone = p.get('tone') if p.get('tone') in TONES else 'base'
         xr, yr, zr = float(p.get('x') or 0.0), float(p.get('y') or 0.0), float(p.get('z') or 0.0)
         if unit_mode:
             wu = float(p.get('w') if p.get('w') is not None else 1.0)
@@ -2062,19 +2134,47 @@ def _custom_shape(obj, mats):
         all_y += [ym - ey / 2, ym + ey / 2]
         all_z += [zm, zm + ez]
         parsed.append((kind, tone, axis, xm, ym, zm, wm, dm, hm, rm, rtm, wtm, dtm, sym, bm, ez,
-                       float(p.get('pitch') or 0.0), float(p.get('roll') or 0.0)))
+                       float(p.get('pitch') or 0.0), float(p.get('roll') or 0.0), ex, ey))
 
     span_x = max(rw, max(abs(v) for v in all_x) * 2, 1e-3)
     span_y = max(rd, max(abs(v) for v in all_y) * 2, 1e-3)
     min_z = min(0.0, min(all_z))
     span_z = max(rh, max(all_z) - min_z, 1e-3)
     kx, ky, kz = sx / span_x, sy / span_y, sz / span_z
-    kr = min(kx, ky)
+    return parsed, (kx, ky, kz, min(kx, ky), min_z)
 
-    for idx, (kind, tone, axis, xm, ym, zm, wm, dm, hm, rm, rtm, wtm, dtm, sym, bm, ez, pitch, roll) in enumerate(parsed):
-        lx, ly = xm * kx, ym * ky
-        z_bot = -sz / 2 + (zm - min_z) * kz
-        ez_s = max(0.012, ez * kz)
+
+def _placed(prim: tuple, scale: tuple, sz: float) -> tuple[float, float, float, float]:
+    """(x, y, bottom z, height) of a parsed primitive in its object's own metres."""
+    xm, ym, zm, ez = prim[3], prim[4], prim[5], prim[15]
+    kx, ky, kz, _, min_z = scale
+    return xm * kx, ym * ky, -sz / 2 + (zm - min_z) * kz, max(0.012, ez * kz)
+
+
+def custom_parts(obj) -> list[tuple[str, tuple, tuple]]:
+    """(tone, centre, size) of each custom_shape primitive's box in the object's own metres (origin its centre, yaw
+    unturned): the parts people and lenses meet, as the sketch draws them (a hollow fence, a booth's glass door)."""
+    if not (layout := _custom_layout(obj)):
+        return []
+    parsed, scale = layout
+    out = []
+    for prim in parsed:
+        lx, ly, z_bot, ez_s = _placed(prim, scale, obj['size_m'][2])
+        out.append((prim[1], (lx, ly, z_bot + ez_s / 2),
+                    (max(0.015, prim[18] * scale[0]), max(0.015, prim[19] * scale[1]), ez_s)))
+    return out
+
+
+def _custom_shape(obj, mats):
+    """Build a compound 3D silhouette from the object's custom_shape primitives (_custom_layout)."""
+    if not (layout := _custom_layout(obj)):
+        return _generic(obj, mats)
+    parsed, scale = layout
+    kx, ky, kz, kr, _ = scale
+    sz = obj['size_m'][2]
+    for idx, prim in enumerate(parsed):
+        kind, tone, axis, xm, ym, zm, wm, dm, hm, rm, rtm, wtm, dtm, sym, bm, ez, pitch, roll = prim[:18]
+        lx, ly, z_bot, ez_s = _placed(prim, scale, sz)
         lz = z_bot + ez_s / 2
         if kind == 'cyl':
             len_s = hm * (kx if axis == 'X' else ky if axis == 'Y' else kz)
@@ -2104,7 +2204,7 @@ def _build_objects(spec):
         category = obj['category']
         if category not in materials:
             rgb = obj['color']
-            materials[category] = {
+            materials[category] = {  # TONES
                 'base': _make_material(f'{category}-base', rgb),
                 'dark': _make_material(f'{category}-dark', _shade(rgb, 0.56)),
                 'light': _make_material(f'{category}-light', _shade(rgb, 1.32)),
@@ -2162,27 +2262,36 @@ ENTRANCE_DOOR_M = 0.3  # a door centred this close to the entrance wall stands i
 
 
 LENS_CLEAR_M = 0.5  # the camera's own space: its body and this much of its sight line hold no object
-_SUBJECT_GAP_M = 0.15  # the cleared line stops this short of the target: the table under a prop insert stays
+SUBJECT_GAP_M = 0.15  # the cleared line stops this short of the target: the table under a prop insert stays
 
 
 def blocks_lens(obj, position, target, pad=0.02):
     """True when the object stands in the camera's own space: around the lens or across the first LENS_CLEAR_M of its
     line to the target. The sketch drops it, as a crew strikes what the camera stands in (Doppelganger S3P4: a window
-    wall pressed to the far wall filled a close shot cut from behind that wall)."""
+    wall pressed to the far wall filled a close shot cut from behind that wall). A custom shape is met by its parts: a
+    lens inside a hollow fence's box or over a ring's arena (ring_boxes) stands in none of them."""
     d = [t - p for p, t in zip(position, target)]
     length = math.hypot(*d)
-    reach = min(LENS_CLEAR_M, max(0.0, length - _SUBJECT_GAP_M))
-    a = math.radians(obj['yaw_degrees'])
-    cos_a, sin_a = math.cos(a), math.sin(a)
+    reach = min(LENS_CLEAR_M, max(0.0, length - SUBJECT_GAP_M))
+    start = _unturned([p - c for p, c in zip(position, obj['center_m'])], obj['yaw_degrees'])
+    step = _unturned([c * reach / length for c in d], obj['yaw_degrees']) if length > 1e-9 else (0.0, 0.0, 0.0)
+    boxes = ([(centre, size, yaw) for _, _, centre, size, yaw in ring_boxes(obj)] if obj.get('ring') else
+             [(centre, size, 0.0) for _, centre, size in custom_parts(obj)]) or [((0.0, 0.0, 0.0), obj['size_m'], 0.0)]
+    return any(_segment_in_box(_unturned([s0 - c for s0, c in zip(start, centre)], yaw), _unturned(step, yaw), size, pad)
+               for centre, size, yaw in boxes)
 
-    def local(vx, vy, vz):
-        return vx * cos_a + vy * sin_a, -vx * sin_a + vy * cos_a, vz
 
-    start = local(*(p - c for p, c in zip(position, obj['center_m'])))
-    step = local(*(c * reach / length for c in d)) if length > 1e-9 else (0.0, 0.0, 0.0)
-    lo, hi = 0.0, 1.0  # slab test of the segment start → start + step against the padded box
-    for s0, ds, size in zip(start, step, obj['size_m']):
-        half = size / 2 + pad
+def _unturned(v, yaw_degrees: float) -> tuple[float, float, float]:
+    """A vector into the frame of a box turned yaw_degrees about z."""
+    a = math.radians(yaw_degrees)
+    return v[0] * math.cos(a) + v[1] * math.sin(a), -v[0] * math.sin(a) + v[1] * math.cos(a), v[2]
+
+
+def _segment_in_box(start, step, size, pad) -> bool:
+    """Slab test of the segment start → start + step against a box centred at the origin, grown by pad."""
+    lo, hi = 0.0, 1.0
+    for s0, ds, extent in zip(start, step, size):
+        half = extent / 2 + pad
         if abs(ds) < 1e-12:
             if abs(s0) > half:
                 return False
@@ -2222,6 +2331,7 @@ def _car_cylinder(name, center, radius, depth, axis, mat, pitch=0.0):
     return _link_mesh_object(name, verts, faces, center, mat)
 
 
+OPEN_DOOR_DEG = 65.0     # an open car door's swing on its front hinges (vehicle_geometry.outsiders)
 C_PILLAR_RAKE_M = 0.45   # a sedan's C-pillar reaches the roof this far forward of the rear wall
 C_PILLAR_DEPTH_M = 0.22  # its thickness across the slant
 C_PILLAR_INSET_M = 0.03  # its centre inside the cabin side
@@ -2238,9 +2348,30 @@ def _build_cabin(spec, mats):
     belt, roof, c = b['belt_z'], b['roof_z'], b['cushion_z']
 
     _car_box('floor', (0, (front + rear) / 2, -0.03), (2 * hw, front - rear, 0.06), mats['trim'])
+    b_pillar = -0.45
+    rear_door_end = (b['rear_y'] + b['third_y']) / 2 if b['third_y'] is not None else rear
+    opened = set(spec.get('open_doors', ()))  # 'rear right door': swung out on its front hinge (vehicle_geometry)
     for sign, side in ((-1, 'left'), (1, 'right')):
         x = sign * hw
-        _car_box(f'door-{side}', (x, (front + rear) / 2, belt / 2), (0.06, front - rear, belt), mats['shell'])
+        spans = [('front', front, b_pillar), ('rear', b_pillar, rear_door_end)] if b['rear_y'] is not None else [
+            ('front', front, rear)]
+        spans = [(row, hinge, end) for row, hinge, end in spans if f'{row} {side} door' in opened]
+        cut = [front, *(y for _, h, e in spans for y in (h, e)), rear]  # closed panels between the open doors
+        for i in range(0, len(cut), 2):
+            if cut[i] - cut[i + 1] > 0.02:
+                _car_box(f'door-{side}-{i}', (x, (cut[i] + cut[i + 1]) / 2, belt / 2), (0.06, cut[i] - cut[i + 1], belt),
+                         mats['shell'])
+        for row, hinge, end in spans:
+            a = math.radians(sign * OPEN_DOOR_DEG)
+            length = hinge - end
+            along = (math.sin(a), -math.cos(a))  # from the hinge toward the free edge, swung out
+            mid = lambda t: (x + along[0] * length * t, hinge + along[1] * length * t)  # noqa: E731
+            _car_box(f'door-{side}-{row}-open', (*mid(0.5), belt / 2), (0.06, length, belt), mats['shell'],
+                     yaw=math.degrees(a))
+            _car_box(f'door-{side}-{row}-rail', (*mid(0.5), roof - 0.04), (0.05, length, 0.05), mats['shell'],
+                     yaw=math.degrees(a))
+            _car_box(f'door-{side}-{row}-post', (*mid(0.97), (belt + roof) / 2), (0.05, 0.05, roof - belt),
+                     mats['shell'], yaw=math.degrees(a))
         _car_slanted(f'a-pillar-{side}', (front, belt), (ws_top, roof), x - sign * 0.03, 0.07, 0.09, mats['shell'])
         pillars = [-0.45] + ([(b['rear_y'] + b['third_y']) / 2] if b['third_y'] is not None else [])
         for i, y in enumerate(pillars):

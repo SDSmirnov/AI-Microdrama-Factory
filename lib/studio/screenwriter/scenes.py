@@ -65,6 +65,7 @@ def generate_scene_4pass(
     scene_id = scene_spec.get('scene_local_id', 1)
     logger.info(f"    🎬 4-pass generation: scene {scene_id}")
 
+    every_ref = character_info
     character_info = _scope_refs_to_scene(character_info, ' '.join(
         [*(scene_spec.get(k) or '' for k in ('location', 'initial_disposition', 'scene_instructions')),
          *ledger.scene_places(scene_spec)]))  # every place of the environment keeps its refs and anchors
@@ -89,6 +90,8 @@ def generate_scene_4pass(
     canonical_focus(p1, character_info)
     logger.info(f"      ✅ Pass 1 done ({len(p1.get('panels', []))} panel stubs)")
 
+    place_ids = ledger.anchor_ids(every_ref)
+
     def run_1a(correction=''):
         p1a = _pass1a_state(scene_spec, p1, prompts, config, llm, scene_cast, location_anchors,
                             episode_context=episode_context, prev_episode_exit=prev_episode_exit, correction=correction)
@@ -97,6 +100,9 @@ def generate_scene_4pass(
 
     p1a = _enforce_lint(run_1a(), run_1a, lambda r: unknown_ref_issues(r, character_info)
                          + panel_lint.state_issues(r, scene_id) + panel_lint.place_issues(r, scene_spec, scene_id)
+                         + panel_lint.scope_issues(r, p1, scene_spec, scene_id, place_ids, ledger.vehicle_names(every_ref),
+                                                   lambda name: cast.person(name, character_info))
+                         + panel_lint.call_issues(r, scene_id)
                          + panel_lint.agent_prop_issues(r, scene_id, lambda n: bool(
                              (info := character_info.get(cast.resolve(n, character_info) or ''))
                              and (info.get('type') == 'Vehicle' or cast.kind(info) == 'place'))),

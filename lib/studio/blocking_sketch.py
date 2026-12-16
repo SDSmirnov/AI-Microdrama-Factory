@@ -5,6 +5,7 @@ Sketches are cached in <ref_dir>/.blocking_sketches/ by spec hash and rendered t
 import dataclasses
 import functools
 import hashlib
+import io
 import json
 import logging
 import os
@@ -17,7 +18,7 @@ from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
 from lib.core.utils import safe_name
 from lib.studio import room_blocking, vehicle_geometry
-from lib.studio.blocking import is_aerial
+from lib.studio.blocking import gate_fits, is_aerial, parse_aspect, scale_of
 from lib.studio.render3d.factory import commit_sidecar, get_engine
 from lib.studio.render3d.shapes import car_scene, room_scenes
 from lib.studio.room_blocking import RoomBlocking
@@ -117,20 +118,57 @@ def frames_across(b) -> float:
     return room_blocking.sketch_width(b) if isinstance(b, RoomBlocking) else b.sketch_width
 
 
-def crop_mode() -> bool:
-    """AI_SKETCH_CROP=1 (A/B test): the render gets the sketch cropped to its frame band, not the whole widened
-    sketch: close shots rendered a step or more loose (Billionaire S1: CU and ECU drawn as MS), as if the model drew
-    the dimmed cabin around the frame too."""
-    return os.getenv('AI_SKETCH_CROP', '').strip() == '1'
+GATE_MODES = ('none', 'close', 'all')
+GATE_CLOSE = frozenset({'ECU', 'CU', 'MCU', 'MS'})  # room_blocking._TIGHT_SHORT_FOV: every lens fits the gate
+_GATE_MIN_PX = 720  # a crop narrower than a 720p frame is upscaled by the video model
 
 
-def frame_crop(img: Image.Image, across: float) -> Image.Image:
-    """The sketch's central frame band (`_mark_frame`), inside its black edge lines."""
-    if across <= 1:
-        return img
-    frame = round(img.width / across)
-    x0 = (img.width - frame) // 2
-    return img.crop((x0 + 2 * _EDGE_PX, 0, x0 + frame - 2 * _EDGE_PX, img.height))
+def gate_mode() -> str:
+    """AI_SKETCH_CROP (A/B): none, or open gate for close shots or for every panel whose gate lens fits
+    (`blocking.gate_fits`). A gated portrait panel renders at blocking.GATE_ASPECT and is cropped to its own aspect."""
+    mode = os.getenv('AI_SKETCH_CROP', '').strip().lower() or 'none'
+    if mode not in GATE_MODES:
+        _warn_mode(mode)
+        return 'none'
+    return mode
+
+
+@functools.cache
+def _warn_mode(mode: str) -> None:
+    logger.warning(f"  ⚠️  AI_SKETCH_CROP={mode!r} is not one of {', '.join(GATE_MODES)}: no open gate")
+
+
+def gated(panel: dict, aspect: str, b=None) -> bool:
+    """Whether this panel renders through the open gate: a portrait frame, the mode's scales, and a lens the gate
+    can widen (a panel without a blocking has none to check)."""
+    w, h = parse_aspect(aspect)
+    mode = gate_mode()
+    if h <= w or mode == 'none' or (mode == 'close' and scale_of(panel) not in GATE_CLOSE):
+        return False
+    return b is None or isinstance(b, Layer) or gate_fits((w, h), b.camera.hfov)
+
+
+def gate_crop(png: bytes, aspect: str) -> bytes:
+    """The centred strip of the frame's aspect at the image's full height; an image already no wider is kept."""
+    w, h = parse_aspect(aspect)
+    with Image.open(io.BytesIO(png)) as img:
+        width = round(img.height * w / h)
+        if width >= img.width:
+            logger.warning(f'    ⚠️  Open gate: the image came back {img.width}x{img.height}, no wider than {aspect}; '
+                           'kept uncropped')
+            return png
+        if width < _GATE_MIN_PX:
+            logger.warning(f'    ⚠️  Open gate crop is {width}x{img.height}, under {_GATE_MIN_PX} px wide')
+        x0 = (img.width - width) // 2
+        out = io.BytesIO()
+        img.crop((x0, 0, x0 + width, img.height)).save(out, format='PNG')
+    logger.info(f'    ✂️  Open gate: {img.width}x{img.height} → {width}x{img.height}')
+    return out.getvalue()
+
+
+def gate_path(panel_png: Path) -> Path:
+    """The uncropped open-gate image beside the panel it was cropped into."""
+    return panel_png.with_suffix('.gate.png')
 
 
 def label(b) -> str:

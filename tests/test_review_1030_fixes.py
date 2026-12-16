@@ -118,7 +118,7 @@ class ExtraPanelAspectTests(unittest.TestCase):
         llm.make_image.return_value = None
         with tempfile.TemporaryDirectory() as d, \
                 mock.patch.object(panels, '_build_ref_contents', return_value=([], [])), \
-                mock.patch.object(panels, '_panel_blocking_context', return_value=('', None)), \
+                mock.patch.object(panels, '_panel_blocking_context', return_value=('', None, False)), \
                 mock.patch.object(panels, '_build_panel_prompt', return_value='p') as build:
             try:
                 panels.render_extra_panel({}, {}, Path(d) / 'x.png', '16:9', mock.Mock(), llm, {}, {})
@@ -144,7 +144,7 @@ class RefineFallbackTests(unittest.TestCase):
                     mock.patch.object(editor, 'load_character_references',
                                       return_value=(['img'], ['B', 'A'], [])) as load, \
                     mock.patch('lib.studio.artist._panel_blocking_context',
-                               side_effect=lambda *a, with_sketch: ('BLOCK', sketch if with_sketch else None)), \
+                               side_effect=lambda *a, with_sketch: ('BLOCK', sketch if with_sketch else None, False)), \
                     mock.patch('lib.studio.artist._panel_image_size', return_value='1K'), \
                     mock.patch.object(editor, '_regenerate_t2i', return_value=None) as regen, \
                     self.assertRaises(RuntimeError):
@@ -166,7 +166,7 @@ class RefineFallbackTests(unittest.TestCase):
             llm.edit_image.return_value = None
             with mock.patch.object(editor, 'find_scene_panel', return_value={'scene': {'scene_id': 1}, 'panel': panel}), \
                     mock.patch.object(editor, 'load_character_references', return_value=(['img'], ['A'], [])), \
-                    mock.patch('lib.studio.artist._panel_blocking_context', return_value=('ROOM BLOCKING\n- Ann', None)), \
+                    mock.patch('lib.studio.artist._panel_blocking_context', return_value=('ROOM BLOCKING\n- Ann', None, False)), \
                     mock.patch('lib.studio.artist._panel_image_size', return_value='1K'), \
                     self.assertRaises(RuntimeError):
                 editor.refine_panel(1, 1, 'static', {}, {'image_generation': {}}, llm, project=project)

@@ -17,11 +17,13 @@ from lib.studio.render3d.shapes import blocks_lens, lens_blockers, room_scenes
 from lib.studio.artist import _ROOM_VIEWS, _VIEW_CAMERA, _view_aspect_ratio, _view_rig
 from lib.studio.artist.view_geometry import CLEAR_M, CUT_STATIONS, CUT_STRADDLE_M, rooftop_rig, view_camera, view_inset_m
 from lib.studio.artist.view_catalog import _OUTDOOR_VIEW_SUFFIXES, _STREET_VIEW_SUFFIXES, outdoor_views, rooftop
-from lib.studio.room_geometry import (CAMERA_HEIGHT_M, LEVEL_M, STEP_REACH_M, WALL_INSET_M, entrance_floor_m, flight_base_m,
+from lib.studio.room_geometry import (CAMERA_HEIGHT_M, LEVEL_M, STEP_REACH_M, WALL_INSET_M, cabin_at, glazed, entrance_floor_m, flight_base_m,
                                      flight_facing, on_level, rake_rail_m, raked_floor_m, rebased, resolve_room_height_m, room_eye_m,
                                      station_mass, stepped_by_rake, underfoot_m)
 from lib.studio.room_models import (
     tiers,
+    is_oval,
+    is_ring,
     CATEGORY_HEX,
     DEFAULT_FOOTPRINT_M,
     DEFAULT_HEIGHT_M,
@@ -414,11 +416,13 @@ def build_sketch_spec(anchor_points: dict, view_names: list[str], config: dict,
                 yaw, along_x = 0.0, wall in ('entrance', 'far')
                 door = {'inward': {'left': [1, 0], 'right': [-1, 0], 'entrance': [0, 1], 'far': [0, -1]}[wall],
                         'opens': door_opens(obj), 'leaf_state': obj.get('leaf_state') or '',
-                        **({'interior': True} if interior else {})}
+                        **({'interior': True} if interior else {}),
+                        **({'glazed': True} if glazed(obj, anchor_points, (width_m, depth_m)) else {})}
                 objects += [{'id': f'{oid}-partition-{i}', 'category': PARTITION, 'doorway': oid,
                              'color': srgb_hex_to_linear(CATEGORY_HEX[PARTITION]), 'center_m': c, 'size_m': size,
                              'yaw_degrees': 0.0, 'hinge_sign': 0}
-                            for i, (c, size) in enumerate(() if outdoor else partition_pieces(
+                            for i, (c, size) in enumerate(() if outdoor or cabin_at(center_x, center_y, anchor_points, (
+                                width_m, depth_m)) else partition_pieces(
                                 [center_x, center_y, center_z], [size_x, size_y, size_z], width_m, depth_m, room_h))]
                 if custom_shape and door['opens'] in ('', 'none'):
                     size_x, size_y = (size_x, size_y) if along_x else (size_y, size_x)
@@ -438,6 +442,9 @@ def build_sketch_spec(anchor_points: dict, view_names: list[str], config: dict,
                 **({'backless': True} if is_backless(obj) else {}),
                 **({'enclosed': True} if category == 'table' and is_enclosed_desk(obj) else {}),
                 **({'tiers': [rows, rise]} if rows else {}),
+                **({'ring': [obj['inner_x'], obj['inner_y'], is_oval(obj), [float(a) for a in aisles if isinstance(
+                    a, (int, float))] if isinstance(aisles := obj.get('aisles_deg'), list) else []]}
+                   if is_ring(obj) else {}),
             })
 
     objects += _rakes(anchor_points, (width_m, depth_m))

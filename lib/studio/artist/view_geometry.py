@@ -1,4 +1,5 @@
 """View geometry: room dimensions, aspect ratios, camera rigs, projection."""
+import logging
 import math
 import re
 
@@ -8,6 +9,8 @@ from lib.studio.artist.view_catalog import (
 from lib.studio.room_geometry import (
     CAMERA_HEIGHT_M, FALLBACK_ROOM_HEIGHT_M, WALL_INSET_M, roof_box_m, room_eye_m,
 )
+
+logger = logging.getLogger(__name__)
 
 
 def _parse_room_dims(visual_desc: str) -> tuple[float, float] | None:
@@ -189,7 +192,9 @@ def view_camera(view_suffix: str, anchor_points: dict | None = None) -> tuple[fl
     """(x, y, forward_x, forward_y) of a view's camera, normalized. Outdoors View-Primary stands at the anchors'
     station, where its truth image was shot; the other three stand a quarter into the place, looking across its
     middle, so each sees the place's middle and not only what lines the station (Amontillado: 5 of 12 street panels
-    stood out of their side view). A raised station's views all turn on its deck: off it they would hang in the air."""
+    stood out of their side view). A raised station's views all turn on its deck: off it they would hang in the air.
+    A view stands at its `custom_stations` entry when it has one (custom_station): set by hand, or for a derived
+    view by positions.active_stations."""
     if view_suffix in ROOFTOP_EDGE_VIEWS:
         return _edge_camera(view_suffix, anchor_points)
     cx, cy, fdx, fdy = _VIEW_CAMERA[view_suffix]
@@ -202,6 +207,8 @@ def view_camera(view_suffix: str, anchor_points: dict | None = None) -> tuple[fl
     if view_suffix not in _OUTDOOR_VIEW_SUFFIXES:
         return cx, cy, fdx, fdy
     anchors = anchor_points or {}
+    if custom := custom_station(view_suffix, anchors):
+        return custom
     station = anchors.get('station')
     if not (isinstance(station, (list, tuple)) and len(station) == 2
             and all(isinstance(v, (int, float)) and 0 <= v <= 1 for v in station)):
@@ -209,6 +216,56 @@ def view_camera(view_suffix: str, anchor_points: dict | None = None) -> tuple[fl
     if view_suffix == 'View-Primary' or (station and anchors.get('station_level_m')):
         return (*map(float, station or (cx, cy)), fdx, fdy)
     return (*_out_of_solids(cx, cy, fdx, fdy, anchors), fdx, fdy)
+
+
+STATION_SPAN = (-0.5, 1.5)  # a custom station may stand outside the place, as a facade is cut, but not far off
+_WARNED_STATIONS: set = set()
+
+
+def custom_station(view_suffix: str, anchors: dict) -> tuple[float, float, float, float] | None:
+    """anchors' custom_stations[view_suffix] as (x, y, fdx, fdy), its direction normalised; None when it has none,
+    or, warned once, a malformed one (x or y out of STATION_SPAN, no direction)."""
+    stations = anchors.get('custom_stations')
+    if (raw := stations.get(view_suffix) if isinstance(stations, dict) else None) is None:
+        return None
+    if (isinstance(raw, (list, tuple)) and len(raw) == 4
+            and all(isinstance(v, (int, float)) and math.isfinite(v) for v in raw)
+            and all(STATION_SPAN[0] <= v <= STATION_SPAN[1] for v in raw[:2]) and (n := math.hypot(*raw[2:])) > 1e-6):
+        return float(raw[0]), float(raw[1]), raw[2] / n, raw[3] / n
+    if (key := (view_suffix, repr(raw))) not in _WARNED_STATIONS:
+        _WARNED_STATIONS.add(key)
+        logger.warning(f"  ⚠️  custom_stations[{view_suffix}] = {raw!r} is not [x, y, fdx, fdy] within "
+                       f"{STATION_SPAN}: the default station is used")
+    return None
+
+
+ACTIVE_MARGIN_M = 1.5  # around the anchors a place's panels stand people at
+STATION_NEAR_M = 3.0  # no closer to the active area's middle
+STATION_MOVE_M = 1.0  # a station nearer than this to the default one is not worth a new camera
+
+
+def active_station(view_suffix: str, anchors: dict, area: tuple[float, float, float, float]
+                   ) -> tuple[float, float, float, float] | None:
+    """A derived outdoor view's station framing the active area (x0, y0, x1, y1 in metres; ACTIVE_MARGIN_M is added):
+    on the default camera's heading, its middle on the axis, as near as its width fits the view's lens (0.5 m more),
+    no nearer than STATION_NEAR_M and no farther than the default camera, held in the place, out of solids. None
+    when the default camera already frames it so (within STATION_MOVE_M) or the area is behind it."""
+    w, d = map(float, anchors['room_m'][:2])
+    cx, cy, fdx, fdy = view_camera(view_suffix, {k: v for k, v in anchors.items() if k != 'custom_stations'})
+    x0, y0, x1, y1 = area[0] - ACTIVE_MARGIN_M, area[1] - ACTIVE_MARGIN_M, area[2] + ACTIVE_MARGIN_M, area[3] + ACTIVE_MARGIN_M
+    mx, my = (x0 + x1) / 2, (y0 + y1) / 2
+    across = abs(fdy) * (x1 - x0) + abs(fdx) * (y1 - y0)  # the heading is one of the place's axes
+    depth = abs(fdx) * (x1 - x0) + abs(fdy) * (y1 - y0)
+    default = (mx - cx * w) * fdx + (my - cy * d) * fdy
+    fit = depth / 2 + across / 2 / math.tan(math.radians(_view_rig(view_suffix, (w, d))[0]) / 2) + 0.5
+    if default <= 0:
+        return None
+    back = min(max(fit, STATION_NEAR_M), default)
+    sx, sy = min(1.0, max(0.0, (mx - fdx * back) / w)), min(1.0, max(0.0, (my - fdy * back) / d))
+    sx, sy = _out_of_solids(sx, sy, fdx, fdy, anchors)
+    if math.hypot((sx - cx) * w, (sy - cy) * d) < STATION_MOVE_M:
+        return None
+    return round(sx, 3), round(sy, 3), fdx, fdy
 
 
 # Drawn open or low: a camera may stand among them. Anything else taller than the eye is a solid.

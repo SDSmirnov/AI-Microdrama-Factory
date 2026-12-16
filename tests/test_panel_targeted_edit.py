@@ -88,7 +88,7 @@ class RefinePanelTests(unittest.TestCase):
             with mock.patch.object(editor, 'find_scene_panel', return_value={'scene': {'scene_id': 1}, 'panel': panel}), \
                     mock.patch.object(editor, 'load_character_references',
                                       side_effect=lambda refs, _: (list(refs), list(refs), [])) as load, \
-                    mock.patch('lib.studio.artist._panel_blocking_context', return_value=('BLOCK', None)), \
+                    mock.patch('lib.studio.artist._panel_blocking_context', return_value=('BLOCK', None, False)), \
                     mock.patch('lib.studio.artist._panel_image_size', return_value='1K'), \
                     mock.patch.object(editor, '_regenerate_t2i', return_value=b'png') as regen:
                 action = editor.refine_panel(1, 1, 'static', {}, {'image_generation': {}}, llm, {'1_1': qa},

@@ -85,6 +85,7 @@ A rule that the render, critique and QA prompts must all agree on is one constan
 | `prompts.NO_LABEL_TEXT` | anchor ids never appear as lettering |
 | `room_geometry.FUNCTIONAL_LAYOUT` | nothing hides what is watched or bars what is opened; seats face what they are used with (vocabulary, its critique, `PLAN_RULES`; `room_plan._front_issues`) |
 | `room_geometry.SERVICE_COUNTER` | a counter served across stands out from the wall, a staff aisle and zone behind it (vocabulary, its critique, `PLAN_RULES`; `room_plan._service_issues`) |
+| `room_geometry.CABIN` | a booth, cubicle or lift car is one `custom_shape` object, its zone inside and its door on its face (vocabulary, its critique, `PLAN_RULES`; `room_plan._cabin_issues`) |
 | `prompts.AGENTS` | whatever acts on its own (a person, an animal, a robot) is a Character and an actor; a thing handled or used is an Object and a prop |
 | `prompts.MANNEQUIN_LEGEND` | the mannequin's face and hair cap mark direction only; its pose is neutral, and actions come from the text |
 | `prompts.POSTURE_CLASSES` | a posture is a base class (a runner is standing) |
@@ -94,9 +95,10 @@ A rule that the render, critique and QA prompts must all agree on is one constan
 | `prompts.SCENE_GROWS` | a scene is one place in one continuous time: more beats raise its panel_count; a new scene only at a cut of place or time (`episodes.fit_scenes`) |
 | `prompts.FULL_TEXT` | said after the chapter text: the plan covers it to its last line, which it quotes; a plan that stops short is asked for the rest (`plan_lint.uncovered`) |
 | `prompts.IMPLIED_PEOPLE` | an act done with an unnamed someone (buying, being served) shows them as a role-word extra; a public place in use has its staff |
+| `prompts.REMOTE_PARTY` | the far end of a call is in another place: shown only in a crosscut of both places, else heard only, as voiceover (episode plan, Pass 1A; `panel_lint.call_issues`) |
 | `prompts.SECRET_KEPT` | what a reveal shows on a body stays hidden in every earlier panel of its bearer, across episodes |
 | `prompts.CAR_SEATED` | car seat posture: body square, only the head turns |
-| `prompts.RAKED_SEATING` | rows rise ~0.5 m in a lecture theatre, entrance at the top, ceiling ~3 m over the top row (casting, vocabulary, `PLAN_RULES`; `room_geometry.resolve_room_height_m`) |
+| `prompts.RAKED_SEATING` | rows rise ~0.5 m in a lecture theatre, entrance at the top, ceiling ~3 m over the top row; stands round an arena are one ring block (facing −1, `inner_x`/`inner_y`) (casting, vocabulary, `PLAN_RULES`; `room_geometry.resolve_room_height_m`) |
 | `prompts.NEAR_SIDE` | beside someone states whose left or right; the near arm goes around the other's back (Pass 1A, `room_blocking.side_line`, `seating.hand_issues`) |
 | `prompts.REVEAL_REACTION` | a revelation is followed by the face that recognises it |
 | `prompts.MINOR_VIOLENCE` | a child struck is staged around the blow (threat, reaction, aftermath), never the blow landing nor a held wide shot |

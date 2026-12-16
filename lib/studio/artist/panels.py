@@ -1,4 +1,5 @@
 """Panel-by-panel rendering."""
+import dataclasses
 import json
 import logging
 import math
@@ -19,7 +20,7 @@ from lib.studio.artist.anchor_prompt import (
 )
 from lib.studio.artist.render_utils import _load_scenes, _ref_label, _run_render_tasks, known_refs
 from lib.studio.artist.view_catalog import _OUTDOOR_VIEWS, _ROOFTOP_VIEWS, _ROOM_VIEWS, _VEHICLE_VIEWS
-from lib.studio.blocking import ROOM_BLOCKING_TITLE, blocking_mode
+from lib.studio.blocking import GATE_ASPECT, ROOM_BLOCKING_TITLE, blocking_mode, gate_line, parse_aspect
 
 logger = logging.getLogger(__name__)
 
@@ -76,16 +77,14 @@ LAYER_LABEL = ('↑ IMAGE 3 — MANNEQUIN LAYER: only the coloured mannequins of
 
 
 def _panel_blocking_context(scene: dict, panel: dict, project: 'Project', aspect_ratio: str,
-                            with_sketch: bool = True) -> tuple[str, Image.Image | list | None]:
-    """(spatial prompt context, sketch): car blocking replaces the anchor block; room blocking joins it. The sketch is
-    the blocking sketch, or in the mannequin-layer test (blocking_sketch.layer_mode) the labelled image parts:
-    background view, blocking sketch, mannequin layer."""
+                            with_sketch: bool = True) -> tuple[str, Image.Image | list | None, bool]:
+    """(spatial prompt context, sketch, open gate): car blocking replaces the anchor block; room blocking joins it.
+    The sketch is the blocking sketch, or in the mannequin-layer test (blocking_sketch.layer_mode) the labelled image
+    parts: background view, blocking sketch, mannequin layer. A gated panel's sketch spans the gate render."""
     # room_blocking imports artist view math: a module-level import here would cycle through artist/__init__
     from lib.studio.blocking_sketch import (
         block_text,
-        crop_mode,
-        frame_crop,
-        frames_across,
+        gated,
         label,
         layer_mode,
         mannequin_layer,
@@ -98,8 +97,11 @@ def _panel_blocking_context(scene: dict, panel: dict, project: 'Project', aspect
     blocking = panel_blocking(panel, scene, project.character_info.get, aspect_ratio, project.character_images) if mode != 'off' else None
     anchors = '' if blocking and not isinstance(blocking, RoomBlocking) else _panel_anchor_context(panel, project)
     if blocking is None:
-        return '\n'.join(filter(None, [place_block(panel, scene, project.character_info.get), anchors])), None
-    sketch, band = None, True
+        return ('\n'.join(filter(None, [place_block(panel, scene, project.character_info.get), anchors])), None,
+                gated(panel, aspect_ratio))
+    if gate := gated(panel, aspect_ratio, blocking):
+        blocking = dataclasses.replace(blocking, gate=True)
+    sketch = None
     path = panel_sketch(blocking, project.ref_dir) if mode == 'sketch' and with_sketch else None
     if path:
         sketch = _copy(path)
@@ -114,12 +116,10 @@ def _panel_blocking_context(scene: dict, panel: dict, project: 'Project', aspect
                 sketch = [BACKGROUND_HEAD, _copy(png), _ref_label(view, info.get('type', 'Room'), info.get('visual_desc')
                                                                    or info.get('video_visual_desc', '')),
                           sketch, SKETCH_LABEL.replace('IMAGE 1', 'IMAGE 2'), _copy(layer), LAYER_LABEL]
-    if sketch is not None and not isinstance(sketch, list) and crop_mode() and (across := frames_across(blocking)) > 1:
-        sketch, band = frame_crop(sketch, across), False
-    logger.info(f"    🎭 Blocking: {label(blocking)}{' + sketch' if sketch else ''}"
+    logger.info(f"    🎭 Blocking: {label(blocking)}{' + sketch' if sketch else ''}{' (open gate)' if gate else ''}"
                 f"{' + background + mannequin layer' if isinstance(sketch, list) else ''}")
-    text = block_text(blocking, with_sketch=sketch is not None, image=2 if isinstance(sketch, list) else 1, band=band)
-    return '\n'.join(filter(None, [text, anchors])), sketch
+    text = block_text(blocking, with_sketch=sketch is not None, image=2 if isinstance(sketch, list) else 1)
+    return '\n'.join(filter(None, [text, anchors])), sketch, gate
 
 
 def _copy(path) -> Image.Image:
@@ -201,10 +201,13 @@ def _panel_anchor_context(panel: dict, project: 'Project') -> str:
     return _anchor_visibility_block(filtered, view_suffix, frozenset(camera_anchors), _panel_camera_xy(panel))
 
 
-def _build_panel_prompt(scene: dict, panel: dict, frame_type: str, prompts: dict, aspect_ratio: str = '9:16', anchor_context: str = '') -> str:
-    """Build a focused single-panel image generation prompt."""
+def _build_panel_prompt(scene: dict, panel: dict, frame_type: str, prompts: dict, aspect_ratio: str = '9:16',
+                        anchor_context: str = '', gate: bool = False) -> str:
+    """Build a focused single-panel image generation prompt; `gate`: rendered at GATE_ASPECT and cropped to
+    aspect_ratio (blocking_sketch.gated)."""
     style_prompt = prompts.get('style', '')
-    single_panel_spec = f"Render a SINGLE {aspect_ratio} {orientation(aspect_ratio)} image. One panel only — no grid."
+    image_ratio = GATE_ASPECT_RATIO if gate else aspect_ratio
+    single_panel_spec = f"Render a SINGLE {image_ratio} {orientation(image_ratio)} image. One panel only — no grid."
     imagery_prompt = prompts.get('imagery', '').replace('{grid_layout}', single_panel_spec)
     setting_context = prompts.get('setting', '')
 
@@ -249,14 +252,14 @@ CONSISTENCY RULE: Maintain IDENTICAL face, hair, clothing, and body proportions 
 NO CAPTIONS. NO TEXT OVERLAYS. NO WATERMARKS. NO TEARS. NO SPITTING.
 {NO_LABEL_TEXT}
 
-Generate a SINGLE {orientation(aspect_ratio)} image ({aspect_ratio}) for:
+Generate a SINGLE {orientation(image_ratio)} image ({image_ratio}) for:
 Panel {panel['panel_index']} — {frame_type.upper()} frame{tag_str}
 
 Actors: {actors_line}
 Visual: {visual}{disposition_line}{anchor_block}
 Camera / Lighting: {" | ".join(filter(None, [scene.get("camera_master", ""), scene.get("lighting_master", ""), panel.get("lights_and_camera", "")]))}
 
-{"**IMPORTANT: THIS IS VERTICAL PORTRAIT IMAGE, IT SHOULD BE VIEWED NORMALLY, WITHOUT ROTATION**" if is_portrait(aspect_ratio) else ""}
+{gate_line(parse_aspect(aspect_ratio)) if gate else "**IMPORTANT: THIS IS VERTICAL PORTRAIT IMAGE, IT SHOULD BE VIEWED NORMALLY, WITHOUT ROTATION**" if is_portrait(aspect_ratio) else ""}
 """
     if os.getenv(PANEL_PROMPT_ENV) == 'lean':
         return f"{core}\n{lean_preamble(preamble, bool(anchor_context))}"
@@ -312,6 +315,30 @@ def _dutch(img: Image.Image, deg: float) -> Image.Image:
     k = min(w / (w * c + h * s), h / (w * s + h * c))
     box = ((w - w * k) / 2, (h - h * k) / 2, (w + w * k) / 2, (h + h * k) / 2)
     return img.rotate(-deg, resample=Image.BICUBIC).crop(box).resize((w, h), Image.BICUBIC)
+
+
+GATE_ASPECT_RATIO = f'{GATE_ASPECT[0]}:{GATE_ASPECT[1]}'
+
+
+def make_panel_image(llm: BaseLLM, prompt: str, refs: list, aspect_ratio: str, image_size: str,
+                     gate: bool) -> tuple[bytes | None, bytes | None]:
+    """(panel PNG, the uncropped open-gate image or None): a gated panel renders at GATE_ASPECT and is cropped to
+    aspect_ratio (blocking_sketch.gate_crop)."""
+    from lib.studio.blocking_sketch import gate_crop
+    if not gate:
+        return llm.make_image(prompt, refs=refs, aspect_ratio=aspect_ratio, image_size=image_size), None
+    full = llm.make_image(prompt, refs=refs, aspect_ratio=GATE_ASPECT_RATIO, image_size=image_size)
+    return (gate_crop(full, aspect_ratio) if full else None), full
+
+
+def _save_panel(out_path: Path, img_bytes: bytes, full: bytes | None) -> None:
+    """The panel, and its open-gate image beside it; a stale one from an earlier gated render goes."""
+    from lib.studio.blocking_sketch import gate_path
+    atomic_write(out_path, img_bytes)
+    if full:
+        atomic_write(gate_path(out_path), full)
+    else:
+        gate_path(out_path).unlink(missing_ok=True)
 
 
 def _panel_image_size(config: dict) -> str:
@@ -385,15 +412,14 @@ def _render_single_panel(
             except Exception as e:
                 logger.warning(f"  ⚠️  Could not load cross-scene anchor: {e}")
 
-    anchor_context, sketch = _panel_blocking_context(scene, panel, project, aspect_ratio)
+    anchor_context, sketch, gate = _panel_blocking_context(scene, panel, project, aspect_ratio)
     refs = _with_sketch(refs, sketch)
-    prompt_text = _build_panel_prompt(scene, panel, frame_type, prompts, aspect_ratio, anchor_context)
+    prompt_text = _build_panel_prompt(scene, panel, frame_type, prompts, aspect_ratio, anchor_context, gate)
 
     try:
-        img_bytes = llm.make_image(prompt_text, refs=refs, aspect_ratio=aspect_ratio,
-                                    image_size=_panel_image_size(config))
+        img_bytes, full = make_panel_image(llm, prompt_text, refs, aspect_ratio, _panel_image_size(config), gate)
         if img_bytes:
-            atomic_write(out_path, img_bytes)
+            _save_panel(out_path, img_bytes, full)
             logger.info(f"    ✅ Saved {out_path}")
             return True
         logger.error(f"    ❌ Empty response for {out_path.name}")
@@ -470,15 +496,14 @@ def render_extra_panel(
     logger.info(f"  🎨 Rendering extra panel → {out_path} ...")
 
     refs, opened_imgs = _build_ref_contents(panel, project)
-    anchor_context, sketch = _panel_blocking_context(scene, panel, project, aspect_ratio)
+    anchor_context, sketch, gate = _panel_blocking_context(scene, panel, project, aspect_ratio)
     refs = _with_sketch(refs, sketch)
-    prompt_text = _build_panel_prompt(scene, panel, 'static', prompts, aspect_ratio, anchor_context=anchor_context)
+    prompt_text = _build_panel_prompt(scene, panel, 'static', prompts, aspect_ratio, anchor_context, gate)
 
     try:
-        img_bytes = llm.make_image(prompt_text, refs=refs, aspect_ratio=aspect_ratio,
-                                    image_size=_panel_image_size(config))
+        img_bytes, full = make_panel_image(llm, prompt_text, refs, aspect_ratio, _panel_image_size(config), gate)
         if img_bytes:
-            atomic_write(out_path, img_bytes)
+            _save_panel(out_path, img_bytes, full)
             logger.info(f"    ✅ Saved {out_path}")
         else:
             logger.error(f"    ❌ Empty image response for {out_path.name}")

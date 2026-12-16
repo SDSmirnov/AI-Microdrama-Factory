@@ -387,6 +387,18 @@ def is_spot(obj: dict) -> bool:
     return bool(words) and words[-1] in SPOT_WORDS
 
 
+# A cabin people stand in: a plain 'booth' stays restaurant seating, a 'phone booth' is no phone, a 'lift car' no car
+_CABIN_PHRASE = (r'(?:\b(?:(?:tele)?phone|ticket|toll|photo|voting|polling|sentry|guard|police|shower|changing|fitting)'
+                 r'(?: [a-z]+)? (?:booth|box|cabin|cubicle|stall)|\bkiosk|\bconfessional|\b(?:lift|elevator) car)')
+_CABIN = re.compile(_CABIN_PHRASE + r'(?: (?:row|bank|line|pair|block))? $')  # the head, a collective after it
+_OF_CABIN = re.compile(_CABIN_PHRASE + r'(?= )')  # before the head: 'phone-booth-door' is a door, not a phone
+
+
+def is_cabin(obj: dict) -> bool:
+    """A booth, cubicle, kiosk or lift car people stand in (room_geometry.CABIN): its custom_shape draws its walls."""
+    return any(_CABIN.search(t) for t in _texts(obj))
+
+
 _NAMED_ANYWHERE = 2  # shelving, then props: anywhere in the name ('pepper-strings-curtain' is strings, not a curtain)
 
 
@@ -396,7 +408,9 @@ def classify_object(obj: dict) -> str:
     explicit = obj.get('category')
     if isinstance(explicit, str) and explicit in ANCHOR_CATEGORIES:
         return explicit
-    for text in _texts(obj):
+    if is_cabin(obj):
+        return DEFAULT_CATEGORY
+    for text in (_OF_CABIN.sub('cabin', t) for t in _texts(obj)):
         # the head noun, the last keyword, names it ('light-leather-sofa' was a floor lamp, WWIMF); on a tie, the
         # earlier rule and its longer phrase ('light post' over 'post', 'ceiling light' over 'light')
         hits = [(text.rindex(f' {k} ') + len(k), -i, category) for i, (category, keywords) in enumerate(CATEGORY_RULES)
@@ -450,6 +464,25 @@ def tiers(obj: dict) -> tuple[int, float]:
     rise = obj.get('tier_rise_m')
     rise = float(rise) if isinstance(rise, (int, float)) and rise >= 0 else RAKE_RISE_M if _RAKED.search(text) else 0.0
     return rows, rise
+
+
+def is_ring(obj: dict) -> bool:
+    """Stands all around an arena or ring: rows (`tiers`) facing inward (facing_degrees_y unset or < 0) around an
+    opening `inner_x` x `inner_y`, shares of the block (room_geometry.ringed takes it from the arena floor)."""
+    deg = obj.get('facing_degrees_y')
+    return (bool(tiers(obj)[0]) and not (isinstance(deg, (int, float)) and deg >= 0)
+            and all(isinstance(v := obj.get(k), (int, float)) and 0 < v < 1 for k in ('inner_x', 'inner_y'))
+            and all(isinstance(v := obj.get(k), (int, float)) and v > 0 for k in ('width_x', 'depth_y')))
+
+
+_OVAL = re.compile(r'\b(?:round|circular|oval|elliptical|circus|amphitheat(?:er|re)|colosseum|bullring|big top)\b')
+
+
+def is_oval(obj: dict) -> bool:
+    """A ring's rows run around an ellipse: its ring_shape, else its words (a boxing ring is square)."""
+    if (shape := obj.get('ring_shape')) in ('rect', 'oval'):
+        return shape == 'oval'
+    return bool(_OVAL.search(' '.join(str(obj.get(k) or '') for k in ('label', 'notes', 'description')).lower()))
 
 
 BACKLESS_WORDS = ('stool', 'ottoman', 'pouf', 'pouffe', 'hassock', 'footstool')

@@ -15,13 +15,13 @@ from datetime import datetime, timezone
 from PIL import Image, ImageDraw, ImageFont
 
 from lib.core.utils import atomic_write, safe_name
-from lib.studio.render3d.shapes import HEADROOM_M
+from lib.studio.render3d.shapes import HEADROOM_M, custom_parts
 from lib.core.prompts import RAKED_SEATING
-from lib.studio.room_geometry import (AISLE_STEP_M, FRONT_CLEAR_M, FUNCTIONAL_LAYOUT, LEVEL_M, LEVEL_OPENING, LOW_M, SERVICE_COUNTER, STAFF_AISLE_M, STEP_REACH_M, door_sill_m, flight_facing, reaches, resolve_room_height_m,
+from lib.studio.room_geometry import (AISLE_STEP_M, CABIN, CABIN_FACE_M, CABIN_INSIDE_M, cabin_at, FRONT_CLEAR_M, FUNCTIONAL_LAYOUT, LEVEL_M, LEVEL_OPENING, LOW_M, SERVICE_COUNTER, STAFF_AISLE_M, STEP_REACH_M, door_sill_m, flight_facing, reaches, resolve_room_height_m,
                                      landmark_issues,
-                                     tier_of, underfoot_m, up_a_level)
+                                     raked_floor_m, ring_share, ringed, seats_in_rows, tier_of, underfoot_m, up_a_level)
 from lib.studio.room_models import (CATEGORY_HEX, DEFAULT_HEIGHT_M, FLOOR_STANDING, PARTITION, WALL_TOL_M, ZERO_FOOTPRINT, classify_object,
-                                   is_sloped, is_spot, tiers, walkable_floor_m)
+                                   is_cabin, is_ring, is_sloped, is_spot, tiers, walkable_floor_m)
 
 logger = logging.getLogger(__name__)
 
@@ -62,6 +62,7 @@ PLAN_RULES = (
     "or shift the less important one (a side table or lamp to an open corner or a flank) and say so in its notes.\n"
     f"- {FUNCTIONAL_LAYOUT} facing_degrees_y agrees with what the description says each object faces.\n"
     f"- {SERVICE_COUNTER}\n"
+    f"- {CABIN}\n"
     "- An entrance above the floor (the head of a stair shaft, a gallery door): set its z so its sill stands at that "
     "height, and let a flight or landing reach the sill. A flight's facing_degrees_y points to its foot, so a flight "
     "running down from the entrance faces away from it (180 when it runs toward the far wall). Spots on the steps "
@@ -93,7 +94,7 @@ def _level_issues(anchors: dict, w: float, d: float) -> list[str]:
     walks = [o for o in objects if walkable_floor_m(o) is not None]
     if (sill := door_sill_m(anchors)) > LEVEL_M:
         reach = [o for o in objects if reaches(o, sill)]
-        if not reach:
+        if not reach and abs(raked_floor_m(anchors, w / 2, 0.0) - sill) > STEP_REACH_M:  # nor the rows' top landing
             issues.append(f"the entrance's sill stands {sill:.1f} m above the floor and no stairs or landing reach it: "
                           "nobody can step in. Lower its z to the floor, or let a flight or landing reach the sill")
         for o in reach:
@@ -124,7 +125,8 @@ def _level_issues(anchors: dict, w: float, d: float) -> list[str]:
                       "and whatever stands on it; let the flight run to an opening at the ceiling")
     room_h, _ = resolve_room_height_m(anchors)
     for o in objects:
-        if (category := classify_object(o)) not in FLOOR_STANDING - _UNLIFTED or walkable_floor_m(o) is not None:
+        if ((category := classify_object(o)) not in FLOOR_STANDING - _UNLIFTED or walkable_floor_m(o) is not None
+                or tiers(o)[0]):  # rows stand on their own rake
             continue
         foot = _num(o.get('z')) * room_h - (_num(o.get('height_m')) or DEFAULT_HEIGHT_M[category]) / 2
         x, y = _num(o.get('x')) * w, _num(o.get('y')) * d
@@ -198,6 +200,23 @@ def _obstacles(spec: dict) -> list[dict]:
     return [o for o in spec['objects'] if o['category'] not in NOT_OBSTACLES
             and o['size_m'][2] >= 0.3 and o['center_m'][2] - o['size_m'][2] / 2 < 1.0
             and not (o['category'] == 'platform' and o['size_m'][2] > HEADROOM_M)]
+
+
+def _parted(obstacles: list[dict]) -> list[dict]:
+    """Fences drawn by a custom_shape as their parts (shapes.custom_parts) that stand in the way, as _obstacles does:
+    a fence round an arena is its walls, and the sand inside it is free floor."""
+    out = []
+    for o in obstacles:
+        if o['category'] != 'fence' or not (parts := custom_parts(o)):
+            out.append(o)
+            continue
+        a = math.radians(o.get('yaw_degrees') or 0)
+        (cx, cy, cz), turned = o['center_m'], round(abs(math.sin(a)))  # boxes stay on the room's axes
+        out += [{**o, 'center_m': [cx + lx * math.cos(a) - ly * math.sin(a), cy + lx * math.sin(a) + ly * math.cos(a),
+                                   cz + lz],
+                 'size_m': [sy, sx, sz] if turned else [sx, sy, sz], 'yaw_degrees': 0.0}
+                for _, (lx, ly, lz), (sx, sy, sz) in parts if cz + lz + sz / 2 >= 0.3 and cz + lz - sz / 2 < 1.0]
+    return out
 
 
 def _inside(obstacles: list[dict], x: float, y: float) -> str:
@@ -468,6 +487,20 @@ def _service_issues(anchors: dict, spec: dict, vocabulary: list[dict] | None) ->
     return issues
 
 
+HALL_DECK_SHARE, HALL_DECK_M = 0.5, 2.0  # a deck this much of the floor and this high is stands drawn as one slab
+
+
+def _slab_stands(anchors: dict) -> list[str]:
+    """A walkable platform over most of the room and well above its floor, not rows: stands drawn as one slab over
+    the arena (RAKED_SEATING)."""
+    return [f"{o.get('id')} is a {top:g} m platform over {share:.0%} of the floor: stands are a seating block with "
+            f"tiers (around an arena: facing_degrees_y -1, inner_x and inner_y the arena floor), a gallery a "
+            f"platform along the walls only"
+            for o in anchors.get('objects', []) if not o.get('tiers') and not is_sloped(o)
+            and (top := walkable_floor_m(o)) is not None and top > HALL_DECK_M
+            and (share := _num(o.get('width_x')) * _num(o.get('depth_y'))) > HALL_DECK_SHARE]
+
+
 def _aisle_seats(anchors: dict) -> list[str]:
     """A single seat beside a raked block (in its aisle) rather than in it: its sitter is drawn in the aisle."""
     room_m = anchors.get('room_m') or (1, 1)
@@ -485,9 +518,40 @@ def _aisle_seats(anchors: dict) -> list[str]:
     return issues
 
 
+_CABIN_STEM = re.compile(r'\b(booth|box|cabin|cubicle|stall|kiosk|confessional|car)(?:e?s)?\b')  # its noun
+
+
+def _cabin_issues(anchors: dict, spec: dict, w: float, d: float) -> list[str]:
+    """A cabin (CABIN) without drawn walls, too shallow to stand in, or with its own zone or door off it: the man
+    stood outside the booth he phoned from, and the close shot filmed him through its back panel (Shekley)."""
+    issues = []
+    drawn = {o['id']: o for o in spec['objects']}
+    for cabin in (o for o in anchors.get('objects', []) if is_cabin(o) and o.get('id') in drawn):
+        oid = cabin['id']
+        x0, y0, x1, y1 = _footprint(drawn[oid])
+        if not (cabin.get('custom_shape') or {}).get('operations'):
+            issues.append(f"{oid} is a cabin: draw its walls, roof and door with custom_shape operations")
+        if min(x1 - x0, y1 - y0) < CABIN_INSIDE_M:
+            issues.append(f"{oid} is {min(x1 - x0, y1 - y0):.2f} m deep: a person stands in at least "
+                          f"{CABIN_INSIDE_M:g} m each way")
+        if not (stem := _CABIN_STEM.search(oid.replace('-', ' '))):
+            continue
+        for item in [*anchors.get('objects', []), *anchors.get('zones', [])]:
+            iid = item.get('id') or ''
+            if iid == oid or not {stem[1], f'{stem[1]}s', f'{stem[1]}es'} & set(iid.split('-')):
+                continue
+            x, y = _num(item.get('x')) * w, _num(item.get('y')) * d
+            if not (x0 - CABIN_FACE_M <= x <= x1 + CABIN_FACE_M and y0 - CABIN_FACE_M <= y <= y1 + CABIN_FACE_M):
+                issues.append(f"{iid} stands at x={x:.2f} m, y={y:.2f} m, off {oid} (x {x0:.2f}–{x1:.2f} m, "
+                              f"y {y0:.2f}–{y1:.2f} m): put it inside the cabin or on its front face")
+    return issues
+
+
 def validate_plan(anchors: dict, spec: dict, vocabulary: list[dict] | None = None) -> list[str]:
     """Plain-language problems a renderer cannot fix: clashes, blocked spots, openings off walls, missing ids."""
     w, d, _ = spec['room_m']
+    seated = ringed(seats_in_rows(anchors))  # as the sketch reads them: blocks in rows are seats, rings open
+    rings = [o for o in seated.get('objects', []) if is_ring(o)]
     issues = []
     ids = {o.get('id') for o in anchors.get('objects', [])} | {z.get('id') for z in anchors.get('zones', [])}
     missing = [p['id'] for p in placeable(vocabulary) if p.get('id') and p['id'] not in ids]
@@ -500,6 +564,7 @@ def validate_plan(anchors: dict, spec: dict, vocabulary: list[dict] | None = Non
 
     category = {o['id']: o['category'] for o in spec['objects']}
     issues += _aisle_seats(anchors)
+    issues += _slab_stands(anchors)
 
     def sizeless(o: dict) -> bool:
         w_, d_, h_ = _num(o.get('width_x')), _num(o.get('depth_y')), _num(o.get('height_m'))
@@ -522,7 +587,7 @@ def validate_plan(anchors: dict, spec: dict, vocabulary: list[dict] | None = Non
     openings = [o for o in spec['objects'] if o['category'] in ('door', 'window')]
     in_partitions = {o['doorway'] for o in spec['objects'] if o['category'] == PARTITION}
     for o in openings:
-        if o['id'] in in_partitions:  # an interior doorway: the sketch builds the wall it stands in
+        if o['id'] in in_partitions or cabin_at(*o['center_m'][:2], anchors, (w, d)):  # in a wall the sketch builds
             continue
         wall, gap = _on_wall(*o['center_m'][:2], w, d)
         if gap > WALL_TOL_M:
@@ -548,16 +613,25 @@ def validate_plan(anchors: dict, spec: dict, vocabulary: list[dict] | None = Non
     issues += _bedside_issues(anchors, spec)
     issues += _front_issues(spec, vocabulary)
     issues += _service_issues(anchors, spec, vocabulary)
+    issues += _cabin_issues(anchors, spec, w, d)
 
-    obstacles = _obstacles(spec)
+    obstacles = _parted(_obstacles(spec))
+
+    def held(a: dict, b: dict) -> bool:  # a seat in a block in rows, or anything on a ring's arena floor
+        return any(r.get('tiers') and o['category'] in ('chair', 'bench', 'sofa') or any(
+            ring['id'] == r['id'] and ring_share(ring, *o['center_m'][:2], (w, d)) is None for ring in rings)
+            for r, o in ((a, b), (b, a)))
+
+    clashed = set()  # a fence's parts: one clash a pair
     for i, a in enumerate(obstacles):
         for b in obstacles[i + 1:]:
-            if _nests(a, b):
+            if a['id'] == b['id'] or (a['id'], b['id']) in clashed or _nests(a, b) or held(a, b):
                 continue
             ax0, ay0, ax1, ay1 = _footprint(a)
             bx0, by0, bx1, by1 = _footprint(b)
             ox, oy = min(ax1, bx1) - max(ax0, bx0), min(ay1, by1) - max(ay0, by0)
             if ox > OVERLAP_M and oy > OVERLAP_M:
+                clashed.add((a['id'], b['id']))
                 issues.append(f"{a['id']} and {b['id']} occupy the same floor: {ox:.2f} x {oy:.2f} m around "
                               f"x={(max(ax0, bx0) + ox / 2):.2f} m, y={(max(ay0, by0) + oy / 2):.2f} m")
 
@@ -567,12 +641,14 @@ def validate_plan(anchors: dict, spec: dict, vocabulary: list[dict] | None = Non
                 if _in_swing(_footprint(o), hinge, free, inward, width):
                     issues.append(f"{o['id']} stands in the swing of {door['id']} ({width:.2f} m leaf opening inward)")
 
-    issues += _level_issues(anchors, w, d)
+    issues += _level_issues(seated, w, d)
     entrances = [o for o in openings if o['category'] == 'door' and _on_wall(*o['center_m'][:2], w, d)[0] == 'entrance']
     if not entrances:
         issues.append("no door on the entrance wall (y=0): the camera of View-From-Entrance stands in it")
         return issues
     entrance = entrances[0]
+    entered = {o.get('id') for o in anchors.get('objects', []) if is_cabin(o)} | {o['id'] for o in rings}
+    obstacles = [o for o in obstacles if o['id'] not in entered]  # stood in (CABIN), walked down (a ring's gangways)
     cells = _reachable(obstacles, w, d, _inside_point(*entrance['center_m'][:2], w, d))
     if not cells:
         issues.append(f"the floor inside {entrance['id']} is blocked")
@@ -589,7 +665,8 @@ def validate_plan(anchors: dict, spec: dict, vocabulary: list[dict] | None = Non
     for t, x, y in zones:
         gap, a, b = _clearance(obstacles, w, d, x, y)
         if gap < AISLE_M:
-            issues.append(f"{t} has {gap:.2f} m of floor between {a} and {b}; a person needs {AISLE_M:g} m")
+            issues.append(f"{t} stands inside {a}: move it to the free floor beside it" if a == b else
+                          f"{t} has {gap:.2f} m of floor between {a} and {b}; a person needs {AISLE_M:g} m")
     if blocked:
         issues.append(f"no walkable path ({2 * BODY_M:.1f} m wide) from {entrance['id']} to: {', '.join(blocked)}")
     return issues

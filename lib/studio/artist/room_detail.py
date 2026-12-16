@@ -17,7 +17,7 @@ from lib.studio import vehicle_templates
 from lib.studio.archivist import complex_of, find_entity, load_bible, place_block, shared_design
 from lib.studio.artist.catalog import load_character_refs
 from lib.studio.artist.view_catalog import _ROOM_VIEWS
-from lib.studio.room_geometry import FUNCTIONAL_LAYOUT, SERVICE_COUNTER, view_rule
+from lib.studio.room_geometry import CABIN, FUNCTIONAL_LAYOUT, SERVICE_COUNTER, view_rule
 from lib.studio.room_models import _singular, classify_object, count_before
 
 logger = logging.getLogger(__name__)
@@ -173,6 +173,7 @@ def _build_vocabulary_prompt(base: str, text: str, views: dict, bible: str = '')
         f"- {RAKED_SEATING}\n"
         f"- {FUNCTIONAL_LAYOUT}\n"
         f"- {SERVICE_COUNTER}\n"
+        f"- {CABIN}\n"
         "- Separate distinct visual masses into their own `object` entries so 3D sketches draw them: wall art/posters "
         "  above a sofa, a TV/monitor on a credenza, and major floor stripes/rugs each get their own entry.\n"
         "- Baseline state only: NEVER add entries for future-state debris or damage (e.g. a dropped fuse, shattered "
@@ -250,7 +251,7 @@ def _build_vocabulary_critique_prompt(base: str, text: str, entrance_desc: str,
         "2. Contradictions: nothing may contradict the story or the base description "
         "(materials, which wall, who sits where, what is on a desk).\n"
         "3. Physics: entries must fit the room dimensions without overlapping, block no "
-        f"door, and face a direction the story allows. {FUNCTIONAL_LAYOUT} {SERVICE_COUNTER}\n"
+        f"door, and face a direction the story allows. {FUNCTIONAL_LAYOUT} {SERVICE_COUNTER} {CABIN}\n"
         "4. Duplicates: one id per physical object; no two ids for the same thing.\n"
         "5. Coverage: every prop or station the story uses in this room has an entry, and so does "
         "every STORY BIBLE feature (a later chapter uses it; it must exist from the first frame).\n"
