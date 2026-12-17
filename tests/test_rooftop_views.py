@@ -36,7 +36,7 @@ class NameTests(unittest.TestCase):
         self.assertFalse(rooftop('Carnival-Street') or rooftop('Roofing-Yard'))
         self.assertEqual([s for s, _ in outdoor_views('Sniper-Rooftop')], ['View-Primary', *EDGES])
         self.assertIn('aerial', outdoor_views('Sniper-Rooftop')[0][1])
-        self.assertEqual(len(outdoor_views('Carnival-Street')), 4)
+        self.assertEqual(len(outdoor_views('Carnival-Street')), 6)
         self.assertEqual(canonical_ref_name('Sniper-Rooftop-View-Left-Edge-In'), 'Sniper-Rooftop-View-Primary')
 
     def test_casting_plans_the_rooftop_views(self):

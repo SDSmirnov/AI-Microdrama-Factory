@@ -4,7 +4,7 @@ import math
 import re
 
 from lib.studio.artist.view_catalog import (
-    ROOFTOP_ALIKE, ROOFTOP_EDGE_VIEWS, _OUTDOOR_VIEW_SUFFIXES, _X_AXIS_VIEWS, _Y_AXIS_VIEWS, rooftop,
+    ROOFTOP_EDGE_VIEWS, VIEW_ALIKE, WIDE_VIEWS, _OUTDOOR_VIEW_SUFFIXES, _X_AXIS_VIEWS, _Y_AXIS_VIEWS, rooftop,
 )
 from lib.studio.room_geometry import (
     CAMERA_HEIGHT_M, FALLBACK_ROOM_HEIGHT_M, WALL_INSET_M, roof_box_m, room_eye_m,
@@ -218,6 +218,8 @@ def view_camera(view_suffix: str, anchor_points: dict | None = None) -> tuple[fl
         station = None
     if view_suffix == 'View-Primary' or (station and anchors.get('station_level_m')):
         return (*map(float, station or (cx, cy)), fdx, fdy)
+    if view_suffix in WIDE_VIEWS:
+        return wide_camera(view_suffix, anchors)
     return (*_out_of_solids(cx, cy, fdx, fdy, anchors), fdx, fdy)
 
 
@@ -309,6 +311,44 @@ def _out_of_solids(cx: float, cy: float, fdx: float, fdy: float, anchors: dict) 
     return cx, cy
 
 
+# Wide views (view_catalog.WIDE_VIEWS): on the curb of the side across from the one filmed, against its frontage,
+# WIDE_ALONG of the way in from the end behind the camera, turned WIDE_YAW_DEG off square to that side toward the far
+# end (a hero three-quarter angle), on a 24 mm lens: Ortho-Primary's 40 mm square to the facade framed one shopfront
+# of a 36 m street (Shekley S2). Off the place's edge, never in it: a wall camera's cut would strike the frontage
+# it looks along. Headings are unit vectors in metres, as the sketch reads every view's.
+WIDE_YAW_DEG, WIDE_ALONG, WIDE_HFOV = 35.0, 0.15, 74
+WIDE_KERB = 0.03  # off an edge with no facade, and the least: past the band a wall camera stands in (_is_wall_camera)
+
+
+def wide_camera(view_suffix: str, anchors: dict) -> tuple[float, float, float, float]:
+    """(x, y, forward_x, forward_y) of a wide view's camera, normalised: CLEAR_M off the street face of the facades
+    on its own side, else WIDE_KERB in from that edge, then out of any other solid."""
+    from lib.studio.room_models import is_facade
+    yaw = math.radians(WIDE_YAW_DEG)
+    sign = 1 if WIDE_VIEWS[view_suffix] == 'View-Ortho-Primary' else -1  # looking toward x=1 from the x=0 side
+    fdx, fdy = sign * math.cos(yaw), sign * math.sin(yaw)
+    y = WIDE_ALONG if sign > 0 else 1 - WIDE_ALONG
+    room = anchors.get('room_m')
+    clear = CLEAR_M / float(room[0]) if isinstance(room, (list, tuple)) and room and room[0] else 0.0
+    faces = []
+    for o in anchors.get('objects') or []:
+        try:
+            ox, oy, ow, od = (float(o.get(k) or 0) for k in ('x', 'y', 'width_x', 'depth_y'))
+        except (TypeError, ValueError):
+            continue
+        if is_facade(o) and abs(oy - y) <= od / 2 and (ox < 0.5) == (sign > 0):
+            faces.append(ox + sign * ow / 2)  # its street face
+    if sign > 0:
+        x = max(faces) + clear if faces else WIDE_KERB
+    else:
+        x = min(faces) - clear if faces else 1 - WIDE_KERB
+    x = min(1 - WIDE_KERB, max(WIDE_KERB, x))
+    return (*_out_of_solids(x, y, fdx, fdy, anchors), fdx, fdy)
+
+
+_VIEW_CAMERA.update({s: wide_camera(s, {}) for s in WIDE_VIEWS})
+
+
 def _is_wall_camera(cx: float, cy: float) -> bool:
     """True when a canonical view camera stands on a wall plane.
 
@@ -321,7 +361,7 @@ def _is_wall_camera(cx: float, cy: float) -> bool:
 
 def _project_image_x(obj_x: float, obj_y: float, view_suffix: str) -> float:
     """Return normalised image-x [0=image-left, 1=image-right] for an object at (obj_x, obj_y)."""
-    view_suffix = ROOFTOP_ALIKE.get(view_suffix, view_suffix)
+    view_suffix = VIEW_ALIKE.get(view_suffix, view_suffix)
     if view_suffix in ('View-To-Entrance', 'View-Center-To-Entrance', 'View-By-Entrance', 'View-Opposite'):
         return 1.0 - obj_x
     if view_suffix in ('View-From-Left-Wall', 'View-Center-To-Right', 'View-Ortho-Primary'):
@@ -348,6 +388,8 @@ _VIEW_POSITION_LABEL: dict[str, str] = {
     'View-Opposite':           'three quarters of the way along (y≈0.75), facing back (toward y=0)',
     'View-Ortho-Primary':      'on the left side at mid-depth, looking across toward x=1',
     'View-Ortho-Opposite':     'on the right side at mid-depth, looking across toward x=0',
+    'View-Primary-Ortho-Wide': 'on the left curb near the near end, looking across and down the place at the right side',
+    'View-Primary-Opposite-Ortho-Wide': 'on the right curb near the far end, looking across and back at the left side',
     **{s: ("just inside the roof's {e} edge, 3 m up, looking out over it" if way == 'Out' else "hovering outside the roof's {e} edge, 5 m up, looking onto the roof").format(e=e.lower())
        for s, (e, way, _) in ROOFTOP_EDGE_VIEWS.items()},
 }
@@ -368,6 +410,8 @@ _VIEW_FACING_WALL: dict[str, str] = {
     'View-Opposite':           'near end  (looking toward y=0)',
     'View-Ortho-Primary':      'right side  (looking toward x=1)',
     'View-Ortho-Opposite':     'left side  (looking toward x=0)',
+    'View-Primary-Ortho-Wide': 'right side at a three-quarter angle  (looking toward x=1 and the far end)',
+    'View-Primary-Opposite-Ortho-Wide': 'left side at a three-quarter angle  (looking toward x=0 and the near end)',
     **{s: ("beyond the roof's {e} edge  (looking out)" if way == 'Out' else 'the roof deck  (looking in across the {e} edge)').format(e=e.lower())
        for s, (e, way, _) in ROOFTOP_EDGE_VIEWS.items()},
 }
@@ -378,7 +422,7 @@ _VIEW_FACING_WALL: dict[str, str] = {
 # across it a 40 mm (48°) holds the facade square without wide-angle stretch.
 OUTDOOR_ASPECT = '16:9'
 _OUTDOOR_HFOV = {'View-Primary': 65, 'View-Opposite': 65, 'View-Ortho-Primary': 48, 'View-Ortho-Opposite': 48,
-                 **dict.fromkeys(ROOFTOP_EDGE_VIEWS, 65)}
+                 **dict.fromkeys(ROOFTOP_EDGE_VIEWS, 65), **dict.fromkeys(WIDE_VIEWS, WIDE_HFOV)}
 
 _VIEW_HFOV: dict[str, int] = {
     'View-From-Entrance':      90,

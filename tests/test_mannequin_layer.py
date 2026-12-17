@@ -1,5 +1,5 @@
 """Mannequin layer (AI_MANNEQUIN_LAYER=1): a panel renders from IMAGE 1 the location view, IMAGE 2 the blocking sketch,
-IMAGE 3 the panel's mannequins alone on a transparent ground, drawn from the location view's own camera."""
+IMAGE 3 the panel's mannequins over a light grey copy of the view, drawn from the location view's own camera."""
 import os
 import sys
 import tempfile
@@ -87,6 +87,21 @@ class LayerImageTest(unittest.TestCase):
             self.assertEqual(alpha.getpixel((0, 0)), 0)
 
 
+class OnViewTest(unittest.TestCase):
+    def test_mannequins_in_colour_over_a_light_grey_view(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            view, layer = Path(tmp) / 'view.png', Path(tmp) / 'layer.png'
+            Image.new('RGB', (8, 4), (0, 0, 0)).save(view)
+            shape = Image.new('RGBA', (4, 2), (0, 0, 0, 0))
+            shape.putpixel((0, 0), (255, 0, 0, 255))
+            shape.save(layer)
+            out = blocking_sketch.on_view(view, layer)
+        self.assertEqual(out.size, (8, 4))  # the layer is scaled onto the view, not the view onto the layer
+        grey = 255 - round(255 * blocking_sketch.LAYER_GROUND_KEEP)
+        self.assertEqual(out.getpixel((7, 3)), (grey, grey, grey))  # black view: light grey, no colour
+        self.assertEqual(out.getpixel((0, 0)), (255, 0, 0))
+
+
 class PromptTest(unittest.TestCase):
     def test_the_sketch_is_image_2_after_the_background(self):
         self.assertIn('IMAGE 1 is a 3D blocking sketch', blocking_block(_blocking(), True))
@@ -116,6 +131,7 @@ class PromptTest(unittest.TestCase):
         self.assertEqual(refs[-3:], ['# library', face, 'FACE'])           # the view's own copy left the refs
         self.assertIn('IMAGE 2 is a 3D blocking sketch', text)
         self.assertIn(panels.LAYER_LABEL, refs)
+        self.assertEqual(refs[refs.index(panels.LAYER_LABEL) + 1], panels.LAYER_STEPS)  # place first, then frame
 
     def test_flag_off_keeps_the_single_sketch(self):
         sketch = Image.new('RGB', (2, 2))

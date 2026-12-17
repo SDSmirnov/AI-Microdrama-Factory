@@ -23,7 +23,7 @@ from lib.studio.blocking import blocking_mode
 from lib.studio.blocking_sketch import block_text, panel_blocking, panel_sketch
 from lib.studio.vehicle_geometry import seat_truth
 from lib.studio.room_blocking import RoomBlocking
-from lib.studio.artist.view_catalog import ROOFTOP_ALIKE, ROOFTOP_EDGE_VIEWS, _TURN
+from lib.studio.artist.view_catalog import ROOFTOP_EDGE_VIEWS, VIEW_ALIKE, WIDE_VIEWS, _TURN
 
 logger = logging.getLogger(__name__)
 
@@ -64,7 +64,8 @@ _DERIVED_VIEW_SUFFIXES = tuple(_VIEW_TRUTH_SOURCES)
 # Outdoor views: View-Primary at the station, the only truth image; the others look across the place's middle.
 OUTDOOR_TRUTH = 'View-Primary'
 _OUTDOOR_TRUTH_SOURCES: dict[str, list[str]] = {
-    s: [OUTDOOR_TRUTH] for s in ('View-Opposite', 'View-Ortho-Primary', 'View-Ortho-Opposite', *ROOFTOP_EDGE_VIEWS)
+    s: [OUTDOOR_TRUTH] for s in ('View-Opposite', 'View-Ortho-Primary', 'View-Ortho-Opposite', *WIDE_VIEWS,
+                                 *ROOFTOP_EDGE_VIEWS)
 }
 
 # Spatial re-mapping rules per view — injected into the QA prompt so the LLM
@@ -138,6 +139,18 @@ _VIEW_SPATIAL_RULES: dict[str, str] = {
         "Camera on the image-right side at mid-depth, turned 90° LEFT of View-Primary: what lined View-Primary's "
         "image-left side (e.g. the far side of the street) is straight ahead, seen head-on across the place; "
         "View-Primary's distance runs off to the image-RIGHT."
+    ),
+    'View-Primary-Ortho-Wide': (
+        "Camera on the curb of View-Primary's image-left side, near its camera, turned about 55° right of it on a "
+        "24 mm lens: what lined View-Primary's image-right side runs across the frame at a three-quarter angle, its "
+        "stretch nearest the camera large at the image-right, receding to the image-LEFT into View-Primary's "
+        "distance; a long run of that side, its landmarks in View-Primary's order."
+    ),
+    'View-Primary-Opposite-Ortho-Wide': (
+        "Camera on the curb of View-Primary's image-right side, three quarters along, turned about 125° left of it "
+        "on a 24 mm lens: what lined View-Primary's image-left side runs across the frame at a three-quarter angle, "
+        "its stretch nearest the camera large at the image-right, receding to the image-LEFT back toward the "
+        "View-Primary camera; a long run of that side, its landmarks in View-Primary's order."
     ),
     **{s: (f"Camera just inside the roof's {e.lower()} edge, 3 m above the deck, looking out over it and down: "
            "that edge's parapet or rim crosses the lower frame, what lies beyond and below it fills the rest (the "
@@ -691,7 +704,7 @@ def analyze_panel(
         'View-Ortho-Primary':      'toward the x=1 side (camera on the x=0 side, 90° right of primary)',
         'View-Ortho-Opposite':     'toward the x=0 side (camera on the x=1 side, 90° left of primary)',
     }
-    _VIEW_TO_CAMERA_DIR.update({s: _VIEW_TO_CAMERA_DIR[a] for s, a in ROOFTOP_ALIKE.items()})
+    _VIEW_TO_CAMERA_DIR.update({s: _VIEW_TO_CAMERA_DIR[a] for s, a in VIEW_ALIKE.items()})
     camera_direction = ''
     for loc_ref in panel_meta.get('location_references', []):
         for suffix, direction in _VIEW_TO_CAMERA_DIR.items():

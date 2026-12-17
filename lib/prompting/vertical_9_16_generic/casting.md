@@ -173,8 +173,8 @@ KEY LANDMARKS: café entrance (RIGHT), newsstand (LEFT), traffic light (AHEAD), 
 ```
 This format MUST be used for every Outdoor ref so that per-view renders and anchor generation know exactly what is visible from each heading.
 
-- For every outdoor location generate FOUR SEPARATE ref entries (four distinct names, four distinct JSON objects),
-  all empty (no people), single image each; entries 2–4 set `style_reference` to `{Outdoor-Name}-View-Primary`:
+- For every outdoor location generate SIX SEPARATE ref entries (six distinct names, six distinct JSON objects),
+  all empty (no people), single image each; entries 2–6 set `style_reference` to `{Outdoor-Name}-View-Primary`:
   1. `{Outdoor-Name}-View-Primary` — from the station, facing AHEAD (the PRIMARY DIRECTION).
   2. `{Outdoor-Name}-View-Opposite` — from three quarters of the way AHEAD, looking BACK across the middle toward the
      station and what lies BEHIND it. CRITICAL: left and right are SWAPPED — what was on the LEFT in View-Primary is on
@@ -183,7 +183,12 @@ This format MUST be used for every Outdoor ref so that per-view renders and anch
      straight ahead, head-on; View-Primary's distance runs off to the image-LEFT.
   4. `{Outdoor-Name}-View-Ortho-Opposite` — from the RIGHT side at mid-depth, looking across at the LEFT side: it is
      straight ahead, head-on; View-Primary's distance runs off to the image-RIGHT.
-  A raised station (balcony, bridge deck, cliff edge) is the exception: all four views turn in place on it.
+  5. `{Outdoor-Name}-View-Primary-Ortho-Wide` — from the curb of the LEFT side near the station, a wide 24 mm
+     three-quarter angle across at the RIGHT side: a long run of it recedes from the image-right to the image-LEFT.
+  6. `{Outdoor-Name}-View-Primary-Opposite-Ortho-Wide` — from the curb of the RIGHT side three quarters along, a wide
+     24 mm three-quarter angle back across at the LEFT side: a long run of it recedes from the image-right to the
+     image-LEFT.
+  A raised station (balcony, bridge deck, cliff edge) is the exception: all six views turn in place on it.
 - A ROOFTOP (an Outdoor location named for a roof) is filmed from above and from its edges instead, NINE entries, 2–9
   with `style_reference` `{Outdoor-Name}-View-Primary`; the visual_desc keeps the station format (the station a
   quarter in from the roof's REAR edge, AHEAD toward its FRONT edge), and states the roof deck's own size in metres:

@@ -33,8 +33,9 @@ def panel_blocking(panel: dict, scene: dict | None, lookup, aspect: str = '9:16'
     """Car blocking for vehicle interiors, else room/outdoor blocking from anchors, else None.
     A wide shot from above gets no room blocking: its eye-level sketch would override the text's camera.
     `images` (ref name → PNG) widens a sketch to its room, outdoor or car-interior view's proportions."""
-    b = (vehicle_geometry.panel_blocking(panel, scene, lookup, aspect)
-         or (None if is_aerial(panel) else room_blocking.panel_blocking(panel, scene, lookup, aspect)))
+    b = vehicle_geometry.panel_blocking(panel, scene, lookup, aspect)
+    b = (room_blocking.with_street(b, panel, scene, lookup) if b
+         else None if is_aerial(panel) else room_blocking.panel_blocking(panel, scene, lookup, aspect))
     view = f'{b.location}-{b.suffix}' if isinstance(b, RoomBlocking) else b.view if b else None
     stored = (panel.get('location_references') or [None])[0]
     if isinstance(b, RoomBlocking) and stored and stored != view:
@@ -93,6 +94,18 @@ def _layer(staged: Path, bare: Path) -> None:
     out = Image.composite(full, Image.new('RGB', full.size), mask)
     out.putalpha(mask)
     out.save(staged)
+
+
+LAYER_GROUND_KEEP = 0.35  # of the view's grey contrast under the layer: light enough that the mannequins stand out
+
+
+def on_view(view_png, layer_png) -> Image.Image:
+    """The mannequin layer laid over a light greyscale copy of the location view it was drawn for: the people stand
+    where the view's own floor and furniture are, and only the mannequins carry colour."""
+    with Image.open(view_png) as v, Image.open(layer_png) as m:
+        ground = v.convert('L').point(lambda g: 255 - round((255 - g) * LAYER_GROUND_KEEP)).convert('RGBA')
+        layer = m.convert('RGBA').resize(ground.size, Image.Resampling.BILINEAR)
+    return Image.alpha_composite(ground, layer).convert('RGB')
 
 
 def mannequin_layer(b, ref_dir: Path, blender_cmd: str = 'blender') -> Path | None:

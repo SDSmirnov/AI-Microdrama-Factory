@@ -192,7 +192,7 @@ NEVER create a single monolithic entry with type=Room, type=Vehicle, or type=Out
 A bare "Room-Name" entry with type=Room is WRONG — always use ALL {len(_ROOM_VIEWS)} room views:
   {_ROOM_VIEW_NAMES}.
 A bare "Vehicle-Name" entry with type=Vehicle is WRONG — always use "{{Vehicle-Name}}-Exterior", "{{Vehicle-Name}}-Interior-From-Entrance", "{{Vehicle-Name}}-Interior-To-Entrance".
-A bare "Outdoor-Name" entry with type=Outdoor is WRONG — always use the four station views "{{Outdoor-Name}}-View-Primary", "-View-Opposite", "-View-Ortho-Primary", "-View-Ortho-Opposite".
+A bare "Outdoor-Name" entry with type=Outdoor is WRONG — always use the six station views "{{Outdoor-Name}}-View-Primary", "-View-Opposite", "-View-Ortho-Primary", "-View-Ortho-Opposite", "-View-Primary-Ortho-Wide", "-View-Primary-Opposite-Ortho-Wide".
 visual_desc for each view entry must describe ONE camera angle only — no TOP/BOTTOM panels, no multi-panel layouts.
 DOORS (Room, Vehicle, Outdoor): {DOOR_HANDEDNESS}
 

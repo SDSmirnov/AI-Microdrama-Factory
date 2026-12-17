@@ -81,6 +81,13 @@ class IssueTests(unittest.TestCase):
         self.assertEqual([], landmark_issues(field))
         self.assertEqual([], landmark_issues({'objects': []}))  # no box: nothing to measure
 
+    def test_footprints_in_metres_are_one_unit_issue_not_kilometre_rows(self):
+        arena = json.loads(json.dumps(GOOD))
+        arena['objects'][0].update(width_x=10, depth_y=50)  # the Gladiatorials stands, 50 m read as 50 boxes
+        self.assertEqual([f"width_x and depth_y are fractions of room_m ({arena['room_m'][0]:g} x "
+                          f"{arena['room_m'][1]:g} m), not metres: rescale {arena['objects'][0]['id']} and every "
+                          "other footprint given in metres"], landmark_issues(arena))
+
 
 class BlockTests(unittest.TestCase):
 

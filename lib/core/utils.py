@@ -32,6 +32,8 @@ VIEW_CANONICAL = {
     'View-Opposite':           'View-Primary',
     'View-Ortho-Primary':      'View-Primary',
     'View-Ortho-Opposite':     'View-Primary',
+    'View-Primary-Ortho-Wide': 'View-Primary',
+    'View-Primary-Opposite-Ortho-Wide': 'View-Primary',
     'Interior-To-Entrance':    'Interior-From-Entrance',
 }
 # A rooftop's edges by outward heading (+y the edge its station looks at), each with a view from inside it looking

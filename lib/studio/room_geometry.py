@@ -61,6 +61,9 @@ BEHIND_CAMERA = {
     'View-Opposite': 'the far end the description places AHEAD, beyond three quarters of the way',
     'View-Ortho-Primary': 'the LEFT side the camera stands on: its facade and edge',
     'View-Ortho-Opposite': 'the RIGHT side the camera stands on: its facade and edge',
+    # Wide views (view_catalog.WIDE_VIEWS): from one side's curb, a three-quarter angle across at the other.
+    'View-Primary-Ortho-Wide': 'the LEFT side the camera stands on, and the near end behind it',
+    'View-Primary-Opposite-Ortho-Wide': 'the RIGHT side the camera stands on, and the far end behind it',
     # Rooftop edges (view_catalog.ROOFTOP_EDGE_VIEWS): inside one, looking out; outside one, looking onto the roof.
     **{f'View-{e}-Edge-Out': f"the rest of the roof behind the camera and its {o.lower()} edge" for e, o in (
         ('Front', 'Rear'), ('Rear', 'Front'), ('Left', 'Right'), ('Right', 'Left'))},
@@ -265,6 +268,10 @@ def landmark_issues(anchors: dict) -> list[str]:
     if not anchors.get('room_m'):
         return []  # no box to measure in: the anchor reading failed elsewhere
     w, d = (float(v) for v in anchors['room_m'])
+    if metric := [o['id'] for o in anchors.get('objects', []) if o.get('id')
+                  and max(float(o.get('width_x') or 0), float(o.get('depth_y') or 0)) > 1]:
+        return [f"width_x and depth_y are fractions of room_m ({w:g} x {d:g} m), not metres: rescale "
+                f"{', '.join(metric)} and every other footprint given in metres"]  # nothing else measures right
     marks, issues = landmarks(anchors), []
     if unsized := [o['id'] for o in anchors.get('objects', []) if o.get('id') and not o.get('height_m')
                    and float(o.get('depth_y') or 0) * d <= LANDMARK_GAP_M and classify_object(o) not in _UNMARKING]:

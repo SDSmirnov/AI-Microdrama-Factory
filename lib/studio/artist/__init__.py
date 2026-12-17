@@ -15,6 +15,8 @@ from lib.studio.artist.view_catalog import (
     ROOFTOP_EDGE_VIEWS,
     _HEADING_VIEW,
     ROOFTOP_ALIKE,
+    VIEW_ALIKE,
+    WIDE_VIEWS,
     _TURN,
     _STREET_VIEW_SUFFIXES,
     _ROOFTOP_VIEWS,
@@ -63,6 +65,11 @@ from lib.studio.artist.view_geometry import (
     _roof,
     _edge_camera,
     rooftop_rig,
+    WIDE_YAW_DEG,
+    WIDE_ALONG,
+    WIDE_HFOV,
+    WIDE_KERB,
+    wide_camera,
 )
 from lib.studio.artist.anchor_prompt import (
     _anchor_id,

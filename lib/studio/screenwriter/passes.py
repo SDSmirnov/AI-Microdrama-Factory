@@ -14,7 +14,7 @@ from lib.core.schemas import (
 )
 from lib.llm.base import BaseLLM
 from lib.core.utils import rooftop
-from lib.studio.artist.view_catalog import ROOFTOP_ALIKE, ROOFTOP_EDGE_VIEWS
+from lib.studio.artist.view_catalog import ROOFTOP_EDGE_VIEWS, VIEW_ALIKE, WIDE_VIEWS
 from lib.studio.ledger import environment_kind, scene_places, stairwell, terrain
 from lib.studio.blocking_sketch import block_text, panel_blocking
 from lib.studio.room_blocking import RoomBlocking, repoint_camera, subject, world_disposition
@@ -214,11 +214,11 @@ _COUNTERPART_VIEWS = {
     '-View-Center-To-Far': ('-View-Center-To-Entrance', '-View-Center-To-Left', '-View-Center-To-Right'),
     '-View-By-Far-Wall': ('-View-By-Entrance',),
     '-View-Primary': ('-View-Opposite', '-View-Ortho-Primary', '-View-Ortho-Opposite',
-                      *(f'-{s}' for s in ROOFTOP_EDGE_VIEWS)),
+                      *(f'-{s}' for s in (*WIDE_VIEWS, *ROOFTOP_EDGE_VIEWS))),
     '-Interior-From-Entrance': ('-Interior-To-Entrance',),
 }
 _OPTIONAL_VIEWS = ('-View-Ortho-Primary', '-View-Ortho-Opposite', '-View-Center-To-Left', '-View-Center-To-Right',
-                   *(f'-{s}' for s in ROOFTOP_EDGE_VIEWS))  # rooms cast before them lack them
+                   *(f'-{s}' for s in (*WIDE_VIEWS, *ROOFTOP_EDGE_VIEWS)))  # places cast before them lack them
 
 
 def _counterpart_slugs(location_keys, available) -> list[str]:
@@ -376,8 +376,8 @@ def _turn_views(scene_spec: dict, p1_scene: dict, p1a_result: dict | None, p1b_r
         panel = {**skeleton, **by_index[0].get(idx, {}), **p1b}
         b = panel_blocking(panel, scene_spec, character_info.get, aspect)
         if not isinstance(b, RoomBlocking):
-            if b:  # a vehicle seat camera
-                p1b['location_references'] = [b.view]
+            if b:  # a vehicle seat camera, and the street its windows show
+                p1b['location_references'] = [b.view, *([b.street.view] if b.street else [])]
             continue
         p1b['visual_disposition'] = world_disposition(b, panel.get('state', {}).get('actors', []))
         p1b['location_references'] = [f'{b.location}-{b.suffix}']
@@ -483,8 +483,8 @@ _VIEW_TO_DIRECTION = {
     'View-Ortho-Primary':      'from the left side toward the x=1 side (90° right of primary)',
     'View-Ortho-Opposite':     'from the right side toward the x=0 side (90° left of primary)',
 }
-_VIEW_TO_AXIS.update({s: _VIEW_TO_AXIS[a] for s, a in ROOFTOP_ALIKE.items()})
-_VIEW_TO_DIRECTION.update({s: _VIEW_TO_DIRECTION[a] for s, a in ROOFTOP_ALIKE.items()})
+_VIEW_TO_AXIS.update({s: _VIEW_TO_AXIS[a] for s, a in VIEW_ALIKE.items()})
+_VIEW_TO_DIRECTION.update({s: _VIEW_TO_DIRECTION[a] for s, a in VIEW_ALIKE.items()})
 
 
 def _view_lookup(refs: list[str], table: dict[str, str], default: str) -> str:

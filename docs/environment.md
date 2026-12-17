@@ -24,7 +24,8 @@ Defaults in parentheses. `AI_*` make variables are exported to the CLI.
 - `AI_TEXT_LLM_MODEL` (not `AI_TEXT_MODEL`, which judges and `dub` still read): `<provider>/<model>` for opencode (server default if unset); required for openai-compat.
 - opencode: `AI_OPENCODE_URL` (`http://127.0.0.1:4096`), `OPENCODE_SERVER_PASSWORD` (same value as `opencode serve`). Its API takes only a prompt: system prompt and schema are inlined, top-level `required` keys checked and re-asked. Sessions run in an empty temp dir (opencode would load `AGENTS.md`/`CLAUDE.md`).
 - openai-compat: `AI_TEXT_BASE_URL` (e.g. `http://localhost:11434/v1`), `AI_TEXT_API_KEY`; sends `response_format` json_schema, no `max_tokens`.
-- Both: `AI_TEXT_RPM` (60), `AI_TEXT_TIMEOUT` (600 s).
+  `AI_TEXT_STREAM=1` streams the reply (SSE, `stream_options.include_usage`), so `AI_TEXT_TIMEOUT` bounds the wait between chunks, not the whole reply; the trace logs the joined reply. `AI_TEXT_STREAM_DEBUG=1` streams and echoes the text to stdout as it comes (parallel calls interleave).
+- Both: `AI_TEXT_RPM` (60), `AI_TEXT_TIMEOUT` (600 s); requests and replies go to `AI_LLM_TRACE` (opencode: `generate` only, not session calls).
 - `logic` / `bible` cache keys ignore the model: after switching use `LOGIC_FORCE=1` / `BIBLE_FORCE=1`.
 
 ## General
@@ -46,7 +47,7 @@ Defaults in parentheses. `AI_*` make variables are exported to the CLI.
 - `AI_DRIVE_SIDE` (`lhd` | `rhd`; a vehicle JSON's `drive_side` wins).
 - `AI_PANEL_ANCHOR_BLOCK=0`: drop the anchor block from panel render and QA prompts.
 - `AI_SKETCH_CROP=none|close|all` (A/B, default `none`): open gate for portrait panels (`blocking_sketch.gated`). `close` gates ECU, CU, MCU and MS; `all` every panel whose 4:3 lens fits `SKETCH_HFOV_MAX` (`blocking.gate_fits`: a 9:16 hfov up to 53.4°). A gated panel renders at `blocking.GATE_ASPECT` with an unmarked sketch of the same camera spanning it and `blocking.gate_line` in the prompt, then is cropped to the centred strip of its own aspect (`gate_crop`). The QA judge and the editor work on the crop.
-- `AI_MANNEQUIN_LAYER=1` (A/B): room and outdoor renders take IMAGE 1 the view PNG, IMAGE 2 the blocking sketch, IMAGE 3 the mannequin layer (the panel's mannequins alone, from the view's own camera, so they lie on IMAGE 1), then the other refs. The layer is the view sketch with minus without mannequins, near mannequin colours only (`blocking_sketch.mannequin_layer`). Panels whose view shows none of their people, and the QA judge, are unchanged.
+- `AI_MANNEQUIN_LAYER=1` (A/B): room and outdoor renders take IMAGE 1 the view PNG, IMAGE 2 the blocking sketch, IMAGE 3 the mannequin layer (the panel's mannequins from the view's own camera, laid over a light greyscale copy of IMAGE 1: `blocking_sketch.on_view`, `LAYER_GROUND_KEEP`), then `panels.LAYER_STEPS` (place people as IMAGE 3 stands them, then frame as IMAGE 2's camera), then the other refs. The mannequins are the view sketch with minus without them, near mannequin colours only (`blocking_sketch.mannequin_layer`). Panels whose view shows none of their people, and the QA judge, are unchanged.
 
 ## Prompt A/B switches
 

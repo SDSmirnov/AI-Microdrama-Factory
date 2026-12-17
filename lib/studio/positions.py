@@ -96,6 +96,7 @@ class Pose:
     carried_by: str | None = None  # in someone's arms: lying across their front at carrying height
     face_down: bool = False
     body_deg: float | None = None  # lying: where the head end points, when not where the face looks (_beside)
+    rides: str = ''  # seated in a car seen from the street: 'in Taksi's rear right seat' (room_blocking.riders)
 
     @property
     def axis_deg(self) -> float:
@@ -225,7 +226,9 @@ def _offset(relation: str, base: tuple[float, float], extent: tuple[float, float
         reach = abs(fx) * extent[0] + abs(fy) * extent[1]
         return bx + fx * (reach + (distance or 0.6)), by + fy * (reach + (distance or 0.6))
     cx, cy = _unit(centre[0] - bx, centre[1] - by)  # 'at': the side facing the open floor
-    reach = abs(cx) * extent[0] + abs(cy) * extent[1]
+    # to the footprint's edge along that way: the sum of both half-extents put a seat at a long table 2 m out in the
+    # road, off its corner (Shekley S2P2)
+    reach = min((e / abs(c) for e, c in zip(extent, (cx, cy)) if abs(c) > 1e-9), default=0.0)
     return bx + cx * (reach + (distance or _GAP_M)), by + cy * (reach + (distance or _GAP_M))
 
 
@@ -246,6 +249,7 @@ def _stated_direction(actor: dict, placement: dict, anchors: dict, room_m) -> tu
 
 _WALKED = re.compile(r'\b(\d+(?:\.\d+)?)\s*m\s+toward\s+\[([^\]]+)\]\s+from\s+\[([^\]]+)\]', re.I)
 _FACING = re.compile(r'\bfacing\s+(?:the\s+)?\[([^\]]+)\]', re.I)
+_CHEST_TOWARD = re.compile(r'\btowards?\s+(?:the\s+)?\[([^\]]+)\]', re.I)
 
 
 def _walked(actor: dict, anchors: dict, room_m) -> tuple[float, float] | None:
@@ -261,8 +265,9 @@ def _walked(actor: dict, anchors: dict, room_m) -> tuple[float, float] | None:
 
 
 def _faced(actor: dict, anchors: dict, room_m) -> tuple[float, float] | None:
-    """The point of the anchor the position text has them facing ('facing [roadway]'), in metres."""
-    m = _FACING.search(actor.get('position') or '')
+    """The point of the anchor the position text has them facing ('facing [roadway]'), else the one their chest turns
+    toward ('away from [facade], toward [far-side]'), in metres."""
+    m = _FACING.search(actor.get('position') or '') or _CHEST_TOWARD.search(actor.get('chest_direction') or '')
     item = m and match_anchor(m[1], anchors, strict=True)
     return (float(item.get('x', 0.5)) * room_m[0], float(item.get('y', 0.5)) * room_m[1]) if item else None
 
@@ -352,8 +357,18 @@ def _place(p: dict, anchors: dict, room_m, placed: dict[str, _Spot]) -> _Spot | 
             and relation in ('at', 'beside'):  # facing [roadway] at a table: on its far side, the table before them
         k = 0 if abs(faces[0] - base[0]) * fd >= abs(faces[1] - base[1]) * fw else 1
         sign = -1 if (faces[k] - base[k]) > 0 else 1
+        reach = (fw, fd)[k] / 2 + (distance or 0.5)
+        walls = [s for s in solids(anchors, room_m) if s[0] != item['id']]
+
+        def walled(sg: int) -> bool:
+            c = base[k] + sg * reach
+            return any(abs(c - (s[1], s[2])[k]) < (s[3], s[4])[k] and abs(base[1 - k] - (s[2], s[1])[k]) < (s[4], s[3])[k]
+                       for s in walls)
+
+        # no room on the far side (the Shekley terrace's tables ran into the cafe facade): the near side, never a wall
+        sign = -sign if walled(sign) and not walled(-sign) else sign
         point = list(base)
-        point[k] += sign * ((fw, fd)[k] / 2 + (distance or 0.5))
+        point[k] += sign * reach
         return _Spot(*point, item['id'], _unit(base[0] - point[0], base[1] - point[1]), False)
     if relation == 'on' and walkable_floor_m(item) is not None:  # height: _underfoot
         front = _facing_vec(item, to_centre, anchors)  # a flight's foot is its front
@@ -471,9 +486,9 @@ def solid_parts(anchors: dict, room_m, level: str = 'station', glass: bool = Tru
         category = classify_object(obj)
         built = category in ('panel', DEFAULT_CATEGORY) and min(fw, fd) <= _WALL_THICK_M and bool(_BUILT.search(
             f"{obj.get('id') or ''} {obj.get('label') or ''}".lower().replace('-', ' ')))
-        floor_solid = category in FLOOR_STANDING - {'door'} or (
-            obj.get('placement') == 'floor' and category not in ('door', 'window', 'patch', 'curb', 'sidewalk', 'pool', 'skip')
-        )
+        floor_solid = category != 'parasol' and (  # a parasol or awning: its canopy is overhead, sat under
+            category in FLOOR_STANDING - {'door'} or obj.get('placement') == 'floor'
+            and category not in ('door', 'window', 'patch', 'curb', 'sidewalk', 'pool', 'skip'))
         if not ((built or floor_solid) and walkable_floor_m(obj) is None and not tiers(obj)[0] and fw > 0.1 and fd > 0.1):
             continue
         oid = obj.get('id')

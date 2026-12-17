@@ -745,7 +745,7 @@ class UngroundedPlacementTests(unittest.TestCase):
         self.assertEqual((poses['Zhanet'].anchor, poses['Zhanet'].source), ('janets-table', 'text'))
         self.assertEqual(poses['Stenton'].source, 'placement')  # still across the table from her
         self.assertLess(math.dist((poses['Stenton'].x * 20, poses['Stenton'].y * 40),
-                                  (poses['Zhanet'].x * 20, poses['Zhanet'].y * 40)), 1.0)
+                                  (poses['Zhanet'].x * 20, poses['Zhanet'].y * 40)), 1.5)  # across a 0.8 m table
 
     def test_an_anchor_the_place_lacks_falls_back_to_the_text(self):
         poses = resolve(panel(actor('Zhanet', 'bentwood-chairs', relation='on', posture='seated',

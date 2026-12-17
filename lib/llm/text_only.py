@@ -6,6 +6,8 @@ built on first use, so a text-only stage (logic, bible, screenplay) needs no ima
 AI_TEXT_LLM=openai-compat  POST {AI_TEXT_BASE_URL}/chat/completions — Ollama, LM Studio, vLLM, llama.cpp,
                            any OpenAI-style server. Model AI_TEXT_LLM_MODEL (required), key AI_TEXT_API_KEY
                            (optional). The server enforces the schema (response_format json_schema).
+                           AI_TEXT_STREAM=1 streams the reply (SSE), so AI_TEXT_TIMEOUT bounds the wait between
+                           chunks, not the whole reply; AI_TEXT_STREAM_DEBUG=1 also echoes it to stdout as it comes.
 AI_TEXT_LLM=opencode       A running `opencode serve` (v2 API) at AI_OPENCODE_URL, password
                            OPENCODE_SERVER_PASSWORD (start the server with the same variable). One session,
                            replies from POST /api/session/{id}/generate. That endpoint takes a prompt only —
@@ -23,20 +25,57 @@ import os
 import tempfile
 import threading
 from abc import abstractmethod
-from functools import cached_property
+from functools import cached_property, partial
 from pathlib import Path
-from typing import Callable
+from typing import Callable, Iterator
 
 import requests
 
 from lib.llm.base import JSON_ATTEMPTS, BaseLLM, RateLimiter, parse_json, retry_on_errors
-from lib.llm.openrouter import OpenRouterLLM, _raise_with_body
+from lib.llm import trace
+from lib.llm.openrouter import OpenRouterLLM, _post_json, _raise_with_body
 
 logger = logging.getLogger(__name__)
 
 TEMPERATURE = {True: 0.5, False: 0.7}  # json_mode → temperature, same as OpenRouterLLM
 TEXT_RPM = int(os.getenv('AI_TEXT_RPM', '60'))  # local servers queue anyway; a provider's 429 still retries
 TEXT_TIMEOUT = int(os.getenv('AI_TEXT_TIMEOUT', '600'))  # seconds: a long chunk on a local model is slow
+
+
+def _env_flag(name: str) -> bool:
+    return os.getenv(name, '').strip().lower() not in ('', '0', 'false', 'no')
+
+
+def _sse_events(resp: requests.Response) -> Iterator[dict]:
+    """The JSON chunks of a server-sent-events body, up to `data: [DONE]`."""
+    for line in resp.iter_lines():
+        if not line.startswith(b'data:'):
+            continue  # blank separators, `: keep-alive` comments, `event:` lines
+        data = line[5:].strip()
+        if data == b'[DONE]':
+            return
+        yield json.loads(data)
+
+
+def _fold_stream(resp: requests.Response, echo: bool = False) -> dict:
+    """A streamed chat completion as the unstreamed reply: joined content, last finish_reason, model, usage.
+    `echo` prints each content delta to stdout as it arrives (parallel calls interleave)."""
+    parts, finish, model, usage = [], None, None, None
+    for chunk in _sse_events(resp):
+        if error := chunk.get('error'):  # a server failing mid-reply sends it as a chunk, after the 200
+            raise RuntimeError(f"stream error: {error}")
+        model = chunk.get('model') or model
+        usage = chunk.get('usage') or usage
+        for choice in chunk.get('choices') or []:  # the include_usage chunk has none
+            if text := (choice.get('delta') or {}).get('content'):
+                parts.append(text)
+                if echo:
+                    print(text, end='', flush=True)
+            finish = choice.get('finish_reason') or finish
+    if echo:
+        print(flush=True)
+    return {'model': model, 'usage': usage,
+            'choices': [{'message': {'content': ''.join(parts)}, 'finish_reason': finish}]}
 
 
 def _missing_required(result, schema: dict | None) -> list[str]:
@@ -131,6 +170,8 @@ class OpenAICompatLLM(TextOnlyLLM):
         self.url = f'{base}/chat/completions'
         key = os.getenv('AI_TEXT_API_KEY', '')
         self.headers = {'Authorization': f'Bearer {key}'} if key else {}
+        self.echo = _env_flag('AI_TEXT_STREAM_DEBUG')
+        self.stream = self.echo or _env_flag('AI_TEXT_STREAM')  # nothing to echo without a stream
 
     def _complete(self, prompt, system_prompt, schema, json_mode):
         messages = [{'role': 'system', 'content': system_prompt}] if system_prompt else []
@@ -143,9 +184,11 @@ class OpenAICompatLLM(TextOnlyLLM):
                                           'json_schema': {'name': 'response', 'schema': schema, 'strict': False}}
         elif json_mode:
             payload['response_format'] = {'type': 'json_object'}
-        resp = requests.post(self.url, json=payload, headers=self.headers, timeout=TEXT_TIMEOUT)
-        _raise_with_body(resp)
-        return OpenRouterLLM._extract_text(resp.json())
+        fold = None
+        if self.stream:
+            payload |= {'stream': True, 'stream_options': {'include_usage': True}}  # usage for the trace stats
+            fold = partial(_fold_stream, echo=self.echo)
+        return OpenRouterLLM._extract_text(_post_json(self.url, payload, self.headers, TEXT_TIMEOUT, fold))
 
 
 # Sessions start here, not in the series dir: opencode reads AGENTS.md / CLAUDE.md from a session's
@@ -219,9 +262,15 @@ class OpenCodeLLM(TextOnlyLLM):
             logger.debug(f"opencode session {self._sid} not deleted: {e}")
 
     def _complete(self, prompt, system_prompt, schema, json_mode):
-        sid = self._session()
-        data = self._request('POST', f'/api/session/{sid}/generate',
-                             {'prompt': _compose(prompt, system_prompt, schema, json_mode)})
+        path = f'/api/session/{self._session()}/generate'
+        body = {'prompt': _compose(prompt, system_prompt, schema, json_mode)}
+        rid = trace.request(f'{self.base}{path}', body)  # only generate: session bookkeeping is not a model call
+        try:
+            data = self._request('POST', path, body)
+        except Exception as e:
+            trace.response(rid, getattr(getattr(e, 'response', None), 'status_code', None), error=str(e))
+            raise
+        trace.response(rid, 200, data)
         return data['data']['text']
 
 

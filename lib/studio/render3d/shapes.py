@@ -1090,7 +1090,7 @@ def _vehicle(obj, mats):
 
     # Sloped trapezoidal cabin greenhouse (windshield at -Y, roof, rear window at +Y)
     cabin_z = -sz / 2 + clearance + body_h + cabin_h / 2
-    _prism(obj, 'cabin', mats, 'light', 0, sy * 0.06, cabin_z,
+    _prism(obj, 'cabin', mats, 'glass', 0, sy * 0.06, cabin_z,  # glass: riders show through it (room_blocking.riders)
            sx * 0.86, sy * 0.58, sx * 0.74, sy * 0.34, cabin_h, shift_top_y=sy * 0.05)
 
     # 4 Wheels with hubcaps

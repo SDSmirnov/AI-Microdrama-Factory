@@ -168,6 +168,16 @@ def _cut(objects: list[dict], position: list[float], forward: tuple[float, float
 
 
 
+def extent_along(obj: dict, forward: tuple[float, float]) -> float:
+    """Half the object's footprint along a horizontal heading. size_m is (width, depth) in its own frame: a facade
+    yawed 90° lies along the place's depth, its 36 m length no depth from an edge camera across the street (the
+    Shekley street's side facades cut its ortho views 35 m deep: an empty sketch)."""
+    rad = math.radians(obj.get('yaw_degrees') or 0.0)
+    sx, sy = obj['size_m'][:2]
+    fx, fy = forward
+    return (sx * abs(math.cos(rad) * fx + math.sin(rad) * fy) + sy * abs(math.sin(rad) * fx - math.cos(rad) * fy)) / 2
+
+
 def _edge_cut(objects: list[dict], facades: set[str], position: list[float], forward: tuple[float, float]) -> float:
     """Cut depth for an outdoor edge camera standing in its facade: WALL_INSET_M past the street face of the facades
     it stands in, as a room's cut lies past its wall's inner face, so their doors, shutters and sconces go with them
@@ -175,7 +185,7 @@ def _edge_cut(objects: list[dict], facades: set[str], position: list[float], for
     short of the edge still holds the camera, up to CLEAR_M (Dahl's annex ended 9 cm short: the view was its inside)."""
     def span(o):
         depth = sum((c - p) * f for c, p, f in zip(o['center_m'], position, forward))
-        half = (o['size_m'][0] if forward[0] else o['size_m'][1]) / 2
+        half = extent_along(o, forward)
         return depth - half, depth + half
     return max((far for o in objects if o['id'] in facades for near, far in [span(o)] if near <= CLEAR_M),
                default=0.0) + WALL_INSET_M

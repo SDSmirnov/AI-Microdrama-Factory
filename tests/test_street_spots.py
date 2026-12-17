@@ -9,7 +9,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from lib.studio.positions import resolve
-from lib.studio.room_blocking import Camera, _over_solids
+from lib.studio.room_blocking import Camera, _over_solids, requested_view
 
 # A street 20 × 40 m: the roadway x 5–15 m, the right sidewalk x 15–16.2 m, the cafe platform beyond it.
 STREET = {'room_m': [20, 40], 'objects': [
@@ -59,6 +59,38 @@ class StreetSpotTests(unittest.TestCase):
         self.assertLess(x, 16.4)  # toward the street's middle, as before
 
 
+    def test_seated_turned_toward_an_anchor_has_the_table_before_them(self):
+        a = actor('Janet', 'janets-table', 'seated at [janets-table]', posture='seated', distance=0.5)
+        a['chest_direction'] = 'away from [cafe-platform], toward [roadway] across the street'
+        x, _ = spot(a)
+        self.assertGreater(x, 17.2)  # Shekley S2P2: chest_direction alone, no 'facing [..]' in the position
+
+    def test_a_walled_far_side_seats_them_on_the_near_side_and_an_awning_is_sat_under(self):
+        # Shekley S2P2: the terrace tables ran 0.4 m into the cafe facade; the far-side seat lay inside the wall
+        terrace = {**STREET, 'objects': [
+            {'id': 'facade', 'label': 'Cafe facade', 'x': 0.94, 'y': 0.5, 'width_x': 0.12, 'depth_y': 1.0,
+             'height_m': 12, 'placement': 'floor'},
+            {'id': 'awning', 'label': 'Striped awning', 'category': 'parasol', 'x': 0.83, 'y': 0.34, 'width_x': 0.16,
+             'depth_y': 0.28, 'height_m': 3.2, 'placement': 'floor'},
+            {'id': 'tables', 'label': 'Cafe tables', 'category': 'table', 'x': 0.84, 'y': 0.34, 'width_x': 0.12,
+             'depth_y': 0.24, 'height_m': 1.1, 'placement': 'floor'},
+            {'id': 'far-lamp', 'label': 'Lamppost', 'category': 'lamppost', 'x': 0.2, 'y': 0.34, 'width_x': 0.01,
+             'depth_y': 0.01, 'height_m': 6, 'placement': 'floor'}]}
+        a = {**actor('Janet', 'tables', 'seated at [tables]', posture='seated'),
+             'chest_direction': 'away from [facade], toward [far-lamp]'}
+        x, _ = resolve({'state': {'actors': [a]}}, terrace)['Janet'].metres(terrace['room_m'])
+        self.assertTrue(14.6 < x < 15.6, x)  # beside the tables' roadway edge (15.6 m), under the awning's canopy
+
+    def test_at_a_long_table_off_axis_sits_at_its_edge_not_off_its_corner(self):
+        long_table = {**STREET, 'objects': [{'id': 'tables', 'label': 'Cafe Tables', 'category': 'table', 'x': 0.8,
+                                             'y': 0.3, 'width_x': 0.1, 'depth_y': 0.25, 'height_m': 0.75,
+                                             'placement': 'floor'}]}
+        a = actor('Janet', 'tables', 'at [tables]', posture='seated')
+        x, y = resolve({'state': {'actors': [a]}}, long_table)['Janet'].metres(long_table['room_m'])
+        # the table spans x 15–17, y 7–17: a seat 2 m out in the roadway was off its corner (Shekley S2P2)
+        self.assertGreater(x, 14.0)
+        self.assertLess(y, 17.0)
+
 class OverTallSolidTests(unittest.TestCase):
     LAMPPOST = ('right-lamppost', 1.5, 0.0, 0.2, 0.2, 4.5)  # (id, x, y, half x, half y, top)
 
@@ -68,6 +100,30 @@ class OverTallSolidTests(unittest.TestCase):
         self.assertEqual(camera.position[2], 1.55)
         self.assertGreater(cut, 1.7)
 
+
+
+class RequestedViewTests(unittest.TestCase):
+    """Shekley S2P2: 'View-Ortho-Primary, held at the roadway station looking toward the near-cafe-facade' filmed
+    from the facade, at her back, and fell back to View-Primary."""
+    LOOKUP = {f'Street-{s}': {'type': 'Outdoor'}
+              for s in ('View-Primary', 'View-Opposite', 'View-Ortho-Primary', 'View-Ortho-Opposite')}.get
+    FACADE = {'id': 'near-facade', 'label': 'Facade', 'category': 'wall', 'x': 0.97, 'y': 0.5, 'width_x': 0.06,
+              'depth_y': 1.0, 'height_m': 12, 'placement': 'floor'}
+
+    def view(self, camera_position):
+        anchors = {**STREET, 'objects': [*STREET['objects'], self.FACADE]}
+        a = actor('Janet', 'janets-table', 'seated at [janets-table]', posture='seated', distance=0.5)
+        p = {'panel_index': 2, 'camera_position': camera_position, 'state': {'actors': [a]},
+             'drama_requirements': {'shot_scale': 'CU', 'focus_priority': {'primary_target': 'Janet'}}}
+        return requested_view(p, 'View-Primary', resolve(p, anchors), 'Street', self.LOOKUP, anchors)
+
+    def test_another_view_named_outright_is_taken(self):
+        self.assertEqual(self.view('Street-View-Ortho-Primary, looking toward near-facade at Janet'),
+                         'View-Ortho-Primary')
+
+    def test_an_anchor_looked_toward_is_no_camera_spot(self):
+        self.assertIsNone(self.view('from the roadway, looking toward near-facade at Janet'))
+        self.assertIsNotNone(self.view('from near-facade, looking at Janet'))  # a spot it stands at still counts
 
 if __name__ == '__main__':
     unittest.main()

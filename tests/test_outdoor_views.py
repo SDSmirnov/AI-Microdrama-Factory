@@ -1,5 +1,6 @@
 """Outdoor rig: View-Primary at the anchors' station, the other three a quarter in, looking across the middle."""
 import json
+import math
 import sys
 import tempfile
 import unittest
@@ -9,7 +10,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from lib.core.project import Project
 from lib.studio.artist import remake_room_refs
-from lib.studio.artist.view_geometry import _view_aspect_ratio, view_camera
+from lib.studio.artist.view_geometry import (
+    CLEAR_M, WIDE_ALONG, WIDE_HFOV, WIDE_KERB, _project_image_x, _view_aspect_ratio, view_camera,
+)
+from lib.studio.room_blocking import requested_view, usable_views
 from lib.studio.room_blocking import blocking_block, panel_blocking
 from lib.studio.room_sketch import OUTDOOR_HEIGHT_M, build_sketch_spec
 from lib.studio.screenwriter.passes import _counterpart_slugs
@@ -132,6 +136,54 @@ class RemakeTests(unittest.TestCase):
             self.assertEqual(refs, {'primary': '', 'opposite': 'Park-View-Primary',
                                     'ortho-primary': 'Park-View-Primary', 'ortho-opposite': 'Park-View-Primary'})
 
+
+
+class WideViewTests(unittest.TestCase):
+    """Shekley S2: a 40 mm square to the café facade framed one shopfront of a 36 m street; a wide view films a long
+    run of one side at a three-quarter angle from the other side's curb."""
+    FRONTS = {**ANCHORS, 'objects': [*ANCHORS['objects'], {
+        'id': 'far-facade', 'label': 'Far facade', 'category': 'wall', 'x': 0.05, 'y': 0.5, 'width_x': 0.1,
+        'depth_y': 1.0, 'height_m': 12}]}
+
+    def test_from_the_far_curb_turned_down_the_street(self):
+        x, y, fx, fy = view_camera('View-Primary-Ortho-Wide', self.FRONTS)
+        self.assertAlmostEqual(x, 0.1 + CLEAR_M / 20)  # off the far facade's street face
+        self.assertEqual(y, WIDE_ALONG)
+        self.assertTrue(fx > fy > 0)                     # across at the café side, turned toward the far end
+        self.assertAlmostEqual(math.hypot(fx, fy), 1.0)  # a unit heading in metres
+
+    def test_the_opposite_one_is_point_symmetric_and_a_bare_edge_keeps_the_kerb(self):
+        x, y, fx, fy = view_camera('View-Primary-Opposite-Ortho-Wide', ANCHORS)
+        self.assertAlmostEqual(x, 0.99 - CLEAR_M / 20)  # the café facade's street face
+        self.assertEqual((y, fx < 0, fy < 0), (1 - WIDE_ALONG, True, True))
+        self.assertEqual(view_camera('View-Primary-Ortho-Wide', ANCHORS)[0], WIDE_KERB)  # no facade on the left
+
+    def test_the_sketch_cuts_nothing_and_holds_the_whole_cafe_side(self):
+        [view] = build_sketch_spec(self.FRONTS, ['Cafe-View-Primary-Ortho-Wide'], {})['views']
+        self.assertEqual(view['hfov_degrees'], WIDE_HFOV)
+        self.assertNotIn('culled_ids', view)  # off the edge: no section cut strikes the frontage it looks along
+
+    def test_an_edge_camera_cuts_a_turned_facade_at_its_street_face(self):
+        # Shekley: side facades yawed 90° read their 36 m length as depth, cut 35 m in, and the ortho sketch was empty
+        turned = {**ANCHORS, 'objects': [*ANCHORS['objects'], {  # a custom shape, sized in its own frame and turned
+            'id': 'far-facade', 'label': 'Far facade', 'x': 0.05, 'y': 0.5, 'width_x': 0.1, 'depth_y': 1.0,
+            'height_m': 12, 'facing_degrees_y': 90, 'custom_shape': {'shape': 'facade', 'dims_m': [40.0, 2.0, 12.0],
+            'operations': [{'type': 'box', 'x': 0, 'y': 0, 'z': 0, 'w': 40.0, 'd': 2.0, 'h': 12.0}]}}]}
+        [view] = build_sketch_spec(turned, ['Cafe-View-Ortho-Primary'], {})['views']
+        self.assertIn('far-facade', view['culled_ids'])
+        self.assertFalse({'cafe-facade', 'cafe-entrance', 'key-table'} & set(view['culled_ids']))  # the side it films
+
+    def test_frame_sides_read_as_its_ortho_view(self):
+        self.assertEqual(_project_image_x(0.9, 0.8, 'View-Primary-Ortho-Wide'),
+                         _project_image_x(0.9, 0.8, 'View-Ortho-Primary'))
+
+    def test_a_panel_may_take_it_when_cast_and_name_it(self):
+        lookup = {**REFS, 'Cafe-View-Primary-Ortho-Wide': {'type': 'Outdoor'}}.get
+        self.assertIn('View-Primary-Ortho-Wide', usable_views('Cafe', 'View-Primary', lookup))
+        self.assertNotIn('View-Primary-Opposite-Ortho-Wide', usable_views('Cafe', 'View-Primary', lookup))
+        p = {**panel('Cafe-View-Primary', ('Bob', 'seated at the [key-table]')),
+             'camera_position': 'Cafe-View-Primary-Ortho-Wide, the taxi rolling past the café'}
+        self.assertEqual(requested_view(p, 'View-Primary', {}, 'Cafe', lookup, ANCHORS), 'View-Primary-Ortho-Wide')
 
 if __name__ == '__main__':
     unittest.main()

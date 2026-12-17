@@ -542,12 +542,13 @@ whole cabin), `rear-window`, `side-<seat>` (outside, through that seat's window)
 seat, looking at the second). Leave it empty outside vehicles. In a camera facing the rear (`front-center-back`,
 `mirror-back`) the vehicle's LEFT side is on frame-RIGHT.
 
-**Outdoor — four views of the place:**
+**Outdoor — six views of the place:**
 - `{Outdoor}-View-Primary` — camera faces the primary direction (toward canonical background landmark).
 - `{Outdoor}-View-Opposite` — camera faces the opposite direction (180°; left/right swapped).
 - **KEY RULE**: "archway behind her" + archway is the PRIMARY-end landmark → camera faces Opposite → View-Opposite.
 - `{Outdoor}-View-Ortho-Primary` — from the left side at mid-depth, looking across at the right side (faces +x; features behind View-Primary appear frame-right),
   `{Outdoor}-View-Ortho-Opposite` — from the right side, looking across at the left side (faces −x; features behind View-Primary appear frame-left). Use only when listed as valid.
+- `{Outdoor}-View-Primary-Ortho-Wide` — wide three-quarter angle from the left curb at the right side, down the place: a long run of that side, View-Primary's distance frame-left; `{Outdoor}-View-Primary-Opposite-Ortho-Wide` — the same from the right curb at the left side, View-Primary's distance frame-right. For a long stretch of street (a car moving along a frontage, a walk past several shops). Use only when listed as valid.
 
 Names must match existing refs EXACTLY — lowercase, hyphens only, no spaces, no capitalisation. A single letter difference silently skips the reference image. Copy the slug from ROOM ANCHOR POINTS verbatim.
 

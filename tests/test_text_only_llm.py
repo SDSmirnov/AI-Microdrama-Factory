@@ -1,8 +1,10 @@
 """Text-only backends (AI_TEXT_LLM): text goes to the local server, everything else to the --llm backend,
 which is built only when needed. HTTP is mocked; the opencode API shapes were measured on opencode v2.2.0."""
+import io
 import json
 import os
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -29,6 +31,30 @@ def _resp(payload=None, status=200):
 
 def _chat(text):
     return _resp({'choices': [{'message': {'content': text}}]})
+
+
+def _sse(*chunks) -> requests.Response:
+    """A streamed chat completion: a keep-alive comment, an `event:` line, each chunk as `data:`, then [DONE]."""
+    lines = [': keep-alive', 'event: message', *(f'data: {json.dumps(c)}' for c in chunks), 'data: [DONE]']
+    r = _resp()
+    r._content, r._content_consumed = '\n\n'.join(lines).encode(), True
+    return r
+
+
+def _delta(text=None, finish=None):
+    return {'model': 'qwen3:32b', 'choices': [{'delta': {'content': text} if text else {}, 'finish_reason': finish}]}
+
+
+STREAMED = (_delta('{"a": '), _delta('1}'), _delta(finish='stop'),
+            {'model': 'qwen3:32b', 'choices': [], 'usage': {'prompt_tokens': 5, 'completion_tokens': 3}})
+
+
+def _traced(llm_call) -> list[dict]:
+    """The trace events `llm_call()` writes."""
+    log = Path(tempfile.mkdtemp()) / 'trace.jsonl'
+    with mock.patch.dict(os.environ, {'AI_LLM_TRACE': str(log)}):
+        llm_call()
+    return [json.loads(line) for line in log.read_text().splitlines()]
 
 
 class _FakeServer:
@@ -63,6 +89,13 @@ class OpenCodeTests(unittest.TestCase):
     def setUp(self):
         mock.patch.object(text_only.atexit, 'register').start()  # no session-delete hooks at test exit
         self.addCleanup(mock.patch.stopall)
+
+    def test_generate_is_traced_and_session_calls_are_not(self):
+        llm = self._llm(_FakeServer('{"a": 1}'))
+        events = _traced(lambda: llm.make_json('Do it', schema=SCHEMA))
+        self.assertEqual([e['type'] for e in events], ['request', 'response'])
+        self.assertEqual(events[0]['url'], 'http://oc:1/api/session/ses_1/generate')
+        self.assertEqual(events[1]['data'], {'data': {'text': '{"a": 1}'}})
 
     def test_json_prompt_carries_system_prompt_and_schema(self):
         server = _FakeServer('{"a": 1}')
@@ -162,12 +195,59 @@ class OpenAICompatTests(unittest.TestCase):
         self.assertEqual(payload['response_format']['json_schema']['schema'], SCHEMA)
         self.assertNotIn('max_tokens', payload)
 
+    def test_request_and_reply_are_traced(self):
+        llm, _ = self._post('{"a": 1}')
+        events = _traced(lambda: llm.make_json('Do it', schema=SCHEMA))
+        self.assertEqual([e['type'] for e in events], ['request', 'response'])
+        self.assertEqual(events[0]['url'], 'http://localhost:11434/v1/chat/completions')
+        self.assertEqual(events[0]['schema'], SCHEMA)
+        self.assertEqual(events[1]['status'], 200)
+
     def test_text_has_no_response_format(self):
         llm, post = self._post('Привет')
         self.assertEqual(llm.make_text('Hi', system_prompt=''), 'Привет')
         payload = post.call_args.kwargs['json']
         self.assertNotIn('response_format', payload)
         self.assertEqual(payload['messages'], [{'role': 'user', 'content': 'Hi'}])
+
+    def _stream(self, *responses, **env):
+        post = mock.patch.object(text_only.requests, 'post', side_effect=responses).start()
+        self.addCleanup(mock.patch.stopall)
+        with mock.patch.dict(os.environ, {**self.ENV, **env}):
+            return make_text_llm('openai-compat', mock.Mock(), 'SYS'), post
+
+    def test_stream_is_joined_and_traced_as_one_reply(self):
+        llm, post = self._stream(_sse(*STREAMED), AI_TEXT_STREAM='1')
+        events = _traced(lambda: self.assertEqual(llm.make_json('Do it', schema=SCHEMA), {'a': 1}))
+        kw = post.call_args.kwargs
+        self.assertTrue(kw['stream'])
+        self.assertEqual((kw['json']['stream'], kw['json']['stream_options']), (True, {'include_usage': True}))
+        self.assertEqual(events[1]['data'], {
+            'model': 'qwen3:32b', 'usage': {'prompt_tokens': 5, 'completion_tokens': 3},
+            'choices': [{'message': {'content': '{"a": 1}'}, 'finish_reason': 'stop'}]})
+
+    def test_unstreamed_by_default(self):
+        llm, post = self._post('{"a": 1}')
+        llm.make_json('Do it', schema=SCHEMA)
+        self.assertNotIn('stream', post.call_args.kwargs)
+        self.assertNotIn('stream', post.call_args.kwargs['json'])
+
+    def test_error_chunk_after_200_raises_and_is_traced(self):
+        llm, _ = self._stream(_sse(_delta('{"a"'), {'error': {'message': 'out of memory'}}), AI_TEXT_STREAM='1')
+        log = Path(tempfile.mkdtemp()) / 'trace.jsonl'
+        with mock.patch.dict(os.environ, {'AI_LLM_TRACE': str(log)}), \
+                self.assertRaisesRegex(RuntimeError, 'out of memory'):
+            llm.make_text('Hi')
+        response = json.loads(log.read_text().splitlines()[-1])
+        self.assertEqual(response['status'], 200)
+        self.assertIn('out of memory', response['error'])
+
+    def test_stream_debug_echoes_and_implies_stream(self):
+        llm, post = self._stream(_sse(*STREAMED), AI_TEXT_STREAM_DEBUG='1')
+        with mock.patch('sys.stdout', new_callable=io.StringIO) as out:
+            self.assertEqual(llm.make_text('Hi'), '{"a": 1}')
+        self.assertEqual(out.getvalue(), '{"a": 1}\n')
+        self.assertTrue(post.call_args.kwargs['stream'])
 
     def test_required_settings(self):
         for missing in ('AI_TEXT_LLM_MODEL', 'AI_TEXT_BASE_URL'):

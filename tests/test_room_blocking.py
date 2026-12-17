@@ -390,7 +390,7 @@ class CameraTests(unittest.TestCase):
         self.assertFalse(_segment_hits((-1, 0, 1.5), (-0.5, 0, 0.5), *box, 0.0))     # ends before the box
 
     def test_heads_pitch_toward_the_person_they_look_at(self):
-        from lib.studio.room_blocking import head_pitch, sketch_spec
+        from lib.studio.room_blocking import _NECK_PITCH, head_pitch, sketch_spec
         b = panel_blocking(panel(actor('Ann', 'standing at the [key-table]', gaze_target='Max'),
                                  actor('Max', 'seated in the [chair on street side of key table]', gaze_target='Ann'),
                                  actor('Zoe', 'standing in the [window-zone], looking out of the window')), None, REFS.get)
@@ -399,7 +399,7 @@ class CameraTests(unittest.TestCase):
         self.assertGreater(head_pitch('Max', b.poses, b.room_m), 10)  # and he looks up at her
         self.assertEqual(head_pitch('Zoe', b.poses, b.room_m), 0.0)
         pitches = {m['id']: m['yaw_pitch'][1] for m in sketch_spec(b)['views'][0]['mannequins']}
-        self.assertEqual(pitches['ann'], head_pitch('Ann', b.poses, b.room_m))
+        self.assertEqual(pitches['ann'], max(-_NECK_PITCH, head_pitch('Ann', b.poses, b.room_m)))  # the neck's limit
 
     def test_sketch_legend_says_the_mannequin_face_is_only_a_direction_marker(self):
         from lib.core.prompts import MANNEQUIN_LEGEND

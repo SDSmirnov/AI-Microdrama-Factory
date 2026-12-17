@@ -619,9 +619,10 @@ class OrchestrationTests(_ProjectMixin, unittest.TestCase):
 
 
 class OutdoorChainTests(unittest.TestCase):
-    """View-Primary is judged against its description; the three station views are built from it."""
+    """View-Primary is judged against its description; the five station views are built from it."""
     base = 'Cafe-Street'
-    station_views = ('View-Opposite', 'View-Ortho-Primary', 'View-Ortho-Opposite')
+    station_views = ('View-Opposite', 'View-Ortho-Primary', 'View-Ortho-Opposite', 'View-Primary-Ortho-Wide',
+                     'View-Primary-Opposite-Ortho-Wide')
 
     class ImageLLM(FakeQA):
         renders: list

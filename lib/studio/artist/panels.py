@@ -69,11 +69,16 @@ def panel_anchor_block_enabled() -> bool:
 SKETCH_LABEL = '↑ IMAGE 1 — BLOCKING SKETCH: geometry only, see the BLOCKING block in the prompt.\n'
 BACKGROUND_HEAD = ('IMAGE 1 — BACKGROUND: the panel\'s location, seen from the camera the mannequin layer (IMAGE 3) '
                    'is drawn from.\n')
-LAYER_LABEL = ('↑ IMAGE 3 — MANNEQUIN LAYER: only the coloured mannequins of the blocking sketch (IMAGE 2), on a '
-               'transparent (black) ground, drawn from IMAGE 1\'s own camera: laid over IMAGE 1, each shape stands on '
-               'the spot of the location where that person stands, at that size, hidden where the location\'s '
-               'furniture is in front of them. It places people only: the panel\'s camera, lens and framing are '
-               'IMAGE 2\'s; draw no shape or colour from it.\n')
+LAYER_LABEL = ('↑ IMAGE 3 — MANNEQUIN LAYER: the coloured mannequins of the blocking sketch (IMAGE 2) laid over a '
+               'light grey copy of IMAGE 1, drawn from IMAGE 1\'s own camera: each shape stands on the spot of the '
+               'location where that person stands, at that size, hidden where the location\'s furniture is in front '
+               'of them. It places people only: the panel\'s camera, lens and framing are IMAGE 2\'s, its colours and '
+               'materials IMAGE 1\'s; draw no shape, colour or grey from it.\n')
+LAYER_STEPS = ('RENDERING INSTRUCTIONS:\n'
+               '1. First, place each person as their mannequin stands on the grey copy of the location (IMAGE 3): on '
+               'that spot of IMAGE 1, at that size.\n'
+               '2. Then, frame the shot to match the blocking sketch\'s camera (IMAGE 2): its position, lens, zoom and '
+               'angle; the people keep the spots step 1 gave them.\n')
 
 
 def _panel_blocking_context(scene: dict, panel: dict, project: 'Project', aspect_ratio: str,
@@ -88,6 +93,7 @@ def _panel_blocking_context(scene: dict, panel: dict, project: 'Project', aspect
         label,
         layer_mode,
         mannequin_layer,
+        on_view,
         panel_blocking,
         panel_sketch,
     )
@@ -115,7 +121,7 @@ def _panel_blocking_context(scene: dict, panel: dict, project: 'Project', aspect
                 info = project.character_info.get(view, {})
                 sketch = [BACKGROUND_HEAD, _copy(png), _ref_label(view, info.get('type', 'Room'), info.get('visual_desc')
                                                                    or info.get('video_visual_desc', '')),
-                          sketch, SKETCH_LABEL.replace('IMAGE 1', 'IMAGE 2'), _copy(layer), LAYER_LABEL]
+                          sketch, SKETCH_LABEL.replace('IMAGE 1', 'IMAGE 2'), on_view(png, layer), LAYER_LABEL, LAYER_STEPS]
     logger.info(f"    🎭 Blocking: {label(blocking)}{' + sketch' if sketch else ''}{' (open gate)' if gate else ''}"
                 f"{' + background + mannequin layer' if isinstance(sketch, list) else ''}")
     text = block_text(blocking, with_sketch=sketch is not None, image=2 if isinstance(sketch, list) else 1)

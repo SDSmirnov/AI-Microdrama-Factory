@@ -14,8 +14,15 @@ _Y_AXIS_VIEWS = frozenset({
 })
 
 
+# Outdoor wide views (view_geometry.wide_camera): from the curb of one side, a hero three-quarter angle across at the
+# other side and down the place, on a 24 mm lens, so a long run of that side's frontage and the road along it share one
+# frame (an ortho view square to a facade frames a single shopfront). suffix → the ortho view it films the side of:
+# tables of frame sides and directions read it as that one.
+WIDE_VIEWS = {'View-Primary-Ortho-Wide': 'View-Ortho-Primary', 'View-Primary-Opposite-Ortho-Wide': 'View-Ortho-Opposite'}
+
+
 _X_AXIS_VIEWS = frozenset({'View-From-Left-Wall', 'View-From-Right-Wall', 'View-Center-To-Left', 'View-Center-To-Right',
-                           'View-Ortho-Primary', 'View-Ortho-Opposite'})
+                           'View-Ortho-Primary', 'View-Ortho-Opposite', *WIDE_VIEWS})
 
 
 # Rooftops (`rooftop`): View-Primary is a high oblique of the whole roof from above; at each of its four edges one
@@ -29,6 +36,7 @@ ROOFTOP_EDGE_VIEWS = {f'View-{edge}-Edge-{way}': (edge, way, (fx, fy) if way == 
 _HEADING_VIEW = {(0, 1): 'View-Primary', (0, -1): 'View-Opposite', (1, 0): 'View-Ortho-Primary',
                  (-1, 0): 'View-Ortho-Opposite'}
 ROOFTOP_ALIKE = {s: _HEADING_VIEW[f] for s, (_, _, f) in ROOFTOP_EDGE_VIEWS.items()}
+VIEW_ALIKE = {**ROOFTOP_ALIKE, **WIDE_VIEWS}  # a view the side and direction tables read as another
 _TURN = {
     (0, 1): 'same left/right as View-Primary',
     (0, -1): 'turned 180 degrees from View-Primary: left and right are SWAPPED',
@@ -39,8 +47,9 @@ _TURN = {
 }
 
 # Outdoor: Primary +y from the station, Opposite -y from three quarters along, Ortho-Primary +x from the left side,
-# Ortho-Opposite -x from the right side, both at mid-depth (view_geometry.view_camera); a rooftop's edge views.
-_STREET_VIEW_SUFFIXES = frozenset(_HEADING_VIEW.values())
+# Ortho-Opposite -x from the right side, both at mid-depth (view_geometry.view_camera), and their WIDE_VIEWS; a
+# rooftop's edge views.
+_STREET_VIEW_SUFFIXES = frozenset(_HEADING_VIEW.values()) | WIDE_VIEWS.keys()
 _OUTDOOR_VIEW_SUFFIXES = _STREET_VIEW_SUFFIXES | ROOFTOP_EDGE_VIEWS.keys()
 
 
@@ -92,6 +101,19 @@ _VIEW_RENDER_CONSISTENCY: dict[str, str] = {
         "reference's image-left side is now straight ahead, seen head-on across the place; the reference's distance "
         "runs off to the image-right."
     ),
+    'View-Primary-Ortho-Wide': (
+        "MATERIAL MATCH: ALL materials must match the style reference exactly. "
+        "SPATIAL RULE: from the curb of the reference's image-left side, near its camera, turned about 55° right of "
+        "it: what lined the reference's image-right side runs across the frame at a three-quarter angle, its stretch "
+        "nearest the camera large at the image-right, receding toward the image-LEFT into the reference's distance."
+    ),
+    'View-Primary-Opposite-Ortho-Wide': (
+        "MATERIAL MATCH: ALL materials must match the style reference exactly. "
+        "SPATIAL RULE: from the curb of the reference's image-right side, far along its direction, turned about 125° "
+        "left of it: what lined the reference's image-left side runs across the frame at a three-quarter angle, its "
+        "stretch nearest the camera large at the image-right, receding toward the image-LEFT back toward where the "
+        "reference's camera stands."
+    ),
     **{s: f"MATERIAL MATCH: ALL materials must match the style reference exactly. SPATIAL RULE: {_TURN[f]}."
        for s, (_, _, f) in ROOFTOP_EDGE_VIEWS.items()},
     'View-Center-To-Far': (
@@ -137,6 +159,8 @@ _VIEW_CAMERA_PHRASES = {
     'View-Opposite':           'opposite direction view',
     'View-Ortho-Primary':      'cross view, 90° right of the primary direction',
     'View-Ortho-Opposite':     'cross view, 90° left of the primary direction',
+    'View-Primary-Ortho-Wide': 'wide three-quarter view of the right side, from the left curb, down the place',
+    'View-Primary-Opposite-Ortho-Wide': 'wide three-quarter view of the left side, from the right curb, back up the place',
     **{s: f"from just inside the roof's {e.lower()} edge, looking out over it" if way == 'Out'
        else f"from outside the roof's {e.lower()} edge, looking onto the roof" for s, (e, way, _) in ROOFTOP_EDGE_VIEWS.items()},
 }
@@ -321,6 +345,30 @@ _OUTDOOR_VIEWS = [
         '90 degrees. '
         'All materials, lighting, and atmosphere must match View-Primary style reference. '
         '40 mm lens, eye height, the facing side square to the frame, verticals upright and parallel. '
+        'Empty location, no people, landscape/architectural photography.',
+    ),
+    (
+        'View-Primary-Ortho-Wide',
+        'Wide hero-angle establishing shot from the curb of the LEFT side, near the View-Primary camera, turned about '
+        '55 degrees right of View-Primary: the RIGHT side of View-Primary (e.g. the near facade) runs across the '
+        'frame at a three-quarter angle, its stretch nearest the camera large at the image-RIGHT, receding to the '
+        'image-LEFT into the View-Primary distance, with the roadway along it; show as long a run of that side as '
+        'the lens holds, every landmark on it in order. Follow the RIGHT section of visual_desc. A raised station '
+        '(rooftop, balcony, bridge deck): from the station itself, turned so. '
+        'All materials, lighting, and atmosphere must match View-Primary style reference. '
+        '24 mm lens, eye height, verticals upright and parallel, two-point perspective. '
+        'Empty location, no people, landscape/architectural photography.',
+    ),
+    (
+        'View-Primary-Opposite-Ortho-Wide',
+        'Wide hero-angle establishing shot from the curb of the RIGHT side, three quarters of the way along, turned '
+        'about 125 degrees left of View-Primary (looking back): the LEFT side of View-Primary (e.g. the far side of '
+        'the street) runs across the frame at a three-quarter angle, its stretch nearest the camera large at the '
+        'image-RIGHT, receding to the image-LEFT back toward the View-Primary camera, with the roadway along it; '
+        'show as long a run of that side as the lens holds, every landmark on it in order. Follow the LEFT section '
+        'of visual_desc. A raised station (rooftop, balcony, bridge deck): from the station itself, turned so. '
+        'All materials, lighting, and atmosphere must match View-Primary style reference. '
+        '24 mm lens, eye height, verticals upright and parallel, two-point perspective. '
         'Empty location, no people, landscape/architectural photography.',
     ),
 ]

@@ -84,9 +84,10 @@ def _anchor_visibility_block(anchor_points: dict, view_suffix: str, camera_ancho
             cx += fdx * inset / room_w0
         if room_d0 > 0:
             cy += fdy * inset / room_d0
-    # Depth axis physical dimension: Y-axis views → room depth (room_m[1]); X-axis views → room width (room_m[0])
+    # Depth axis physical dimension: Y-axis views → room depth (room_m[1]); X-axis views → room width (room_m[0]);
+    # a wide view's three-quarter heading → the place's extent along it
     depth_dim_m: float | None = (
-        float(room_m[1]) if fdy != 0 and len(room_m) >= 2 else
+        abs(fdx) * float(room_m[0]) + abs(fdy) * float(room_m[1]) if len(room_m) >= 2 else
         float(room_m[0]) if fdx != 0 and len(room_m) >= 1 else None
     )
     # Lateral axis: Y-axis views project room-X to image-X; X-axis views project room-Y to image-X.
@@ -203,7 +204,8 @@ def _anchor_visibility_block(anchor_points: dict, view_suffix: str, camera_ancho
         wx = float(obj.get('width_x', 0.0))
         dy = float(obj.get('depth_y', 0.0))
 
-        depth = (ox - cx) * fdx + (oy - cy) * fdy
+        depth = (((ox - cx) * fdx * room_w + (oy - cy) * fdy * room_d) / depth_dim_m if room_w and room_d and depth_dim_m
+                 else (ox - cx) * fdx + (oy - cy) * fdy)  # in metres: a three-quarter heading is a unit vector in them
 
         is_cam_anchor = _anchor_id(obj) in camera_anchor_labels
         cam_remark = '  ← CAMERA POSITION: camera lens is placed here' if is_cam_anchor else ''

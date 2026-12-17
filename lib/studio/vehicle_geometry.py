@@ -522,6 +522,10 @@ def _primary_seat(panel: dict, occ: list[Occupant]) -> str | None:
     return candidates[0].seat if candidates else None
 
 
+# a camera outside the car: said, or standing in the street, or at a view of the scene's outdoor place
+_OUTSIDE_CAMERA = re.compile(r'\b(outside|exterior)\b|\bfrom the (roadway|sidewalk|pavement|curb|kerb|street)\b|-view-')
+
+
 def choose_shot(panel: dict, occ: list[Occupant], body: Body, side: str = 'lhd') -> tuple[str, str]:
     """(shot id, reason): vehicle_shot, else camera_position keywords, else who is in frame."""
     explicit = panel.get('vehicle_shot')
@@ -558,7 +562,7 @@ def choose_shot(panel: dict, occ: list[Occupant], body: Body, side: str = 'lhd')
             return f'dash-{subject}', 'camera_position: dashboard'
         if re.search(r'between[- ]the[- ]front[- ]seats|between[- ]front[- ]seats|center console|centre console', cam):
             return 'front-center-back', 'camera_position: between front seats'
-        if re.search(r'\b(outside|exterior)\b', cam) and subject in SIDE_SEATS and len(framed) <= 1:
+        if _OUTSIDE_CAMERA.search(cam) and subject in SIDE_SEATS and len(framed) <= 1:
             return f'side-{subject}', 'camera_position: outside window'
         owner_text = cam.split('pov')[0] if 'pov' in cam else ''
         pov_actor = next((o for o in occ if owner_text and _matches(owner_text, actors.get(o.name, {'name': o.name}))), None)
@@ -773,6 +777,15 @@ CAR_SKETCH_WIDTH = 2.0  # portrait car sketch width over frame width, at least (
 
 
 @dataclass(frozen=True)
+class Street:
+    """The street outside a car in an area scene (room_blocking.with_street): its place, its view looking the way
+    the camera does, and the anchors that axis crosses beyond the car, nearest first."""
+    place: str
+    view: str
+    seen: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
 class Blocking:
     vehicle: str
     body_key: str
@@ -786,6 +799,7 @@ class Blocking:
     view_aspect: float = 0.0  # interior view PNG width / height (blocking_sketch.panel_blocking)
     gate: bool = False  # open gate: the sketch spans the whole GATE_ASPECT render, unmarked
     outsiders: tuple[Outsider, ...] = ()
+    street: Street | None = None
 
     @property
     def sketch_width(self) -> float:
@@ -818,29 +832,60 @@ class Blocking:
             u.name for u in self.outsiders if not _out_placement(self.camera, u, self.body, self.side)[1])
 
 
+_STREET_SCALES = ('EWS', 'WS', 'MWS')  # a street camera this wide shows the car in the street, not its cabin
+
+
+def _street_shot(panel: dict, scene: dict | None, lookup, in_frame: list[dict], at_car: set[str]) -> bool:
+    """In an area scene with an outdoor place, a panel aimed at someone away from the car (the woman at her café
+    table, over a rider's shoulder) or a wide street camera (_OUTSIDE_CAMERA): the street's blocking draws the car and
+    its riders (room_blocking.riders). A close shot on a rider, with her seen through the glass behind him, and a
+    written vehicle_shot are the cabin's."""
+    environment = (scene or {}).get('environment') or {}
+    if panel.get('vehicle_shot') or environment.get('kind') != 'area' or not any(
+            (lookup(f'{p}-View-Primary') or {}).get('type') == 'Outdoor' for p in environment.get('places') or []):
+        return False
+    if scale_of(panel) in _STREET_SCALES and _OUTSIDE_CAMERA.search((panel.get('camera_position') or '').lower()):
+        return True
+    focus = (panel.get('drama_requirements') or {}).get('focus_priority') or {}
+    target = str(focus.get('primary_target') or '') if isinstance(focus, dict) else ''
+    on_rider = any(_matches(target, a) for a in in_frame if (a.get('visual_ref') or a.get('name')) in at_car)
+    away = any((a.get('visual_ref') or a.get('name')) not in at_car for a in in_frame)
+    return away and not (on_rider and scale_of(panel) in _FACE_SCALES + ('MCU',))
+
+
+def cabin(base: str, lookup) -> tuple[str, str] | None:
+    """(body key, drive side) of a vehicle from its Exterior and interior refs; None when no car cabin fits."""
+    infos = [i for i in (lookup(f'{base}{s}') for s in ('-Exterior', *INTERIOR_SUFFIXES)) if i]
+    if not (body_key := resolve_body(infos)):
+        return None
+    return body_key, drive_side(next((i for i in infos if i.get('drive_side')), None))
+
+
 def panel_blocking(panel: dict, scene: dict | None, lookup, aspect: str = '9:16') -> Blocking | None:
     """`lookup(name) -> ref JSON | None`."""
     base = vehicle_base(panel, scene, lookup)
     if not base:
         return None
-    infos = [i for i in (lookup(f'{base}{s}') for s in ('-Exterior', *INTERIOR_SUFFIXES)) if i]
-    if not (body_key := resolve_body(infos)):
+    if not (found := cabin(base, lookup)):
         _no_cabin(base)
         return None
+    body_key, side = found
     body = BODIES[body_key]
-    side = drive_side(next((i for i in infos if i.get('drive_side')), None))
     cast = scene_cast(panel, scene)
     occ = occupants(panel, side, body, cast)
     seated = {o.name for o in occ}
     outs = outsiders(panel, occ, body, side, cast)
     occ = facing_outsiders(occ, outs, panel, body, side)
     in_frame = [a for a in panel.get('state', {}).get('actors', []) if a.get('in_frame')]
-    def outside(a):
-        return a.get('vehicle_position') == 'outside' or bool(_OUTSIDE.search((a.get('position') or '').lower()))
+    def outside(a):  # said so, or placed at an anchor of a place and in no vehicle
+        return a.get('vehicle_position') == 'outside' or bool(_OUTSIDE.search((a.get('position') or '').lower())) \
+            or a.get('vehicle_position') == 'none' and bool((a.get('placement') or {}).get('anchor'))
 
     # someone in frame half in the car (leaning out of a door, at the rear glass) breaks seat geometry
     if not seated & {a.get('visual_ref') or a.get('name') for a in in_frame} or any(
             (a.get('visual_ref') or a.get('name')) not in seated and not outside(a) for a in in_frame):
+        return None
+    if _street_shot(panel, scene, lookup, in_frame, seated | {u.name for u in outs}):
         return None
     shot, reason = choose_shot(panel, occ, body, side)
     ratio, scale, subject, group = parse_aspect(aspect), scale_of(panel), _primary_seat(panel, occ), len(in_frame) >= 2
@@ -1004,6 +1049,12 @@ def seat_truth(b: Blocking) -> dict[str, tuple]:
     return truth
 
 
+def street_line(street: Street) -> str:
+    seen = f": {', then '.join(f'[{i}]' for i in street.seen)}" if street.seen else ''
+    return (f'Beyond the glass behind them: the street of {street.place}, as its reference {street.view} shows it'
+            f'{seen}.')
+
+
 def blocking_block(b: Blocking, with_sketch: bool = False, band: bool = True) -> str:
     """band: the sketch is sent whole, its frame a band (False: no band note); an open gate's sketch spans the render
     (`blocking.gate_line`, in the panel prompt)."""
@@ -1025,6 +1076,7 @@ def blocking_block(b: Blocking, with_sketch: bool = False, band: bool = True) ->
         f'Shot: {b.shot} — camera {where}; lens ≈ {equivalent_focal_mm(b.camera)} mm full-frame equivalent.',
         size,
         _background(b.camera, body),
+        *([street_line(b.street)] if b.street else []),
     ]
     for o in b.occupants:
         if o.seat == shoulder:

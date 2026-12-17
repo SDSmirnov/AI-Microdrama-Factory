@@ -15,7 +15,7 @@ import time
 import wave
 from io import BytesIO
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 import requests
 
@@ -64,19 +64,27 @@ def _save_speech(audio: bytes, out: Path) -> None:
         raise RuntimeError(f"ffmpeg → {out.suffix}: {done.stderr.decode(errors='replace').strip()[:300]}")
 
 
-def _post_json(url: str, payload: dict, headers: dict, timeout: int) -> dict:
-    """POST `payload`, raise on an HTTP error, return the JSON reply; request and outcome go to the LLM trace."""
+def _post_json(url: str, payload: dict, headers: dict, timeout: int,
+               fold: Callable[[requests.Response], dict] | None = None) -> dict:
+    """POST `payload`, raise on an HTTP error, return the JSON reply; request and outcome go to the LLM trace.
+    With `fold` the body is streamed and `fold` turns it into the reply (an SSE completion into its JSON)."""
     rid = trace.request(url, payload)
     resp = None
     try:
-        resp = requests.post(url, json=payload, headers=headers, timeout=timeout)
+        stream = {"stream": True} if fold else {}  # unstreamed calls send what they always sent
+        resp = requests.post(url, json=payload, headers=headers, timeout=timeout, **stream)
         _raise_with_body(resp)
-        data = resp.json()
+        data = fold(resp) if fold else resp.json()
     except Exception as e:
         trace.response(rid, getattr(resp, "status_code", None), error=str(e))
         raise
+    finally:
+        if fold and resp is not None:
+            resp.close()  # a fold may stop at [DONE] before the body ends
     trace.response(rid, resp.status_code, data)
     return data
+
+
 OPENROUTER_VIDEOS_URL = "https://openrouter.ai/api/v1/videos"
 
 # The animator is selectable: Grok 1.5 (default), Grok 1.5 Lite

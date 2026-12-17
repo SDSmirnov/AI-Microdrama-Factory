@@ -58,7 +58,7 @@ docker compose up webserver                  # viewer: http://localhost:5005/web
 - **Variation**: a separate ref `<Name>-<Variant-Label>` (a costume, an injury, a later look), linked by `character_ref`; the base lists them in `variations`. A panel actor picks one through `visual_ref`.
 - **Views**: one ref per camera, rendered empty.
   - A room has 10 views; VFE (`View-From-Entrance`) is truth.
-  - An outdoor place has 4 views; `View-Primary` is truth. A rooftop has 9.
+  - An outdoor place has 6 views: Primary, Opposite, the two Ortho views and their wide three-quarter views (`view_catalog.WIDE_VIEWS`); `View-Primary` is truth. A rooftop has 9.
   - A vehicle has `Exterior` plus two interior views.
 - **Anchors**: `anchor_points` on the truth view's JSON, with ids from `room_vocabulary`. They are the place's geometry; sketches, positions and cameras are computed from them. **The screenplay is placed on anchor ids: never regenerate anchors of a place that has a screenplay.**
 - **Coordinates**: x runs image-left → image-right from the entrance; y runs entrance → far wall.

@@ -72,12 +72,15 @@ An anchor on a side wall (a quarter turn) is fine for a reaction cutaway.
 
 ## OUTDOOR SCENES
 
-All four outdoor views stand at one camera STATION and turn in place (anchor coordinates: x grows to View-Primary's right,
+The outdoor views look from the place's camera STATIONS (anchor coordinates: x grows to View-Primary's right,
 y grows ahead of it):
 - `{Location}-View-Primary` — faces AHEAD (+y), the primary direction (toward the canonical background landmark)
 - `{Location}-View-Opposite` — faces BEHIND (−y); left/right swapped vs. View-Primary
 - `{Location}-View-Ortho-Primary` — faces RIGHT (+x), e.g. the near facade of a street head-on
 - `{Location}-View-Ortho-Opposite` — faces LEFT (−x), e.g. across the street to the far side
+- `{Location}-View-Primary-Ortho-Wide` — a wide three-quarter angle at the RIGHT side from the left curb, down the
+  place: a long run of the near facade, a car passing along it
+- `{Location}-View-Primary-Opposite-Ortho-Wide` — the same at the LEFT side from the right curb, back up the place
 
 Code picks the heading from the anchor camera_position names: name an anchor on the side the camera looks from (the car
 in the street to see the café facade, the café to see across the street).

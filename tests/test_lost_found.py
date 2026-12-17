@@ -50,6 +50,11 @@ class CollectTests(unittest.TestCase):
         self.assertEqual(lost_found.collect(story({'detour': 'flashback', 'panels': [shot(1, DROPPED)]}), LOOKUP), {})
 
 
+    def test_a_thing_rolling_past_an_anchor_is_not_left_there(self):
+        rolling = {'name': 'Bag', 'position': 'on [window-zone]', 'prop_change': 'rolls past it toward the door'}
+        self.assertEqual(lost_found.collect(story({'panels': [shot(1, rolling)]}), LOOKUP), {})
+
+
 class DressTests(unittest.TestCase):
     def setUp(self):
         self.dir = Path(tempfile.mkdtemp())

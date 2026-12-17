@@ -53,7 +53,7 @@
 - **Inside vs outside**:
   - People outside a vehicle or building are never set in its rooms (`episodes.DETOUR_RULE`).
   - Only the narratives keep the source language; every other field is English, with ref and anchor ids verbatim, speaker labels included (`episodes.FIELD_LANGUAGE`).
-  - Riders' scenes may cut outside to the vehicle as an `area`, with no one out there.
+  - Riders' scenes may cut outside to the vehicle as an `area`, with no one out there; riding past a place is an `area` of the vehicle and that place, whose blocking puts the street behind the glass (docs/blocking.md, Cars).
   - The bible makes open air or water an Outdoor place (`archivist._RULES` 5, 7).
 - **Detours** (`detour`: `flashback` | `foresight` | `vision`; older `flashback: true`, read by `utils.detour`):
   - A detour is its own scene with `new_location`, outside the 1–3 scene limit: a glimpse of 2–4 panels (`DETOUR_PANEL_COUNTS`) or a remembered scene of any style count.
