@@ -1,7 +1,7 @@
 """Checks on the episode plan that code can see and a weak model gets wrong: a scene whose P-blocks are not its
 panel_count (the scene passes write exactly panel_count panels, so the rest is lost), a line the episode's
 rewritten_condensed_narrative keeps that no DIALOGUE SEED speaks, a seed cut off mid-sentence, a time cut inside a
-scene, and a source line or
+scene, a shared seed without its speakers, a named person a panel shows outside its scene, and a source line or
 thought no panel voices (a narrative squeezed to a summary passes every check against itself: `beat_issues`). The script editor
 must not add lines: `added_lines` finds one neither the draft nor the source has."""
 import math
@@ -12,6 +12,7 @@ from lib.studio.ledger import Issue
 
 P_BLOCK = re.compile(r'^P(\d+) \[', re.M)
 _SEED = re.compile(r'DIALOGUE SEED:([^\n]*)')
+_ACTION = re.compile(r'ACTION:(.*?)(?=\s+[A-Z][A-Z ]{3,}:|$)', re.M)  # to the next field, a one-line block's too
 _SENTENCE = re.compile(r'(?<=[.!?…])\s+')
 _DASH = re.compile(r'\s+[—–]\s+')
 _REST = 2  # words a source sentence must go on past a seed for the seed to be a cut fragment
@@ -22,8 +23,10 @@ _NEAR, _NEAR_WORDS = 0.8, 6  # a long narrative sentence whose words the seeds k
 _LISTED = 8  # missing lines named in one issue
 # a panel past a scene's first that jumps in time: 'CUT TO a later time in a separate bay', 'ECU a year later at the
 # desk' (Learning E02 EP5); the first panel may open on 'months later', the scene's own time
+# Sevens S5.1 P7 'Time has passed: the sun is low', P8 supper at dusk, one scene with the afternoon talk
 _TIME_CUT = re.compile(r'\bCUT TO\b|\b(?:a|some) later (?:time|day|date)\b|'
-                       r'\b(?:hours|days|weeks|months|years|an hour|a day|a week|a month|a year) later\b', re.I)
+                       r'\b(?:hours|days|weeks|months|years|an hour|a day|a week|a month|a year) later\b|'
+                       r'\b(?:time|some time|hours) (?:has|have|had) passed\b|\blater that (?:day|evening|night)\b', re.I)
 
 
 def norm(text: str) -> str:
@@ -100,6 +103,7 @@ _SPEAKER = re.compile(r'^\s*([^\W\d][\w-]*(?:\s*\([^)]*\))?)\s*:\s*(.+)$')
 
 # 'A (male): "…" / B (female): "…"' or 'A: “…” B: “…”' (Sevens S3.1 P1): one seed, two lines
 _PARTS = re.compile(r'\s+/\s+|(?<=[”"])\s+(?=[^\W\d][\w-]*(?:\s*\([^)]*\))?\s*:\s*[“"«])')
+_SILENCE = re.compile(r'\W*silence\W*', re.I)
 _WRAPPED = re.compile(r'^["“„](.*)["”“]$', re.S)  # a line in straight or curly quotes; «» nest, so quotes() reads them
 
 
@@ -108,7 +112,7 @@ def _lines(seed: str) -> list[tuple[str, str]]:
     "…" quotes or read from its «» ones, else the text after its speaker."""
     out = []
     for part in map(str.strip, _PARTS.split(seed)):
-        if not part or re.fullmatch(r'\W*silence\W*', part, re.I):
+        if not part or _SILENCE.fullmatch(part):
             continue
         m = _SPEAKER.match(part)
         head, text = (m.group(1) + ':', m.group(2).strip()) if m else ('', part)
@@ -123,13 +127,26 @@ def _lines(seed: str) -> list[tuple[str, str]]:
     return out
 
 
-def _seeds(scene: dict) -> list[tuple[int, str, bool]]:
-    """(panel, line, voiceover) per spoken line of each panel's DIALOGUE SEED, quoted or after its speaker."""
+def _blocks(scene: dict) -> list[tuple[int, str]]:
+    """(panel, its block) of a scene's P-blocks; 0 for the text before the first."""
+    return [(int(m[1]) if (m := P_BLOCK.match(b)) else 0, b)
+            for b in re.split(r'(?=^P\d+ \[)', scene.get('scene_instructions') or '', flags=re.M)]
+
+
+def _seeds(scene: dict, runs: bool = False) -> list[tuple[int, str, bool]]:
+    """(panel, line, voiceover) per spoken line of each panel's DIALOGUE SEED, quoted or after its speaker; with
+    runs, one speaker's consecutive lines in a seed are one ('Janet: “When I had my Victim in the sights—” / Janet:
+    “when I saw how easily I could—”' is one sentence, Sevens S5.1 P4)."""
     out = []
-    for block in re.split(r'(?=^P\d+ \[)', scene.get('scene_instructions') or '', flags=re.M):
-        panel = int(m.group(1)) if (m := P_BLOCK.match(block)) else 0
+    for panel, block in _blocks(scene):
         for seed in _SEED.findall(block):
-            out += [(panel, line, bool(re.search(r'\bVO\b[^:]*:\s*$', before))) for before, line in _lines(seed)]
+            prev = None
+            for before, line in _lines(seed):
+                if runs and before and before == prev:
+                    out[-1] = (panel, f'{out[-1][1]} {line}', out[-1][2])
+                else:
+                    out.append((panel, line, bool(re.search(r'\bVO\b[^:]*:\s*$', before))))
+                prev = before
     return out
 
 
@@ -151,13 +168,68 @@ def cut_issues(screenplay: dict) -> list[Issue]:
     issues = []
     for ep in screenplay.get('episodes') or []:
         for scene in ep.get('scenes') or []:
-            for block in re.split(r'(?=^P\d+ \[)', scene.get('scene_instructions') or '', flags=re.M):
-                m = P_BLOCK.match(block)
-                action = re.search(r'ACTION:([^\n]*)', block)
-                if m and int(m[1]) > 1 and action and (cut := _TIME_CUT.search(action[1])):
-                    issues.append(Issue(f"{ep.get('episode_id')}.{scene.get('scene_local_id')}", int(m[1]), '',
+            for panel, block in _blocks(scene):
+                action = _ACTION.search(block)
+                if panel > 1 and action and (cut := _TIME_CUT.search(action[1])):
+                    issues.append(Issue(f"{ep.get('episode_id')}.{scene.get('scene_local_id')}", panel, '',
                                         f"cuts in time ('{cut[0]}'): end the scene before this panel and open a new "
                                         "scene with it. " + SCENE_GROWS))
+    return issues
+
+
+def speaker_issues(screenplay: dict) -> list[Issue]:
+    """A seed holding several lines that leaves one without its speaker: Pass 3 guesses who says it (Sevens S4.2 P9
+    gave one speech in two parts, read as two voices) (`prompts.PANEL_IS_SHOT`)."""
+    issues = []
+    for ep in screenplay.get('episodes') or []:
+        for scene in ep.get('scenes') or []:
+            for panel, block in _blocks(scene)[1:]:
+                for seed in _SEED.findall(block):
+                    parts = [x for x in map(str.strip, _PARTS.split(seed)) if x and not _SILENCE.fullmatch(x)]
+                    if len(parts) > 1 and not all(_SPEAKER.match(x) for x in parts):
+                        issues.append(Issue(f"{ep.get('episode_id')}.{scene.get('scene_local_id')}", panel, '',
+                                            f"DIALOGUE SEED «{seed.strip()}» holds {len(parts)} lines without "
+                                            "naming each one's speaker: write Name: “…” / Name: “…”; one person's "
+                                            "speech is one part"))
+    return issues
+
+
+def _people(screenplay: dict) -> dict[str, re.Pattern]:
+    """Each cast character's id or a name word no other character shares ('Janet-Marie-Patzig' → Janet, Marie,
+    Patzig) and the plan never writes in lower case (a common noun: 'Cab' of 'Cab-Driver' is a cab), never inside
+    another hyphenated name ('Daphne-Letter' is a prop): a role-word extra (visual_ref '') has none a panel could
+    name."""
+    cast = {e['character'] for ep in screenplay.get('episodes') or [] for s in ep.get('scenes') or []
+            for e in (s.get('entry_state') or []) + (s.get('exit_state') or [])
+            if isinstance(e, dict) and e.get('character') and e.get('visual_ref')}
+    lower = set(re.findall(r'\b[^\W\d_A-ZА-ЯЁ][\w]*', ' '.join(s.get('scene_instructions') or ''
+                                                               for ep in screenplay.get('episodes') or []
+                                                               for s in ep.get('scenes') or [])))
+    words = {c: {w for w in re.split(r'[\W_]+', c) if len(w) > 2 and w[0].isupper() and w.lower() not in lower}
+             for c in cast}
+    own = {c: [c, *(w for w in ws if not any(w in other for o, other in words.items() if o != c))]
+           for c, ws in words.items()}
+    return {c: re.compile(rf"(?<![\w-])(?:{'|'.join(map(re.escape, names))})(?![\w-])") for c, names in own.items()}
+
+
+def presence_issues(screenplay: dict) -> list[Issue]:
+    """A panel whose ACTION names a cast character the scene's entry and exit states leave out: drawn without their
+    reference, in a place the scene has not got (Sevens S4.1: Janet at the cafe seen through the cab window of a
+    Cab-only scene)."""
+    people, issues = _people(screenplay), []
+    for ep in screenplay.get('episodes') or []:
+        for scene in ep.get('scenes') or []:
+            here = {e.get('character') for e in (scene.get('entry_state') or []) + (scene.get('exit_state') or [])
+                    if isinstance(e, dict)}
+            for panel, block in _blocks(scene) if here else ():
+                action = _ACTION.search(block)
+                for who, named in people.items():
+                    if panel and action and who not in here and named.search(action[1]):
+                        issues.append(Issue(f"{ep.get('episode_id')}.{scene.get('scene_local_id')}", panel, who,
+                                            f"the ACTION shows {who}, who is not in the scene's entry_state or "
+                                            "exit_state: a person seen from here in another place (through a window, "
+                                            "across a street) makes the environment an area of both places with them "
+                                            "in entry_state; else keep them out of the panel"))
     return issues
 
 
@@ -199,7 +271,7 @@ def fragment_issues(screenplay: dict, source: str) -> list[Issue]:
     issues = []
     for ep in screenplay.get('episodes') or []:
         for scene in ep.get('scenes') or []:
-            for panel, line, voiceover in _seeds(scene):
+            for panel, line, voiceover in _seeds(scene, runs=True):
                 for s in () if voiceover else sentences(line):
                     if len(s.split()) < 2 or s in known:
                         continue
@@ -228,10 +300,26 @@ def _stems(text: str, n: int = _STEM) -> set[str]:
     return {w[:n] for w in norm(text).split() if len(w) >= _STEM_MIN}
 
 
+# narration that is a character's mind (prompts.NARRATIVE_KEPT): Sevens S4 'How could he be proud of this one?', 'It's
+# too easy, he told himself' were lost while every quoted line was voiced
+_THINKS = re.compile(r'\b(?:thought|wonder(?:ed|s|ing)?|(?:told|asked) (?:him|her|them)sel(?:f|ves)|(?:по)?думал\w*'
+                     r'|сказал\w* себе|спросил\w* себя)\b', re.I)
+_INLINE_QUOTE = re.compile(r'[“"„«][^”"“»]*[”"“»]')
+
+
+def _kind(para: str) -> str | None:
+    """'line' for a paragraph someone speaks ('— …' or opening “…”), 'thought' for one they think: opening «…», or
+    narration asking a question or naming the thinking outside its quotes; None for narration, shown not voiced."""
+    if para[0] in '—–' + _OPEN:
+        return 'line'
+    bare = _INLINE_QUOTE.sub('', para)
+    return 'thought' if para[0] == '«' or '?' in bare or _THINKS.search(bare) else None
+
+
 def beats(source: str) -> list[tuple[int, str]]:
-    """(paragraph index, kind) of each paragraph someone speaks ('— …' or opening “…”: 'line') or thinks (opening
-    «…»: 'thought'): the story the panels must carry. Narration between them is shown, not voiced."""
-    return [(i, 'thought' if p[0] == '«' else 'line') for i, p in enumerate(_paras(source)) if p[0] in '—–«' + _OPEN]
+    """(paragraph index, kind) of each paragraph someone speaks or thinks (`_kind`): the story the panels must
+    carry."""
+    return [(i, kind) for i, p in enumerate(_paras(source)) if (kind := _kind(p))]
 
 
 def _echo(stems: set[str], text_stems: set[str]) -> float:
@@ -309,7 +397,7 @@ def _beat_issue(paras: list[str], i: int, kind: str) -> Issue:
     words = paras[i].split()
     excerpt = ' '.join(words[:_EXCERPT]).strip('«»"“”') + (' …' if len(words) > _EXCERPT else '')
     how = ("give it a DIALOGUE SEED quoting it" if kind == 'line' else
-           "give it a panel whose DIALOGUE SEED is a VO condensing it to its point in 4–5 words")
+           "voice it in a panel's DIALOGUE SEED as a VO condensing it to its point in 4–5 words")
     return Issue('*', 'text', '', f"no panel voices the {'spoken line' if kind == 'line' else 'thought'} «{excerpt}» — "
                                   f"{how} and keep it in rewritten_condensed_narrative, or drop it whole only if it "
                                   "is a minor beat")
@@ -356,9 +444,11 @@ def last_told(screenplay: dict, source: str) -> str:
 
 
 def form_issues(screenplay: dict | None, source: str) -> list[Issue]:
-    """What a plan gets wrong in the panels it has: P-blocks, time cuts in a scene, unspoken kept lines, cut seeds."""
-    return (count_issues(screenplay or {}) + cut_issues(screenplay or {}) + coverage_issues(screenplay or {})
-            + fragment_issues(screenplay or {}, source))
+    """What a plan gets wrong in the panels it has: P-blocks, time cuts in a scene, unnamed speakers, people outside
+    their scene, unspoken kept lines, cut seeds."""
+    plan = screenplay or {}
+    return (count_issues(plan) + cut_issues(plan) + speaker_issues(plan) + presence_issues(plan)
+            + coverage_issues(plan) + fragment_issues(plan, source))
 
 
 def plan_issues(screenplay: dict | None, source: str, episodes_count: int | None = None,

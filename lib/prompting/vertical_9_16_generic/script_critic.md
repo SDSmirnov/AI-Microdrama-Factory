@@ -12,7 +12,7 @@ Judge the plan as visual drama, not as a transcription. Cuts, merged moments, an
 
 ## What to flag
 
-Check in priority order (story and comprehension breaks first, visual craft second):
+Check in priority order (story and comprehension breaks first, visual craft second), in one pass: go through the scenes once, and a category you have judged fine for a scene stays settled — never re-check it.
 
 1. **Broken logic** — Continuity or causality fails: a character appears before being introduced, speaks someone else's line, acts on information not yet revealed, or jumps across time or space without a transition.
 2. **Lost viewer** — On screen, a first-time viewer cannot tell who someone is, where or when we are, what a character wants, or what just changed.

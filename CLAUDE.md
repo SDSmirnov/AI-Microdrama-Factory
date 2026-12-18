@@ -40,7 +40,7 @@ make test-fast                               # skip slow Blender render tests (~
 make lint                                    # ruff check
 ```
 
-- **Makefile defaults**: `LLM=gemini`, `STYLE=vertical_9_16_long_arc`, `PROVIDER=grok`, `NOVEL=s01e23.txt`, `SCENE=all`, `PANEL=all`. The CLI's own `--style` default is `vertical_9_16_microdrama`.
+- **Makefile defaults**: `LLM=openrouter`, `STYLE=action_movie_16_9_wide/`, `PROVIDER=grok-openrouter`, `NOVEL=s01e001.txt`, `TARGET_LANGUAGE=English`, `SCENE=all`, `PANEL=all`, DeepSeek text and QA models (`AI_*_MODEL`), `AI_RENDER3D=pyvista`. The CLI's own `--style` default is `vertical_9_16_microdrama`.
 - **Variables to flags**: make variables become CLI flags (`FORCE=1` → `--force`, `ROOMS=a,b` → `--rooms a,b`, `DRY_RUN=1` → `--dry-run`); the target in `Makefile` has the exact mapping. `AI_*` variables are exported as environment variables.
 - **API keys**: `OPENROUTER_API_KEY`, `IMG_AI_API_KEY` (Gemini, Veo, TTS), `XAI_API_KEY`, `ELEVEN_API_KEY`. Everything else is in [docs/environment.md](docs/environment.md).
 
@@ -93,14 +93,15 @@ A rule that the render, critique and QA prompts must all agree on is one constan
 | `prompts.POSTURE_CLASSES` | a posture is a base class (a runner is standing) |
 | `prompts.JUST_BEFORE` / `JUST_BEFORE_QA` | `visual_start` is the moment before the motion (the fist raised, not the punch landed), never its end state (`panel_lint.done_issues`); Pass 3 performs it; QA accepts the anticipation pose |
 | `prompts.DIALOGUE_ADAPTATION` | drop a minor beat whole, keep each kept line whole, never a fragment; a speech over the word cap splits at sentence ends over panels, only a single over-cap sentence is condensed; a question keeps its answer; a reveal's line is never minor; speech the source reports may be staged as the line it reports (`plan_lint.reported`) |
-| `prompts.NARRATIVE_KEPT` | the condensed narrative is the passage tightened, never a summary; a thought that drives the story is a beat, kept and voiced by a 4–5 word VO; too few panels is never less text, up to the style's `keep_beats` share (`plan_lint.beat_issues`) |
+| `prompts.NARRATIVE_KEPT` | the condensed narrative is the passage tightened, never a summary; a thought that drives the story, quoted or in plain narration, is a beat, kept and voiced by a 4–5 word VO; too few panels is never less text, up to the style's `keep_beats` share (`plan_lint.beat_issues`) |
 | `prompts.SCENE_GROWS` | a scene is one place in one continuous time: more beats raise its panel_count; a new scene only at a cut of place or time (`episodes.fit_scenes`) |
+| `prompts.PANEL_IS_SHOT` | a panel is a shot, not a line: a quick exchange shares one panel's seed, `Name: “…” / Name: “…”`; a reaction gets a panel only when stated or after a reveal (plan schema `panel_count`, episode prompts; `plan_lint.speaker_issues`) |
 | `prompts.FULL_TEXT` | said after the chapter text: the plan covers it to its last line, which it quotes; a plan that stops short is asked for the rest (`plan_lint.uncovered`) |
 | `prompts.IMPLIED_PEOPLE` | an act done with an unnamed someone (buying, being served) shows them as a role-word extra; a public place in use has its staff |
 | `prompts.EVERYDAY_CARRY` | what a person surely carries for their era, sex, job and occasion is a bible feature, `source: inferred`; casting may draw its visible carrier (bible enrichment; `archivist.carry_gaps` logs a person with none) |
 | `prompts.OPEN_FRONT` | a business open onto a street is part of that Outdoor place; its indoor hall is a Room (names merge, casting) |
 | `prompts.SCALE_RHYTHM` | at most 3 panels in a row at one scale, 3 scales in a long scene, a scene cuts to another scale than the last one ended on (Pass 1, critic; `panel_lint.scale_issues`) |
-| `prompts.INTENSITY_FIRST` | panels go to the most intense moments; a spectacle is shown, its performers actors, its watchers extras (episode plan, Pass 1, Pass 1A) |
+| `prompts.INTENSITY_FIRST` | panels go to the most intense moments; a spectacle is shown, its performers actors, its watchers extras; each physical beat of a climax is a panel, a full scene condenses its talk instead (episode plan, Pass 1, Pass 1A) |
 | `prompts.REMOTE_PARTY` | the far end of a call is in another place: shown only in a crosscut of both places, else heard only, as voiceover (episode plan, Pass 1A; `panel_lint.call_issues`) |
 | `prompts.SECRET_KEPT` | what a reveal shows on a body stays hidden in every earlier panel of its bearer, across episodes |
 | `prompts.CAR_SEATED` | car seat posture: belted front seats (`BELTED_SEATS`) keep the body square, only the head turns; a rear passenger may turn and lean |

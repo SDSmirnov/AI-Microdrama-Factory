@@ -238,7 +238,7 @@ P1 [hook_type | SCALE | LOCATION]:
   EMOTION: [physics of the primary face — micro-expression, not a label; e.g. "jaw set, lips compressed, eyes tracking her hands not her face"]
   STAKE OBJECT: [one prop or environmental detail that carries the scene's subtext]
   STATE: [what changes from visual_start to visual_end — dramatic meaning, not the action]
-  DIALOGUE SEED: [the source's own ≤{{DIALOGUE_WORDS}}-word line, or "— silence —", or "VO: [inner monologue 4–5 words]"]
+  DIALOGUE SEED: [Name: “the source's own ≤{{DIALOGUE_WORDS}}-word line” (an exchange in one shot: Name: “…” / Name: “…”), "— silence —", or "VO: [inner monologue 4–5 words]"]
   THREAD→P[N+1]: [required when STATE describes an action started but not completed within this panel — one sentence: what the next panel's visual_start must open on to resolve this thread. Omit when action resolves within this panel's motion_prompt.]
 
 P⌈N×0.78⌉ [pivot | ECU | LOCATION]:  ← e.g. P7 for N=9, P5 for N=6, P10 for N=12

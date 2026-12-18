@@ -355,6 +355,23 @@ def _setting_issue(scene: dict, kinds: dict[str, str], complexes: dict[str, str]
     return None
 
 
+def _spot_issues(scene: dict, sid: str, spots: dict[str, set[str]]) -> list[Issue]:
+    """An entry spot that is an anchor of a place the scene has not got: the person stands elsewhere (Sevens S4.1:
+    Janet at the cafe's f-janets-table in a Cab-only scene, seen through its window). An exit spot may be elsewhere:
+    getting out of a taxi onto the sidewalk ends a car scene."""
+    own = {area_of(p).lower() for p in scene_places(scene)}
+    here = set().union(*(spots.get(p, set()) for p in own))
+    issues = []
+    for item in scene.get('entry_state') or []:
+        spot = (item.get('place') or '').strip() if isinstance(item, dict) else ''
+        if spot and spot not in here and (away := next((p for p, ids in spots.items() if spot in ids), None)):
+            issues.append(Issue(sid, 'entry', item.get('character', ''),
+                                f"starts at {spot}, a spot of {away}, which is no place of this scene: someone seen "
+                                "from here in another place (through a window, across a street) makes the "
+                                "environment an area of both places; else place them in this scene's place"))
+    return issues
+
+
 def _interior(place: str, kinds: dict[str, str]) -> bool:
     """A room, or a vehicle named bare (its cabin); a vehicle's Exterior and an outdoor place are no interior."""
     return not place.endswith('-Exterior') and kinds.get(area_of(place).lower()) in ('room', 'vehicle')
@@ -477,11 +494,13 @@ def screenplay_issues(screenplay: dict, refs: dict | None = None, detour_ids: se
             kinds[area] = t  # a walk-in vehicle's room views share its place: it stays a vehicle
             if info.get('complex'):
                 complexes[area] = info['complex']
+    spots = {p.lower(): ids for p, ids in anchor_ids(refs).items()} if kinds else {}
     for ep in screenplay.get('episodes', []) if kinds else ():
         for scene in ep.get('scenes', []):
+            sid = f"{ep.get('episode_id')}.{scene.get('scene_local_id')}"
             for message in filter(None, (_setting_issue(scene, kinds, complexes), _rider_issue(scene, kinds))):
-                issues.append(Issue(f"{ep.get('episode_id')}.{scene.get('scene_local_id')}", 'scene',
-                                    scene.get('location', ''), message))
+                issues.append(Issue(sid, 'scene', scene.get('location', ''), message))
+            issues += _spot_issues(scene, sid, spots)
     for (_, prev), (ep_id, cur) in (pair for line in lines.values() for pair in zip(line, line[1:])):
         sid = f"{ep_id}.{cur.get('scene_local_id')}"
         if cur.get('transition_in') == 'new_location' and _same_place(prev, cur):

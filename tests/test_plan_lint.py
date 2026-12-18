@@ -359,6 +359,55 @@ REFS = {'Karlos': {'type': 'Character'}, 'English-Girl': {'type': 'Character'},
         'Annex-Driveway-View-Primary': {'type': 'Outdoor'}}
 
 
+class SharedShotTests(unittest.TestCase):
+    """Sevens S4 after one shot took a quick exchange (prompts.PANEL_IS_SHOT): a shared seed names its speakers, a
+    person a panel shows is in the scene, a thought in plain narration is a beat."""
+    FRELAINE = {'character': 'Stanton-Frelaine', 'place': 'Cab', 'visual_ref': 'Stanton-Frelaine'}
+    DRIVER = {'character': 'Cab-Driver', 'place': 'Cab', 'visual_ref': ''}
+    JANET = {'character': 'Janet-Marie-Patzig', 'place': 'zone-table', 'visual_ref': 'Janet-Marie-Patzig'}
+
+    def _plan(self, action: str, entry: list, *more: dict) -> dict:
+        cab = {'scene_local_id': 1, 'panel_count': 1, 'entry_state': entry, 'exit_state': entry,
+               'scene_instructions': f"P1 [engage | CU | Cab]:\nACTION: {action}\nDIALOGUE SEED: — silence —"}
+        return {'episodes': [{'episode_id': 4, 'scenes': [cab, *more]}]}
+
+    def test_a_shared_seed_names_each_speaker(self):  # S4.2 P9: one speech in two parts read as two voices
+        bare = scene(['“I am a bad, bad girl.” / “So I signed for ECB.”'])
+        named = scene(['Frelaine: “Janet what?” / Janet: “Janet Patzig.”', '“Hello.” / — silence —', '“Sure.”'])
+        self.assertEqual(len(plan_lint.speaker_issues({'episodes': [{'episode_id': 4, 'scenes': [bare]}]})), 1)
+        self.assertEqual(plan_lint.speaker_issues({'episodes': [{'episode_id': 4, 'scenes': [named]}]}), [])
+
+    def test_a_person_seen_from_a_scene_is_in_it(self):  # S4.1 P2: Janet through the window of a Cab-only scene
+        cafe = {'scene_local_id': 2, 'entry_state': [self.JANET], 'scene_instructions': ''}
+        seen = self._plan("Through the window, Janet's hands lie flat on the table. A waiter passes.",
+                          [self.FRELAINE, self.DRIVER], cafe)
+        issues = plan_lint.presence_issues(seen)
+        self.assertEqual([(i.panel_index, i.character) for i in issues], [(1, 'Janet-Marie-Patzig')])
+        self.assertIn('area of both places', issues[0].message)
+        area = self._plan("Through the window, Janet's hands lie flat on the table.",
+                          [self.FRELAINE, self.DRIVER, self.JANET])
+        self.assertEqual(plan_lint.presence_issues(area), [])
+
+    def test_one_speakers_run_is_one_sentence_for_the_fragment_check(self):  # S5.1 P4
+        source = '“When I had my Victim in the sights—when I saw how easily I could—I could—”'
+        seed = 'Janet: “When I had my Victim in the sights—” / Janet: “when I saw how easily I could—I could—”'
+        self.assertEqual(plan_lint.fragment_issues({'episodes': [{'episode_id': 5, 'scenes': [scene([seed])]}]},
+                                                   source), [])
+
+    def test_time_passing_inside_a_scene_is_a_cut(self):  # S5.1 P7: afternoon talk, then supper at dusk
+        block = 'P1 [dialogue | MS | Cafe]:\nACTION: talk.\nP2 [narrative | MS | Cafe]:\nACTION: Time has passed: the sun is low.'
+        play = {'episodes': [{'episode_id': 5, 'scenes': [{'scene_local_id': 1, 'scene_instructions': block}]}]}
+        [issue] = plan_lint.cut_issues(play)
+        self.assertEqual(issue.panel_index, 2)
+
+    def test_a_thought_in_plain_narration_is_a_beat(self):  # S4: the Tens Club motive was lost, every quote voiced
+        source = ('The taxi crawled by the cafe.\n\n'
+                  'It’s too easy, he told himself. He was used to a real chase.\n\n'
+                  'How could he be proud of this one? What would the Tens Club say?\n\n'
+                  '“Are you a Victim?” he asked.')
+        self.assertEqual(plan_lint.beats(source), [(1, 'thought'), (2, 'thought'), (3, 'line')])
+
+
 class LooksAndCarsTests(unittest.TestCase):
     def test_a_character_never_wears_another_persons_look(self):
         sp = {'episodes': [{'episode_id': 1, 'scenes': [{'scene_local_id': 2, 'entry_state': [

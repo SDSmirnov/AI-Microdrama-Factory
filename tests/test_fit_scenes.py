@@ -44,7 +44,7 @@ class PanelCountsTests(unittest.TestCase):
 
     def test_wide_style_runs_on_a_range(self):
         _, config = prompts_mod.load_prompts('action_movie_16_9_wide')
-        self.assertEqual(panel_counts(config), RANGE)
+        self.assertEqual(panel_counts(config), list(range(2, 21)))  # room for a climax after a long talk
 
     def test_the_plan_schema_states_the_range_and_the_rule(self):
         brief, schema = episodes_brief({'screenplay_episodes': 'allowed: __PANEL_COUNT_OPTIONS__'},

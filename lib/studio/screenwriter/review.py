@@ -9,7 +9,7 @@ from concurrent.futures import ThreadPoolExecutor
 from lib.core.prompts import keep_beats
 from lib.core.schemas import SCRIPT_CRITIQUE_SCHEMA
 from lib.core.utils import panel_counts
-from lib.llm.base import BaseLLM
+from lib.llm.base import BaseLLM, accepted
 from lib.studio import ledger
 from lib.studio.screenwriter import plan_lint
 from lib.studio.screenwriter.episodes import canonical_people, detour_ids_of, episodes_brief, fit_scenes
@@ -20,6 +20,9 @@ EDITOR = ("Rewrite EPISODE {episode_id} below to fix every issue the script edit
           "is. Where a fix conflicts with the rules above, the rules win. Return the whole episode in the same JSON format, with its episode_id, without raw_narrative.")
 
 
+# a review replies in ~2k after ≤31k of thought (DeepSeek, muse-ember 2026-12-18); a looping one stops here, not at
+# the plan's 164k (DeepSeek thought 164k, its checklist repeated 59 times, and answered nothing)
+CRITIC_REPLY_TOKENS = 48_000
 _CLIFFHANGER = re.compile(r'^P\d+ \[\s*cliffhanger\b', re.M)  # the paywall freeze a series ends on
 
 
@@ -40,7 +43,8 @@ def critique(episodes: list, i: int, prompts: dict, llm: BaseLLM, previously: st
     try:
         reply = llm.make_json(f"{prompts.get('script_critic', '')}\n\n{_neighbours(episodes, i, previously)}"
                               f"\n\nEPISODE:\n"
-                              f"{json.dumps(episodes[i], ensure_ascii=False, indent=1)}", SCRIPT_CRITIQUE_SCHEMA)
+                              f"{json.dumps(episodes[i], ensure_ascii=False, indent=1)}", SCRIPT_CRITIQUE_SCHEMA,
+                              **accepted(llm.make_json, max_tokens=CRITIC_REPLY_TOKENS))
     except Exception as e:
         logger.warning(f"  ⚠️  Episode {episodes[i]['episode_id']}: no script review ({e})")
         return []

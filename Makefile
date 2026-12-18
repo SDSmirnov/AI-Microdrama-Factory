@@ -1,8 +1,8 @@
 # The repo's own directory, even when a series dir includes this file through its Makefile.base symlink.
 CODE_DIR := $(patsubst %/,%,$(dir $(realpath $(lastword $(MAKEFILE_LIST)))))
 LINKS    := cli.py lib web Makefile
-NOVEL          ?= s01e23.txt
-TARGET_LANGUAGE ?= Russian
+NOVEL          ?= s01e001.txt
+TARGET_LANGUAGE ?= English
 BOOK           ?= $(NOVEL)
 BOOK_OUT       ?= book-split
 BOOK_RAW       ?= $(BOOK_OUT)/raw
@@ -10,11 +10,17 @@ SPLIT_OUT      ?= $(BOOK_OUT)
 CHAPTERS       ?= $(sort $(wildcard $(BOOK_OUT)/*.txt))
 SPIRIT_TEXT    ?= $(or $(sort $(wildcard $(BOOK_RAW)/*.txt)),$(BOOK))
 SEASON         ?= 1
-STYLE          ?= vertical_9_16_long_arc
+STYLE          ?= action_movie_16_9_wide/
 SCENE     ?= all
 PANEL     ?= all
-PROVIDER  ?= grok
-LLM       ?= gemini
+PROVIDER  ?= grok-openrouter
+LLM       ?= openrouter
+AI_RENDER3D    ?= pyvista
+AI_QA_MODEL    ?= deepseek/deepseek-v4.1-flash-1214
+AI_TEXT_MODEL  ?= deepseek/deepseek-v4.1-flash-1214
+AI_IMAGE_MODEL ?= meta/muse-image-2
+AI_VIDEO_MODEL ?= alibaba/wan-3.0
+AI_TTS_MODEL   ?= google/gemini-3.8-flash-tts
 # Project Makefiles set AI_* overrides as make variables; the CLI reads them from the environment.
 # OPENCODE_SERVER_PASSWORD: the opencode text backend (AI_TEXT_LLM=opencode) logs in with it.
 # VIDEO_PROMPT_SIMPLE=1: grok-openrouter sends the old (pre-3cb39d1) x.ai prompt and the first frame only.
@@ -39,8 +45,8 @@ DURATION    ?= 3
 IMAGE       ?=
 EDIT        ?=
 FRAME      ?= both
-THRESHOLD  ?= 5
-MAX_ATTEMPTS ?= 3
+THRESHOLD  ?= 7
+MAX_ATTEMPTS ?= 2
 REFS           ?=
 VOICEOVER_DIR  ?= cinematic_render/voiceover
 VOICEOVER_SH   ?= voiceover.sh
@@ -215,7 +221,7 @@ draft-with-sketches:  ## Geometry-first draft: rooms via room-plan → room-view
 	$(MAKE) room-views VIEWS=used
 	$(MAKE) storyboard
 
-panel-by-panel-with-qa:  ## Render panels one-by-one with inline QA+refine (SCENE=N|all [PANEL=N] [THRESHOLD=5] [MAX_ATTEMPTS=3] [SKIP_EXISTING=1])
+panel-by-panel-with-qa:  ## Render panels one-by-one with inline QA+refine (SCENE=N|all [PANEL=N] [THRESHOLD=7] [MAX_ATTEMPTS=2] [SKIP_EXISTING=1])
 	python cli.py --llm $(LLM) --style $(STYLE) panel-by-panel-with-qa $(SCENE) $(PANEL) --threshold $(THRESHOLD) --max-attempts $(MAX_ATTEMPTS) $(if $(SKIP_EXISTING),--skip-existing,)
 
 # styles overwrites custom_prompts/, so it runs only on a fresh project. room-views renders and anchors rooms

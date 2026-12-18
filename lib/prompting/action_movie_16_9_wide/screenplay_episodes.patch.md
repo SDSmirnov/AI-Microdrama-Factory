@@ -19,7 +19,7 @@ A sequence that changes location becomes one scene per location, in order. Each 
 
 Panel count per scene (allowed: __PANEL_COUNT_OPTIONS__): as many panels as the shots the scene needs — a single exchange may take 1 or 2, a long conversation more. Never pad a scene to a round count. {{PANEL_IS_SHOT}} {{SCENE_GROWS}}
 
-**Silence is a valid choice.** Where the source has no speech and no stated thought, write "— silence —" in DIALOGUE SEED and assign NO voiceover. This overrides the instruction further below to give silent panels a mood voiceover.
+**Silence is a valid choice.** Where the source has no speech and no stated thought, write "— silence —" in DIALOGUE SEED and assign NO voiceover. A VO is a character's thought, never the narrator: narration ("The evening passed pleasantly", "Most of these were fought to the death") is shown in the ACTION, never voiced, and no VO repeats one an earlier panel gave. This overrides the instruction further below to give silent panels a mood voiceover.
 
 Your full response must cover the entire source text from beginning to end.
 

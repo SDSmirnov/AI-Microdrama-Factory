@@ -424,3 +424,27 @@ class SettingTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class SpotTests(unittest.TestCase):
+    """Sevens S4.1: Janet at the cafe's f-janets-table in a Cab-only scene, seen through its window."""
+    STREET = {'room_m': [20, 30], 'zones': [{'id': 'f-janets-table', 'x': 0.5, 'y': 0.5}]}
+    REFS = {'Cab-Interior-From-Entrance': {'type': 'Vehicle'},
+            'Side-Street-View-Primary': {'type': 'Outdoor', 'anchor_points': STREET}}
+
+    def issues(self, env, entry=(), exit_=()):
+        scene = {'scene_local_id': 1, 'location': 'Cab', 'environment': env, 'scene_instructions': '',
+                 'entry_state': list(entry), 'exit_state': list(exit_)}
+        return [i for i in ledger.screenplay_issues({'episodes': [{'episode_id': 4, 'scenes': [scene]}]}, self.REFS)
+                if 'spot of' in i.message]
+
+    def test_a_person_starting_at_another_places_spot(self):
+        janet = {'character': 'Janet', 'place': 'f-janets-table'}
+        [issue] = self.issues({'kind': 'single', 'places': ['Cab']}, [janet])
+        self.assertEqual((issue.panel_index, issue.character), ('entry', 'Janet'))
+        self.assertIn('an area of both places', issue.message)
+        self.assertEqual(self.issues({'kind': 'area', 'places': ['Cab', 'Side-Street']}, [janet]), [])
+
+    def test_getting_out_onto_the_street_ends_a_car_scene(self):
+        out = {'character': 'Frelaine', 'place': 'f-janets-table'}
+        self.assertEqual(self.issues({'kind': 'single', 'places': ['Cab']}, exit_=[out]), [])

@@ -3,7 +3,7 @@
   "episodes_count": 1,
   "format": {
     "panel_count_options": [4, 9, 12],
-    "panel_count_range": [2, 15],
+    "panel_count_range": [2, 20],
     "panel_aspect_ratio": "16:9",
     "framing_note": "Widescreen action cinema: stage in width and depth — opponents across the frame, cover and exits readable, foreground and background both in play.\nDepth of field follows shot scale: deep at WS, shallow only at CU/ECU."
   },

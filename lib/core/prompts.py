@@ -286,7 +286,7 @@ DIALOGUE_ADAPTATION = (
 # A scene is the screenplay's unit of place and time, not of length: told to "add scenes" for unvoiced beats, the editor
 # cut Learning E1's tutorial and lecture into 4+2-panel halves, each falsely a new_location (`episodes.fit_scenes`).
 SCENE_GROWS = ("A scene is one place in one continuous time. Beats that need more panels raise its panel_count, up to "
-               "the largest allowed; a new scene starts only where the place or the time cuts, a new episode only when "
+               "the largest allowed, a ceiling, never a target; a new scene starts only where the place or the time cuts, a new episode only when "
                "its scenes are full.")
 
 # DeepSeek read "one panel per beat (a spoken line, a reaction)" literally: Shekley «Janet.» / «Janet what?» /
@@ -294,8 +294,10 @@ SCENE_GROWS = ("A scene is one place in one continuous time. Beats that need mor
 PANEL_IS_SHOT = (
     "A PANEL IS A SHOT, NOT A LINE: one camera setup and the clip it plays. A quick back-and-forth (a name and its "
     "answer, a question and a one-word reply, lines of a few words each) shares one two-shot or over-the-shoulder "
-    "panel, its DIALOGUE SEED giving each line with its speaker, ' / ' between them, as many as its clip can voice. A "
-    "line takes a panel of its own when it is long, turns the scene, or needs the speaker's face alone. A reaction "
+    "panel, its DIALOGUE SEED giving each line after its speaker's name, ' / ' between them (Frelaine: “Janet "
+    "what?” / Janet: “Janet Patzig.”), as many as its clip can voice; one speaker's run of sentences is one part, a "
+    "silent turn no part. A voiceover rides on a panel's action or under its lines: one thought is one VO in one "
+    "panel, never split over panels sentence by sentence, nor a panel made only to carry it. A line takes a panel of its own when it is long, turns the scene, or needs the speaker's face alone. A reaction "
     "takes a panel of its own only when the text states it or it answers a reveal, never after every line.")
 
 # Billionaire S1E1: a 1200-word chapter of two people's alternating thoughts condensed to 122 words, none of its 17
@@ -303,9 +305,11 @@ PANEL_IS_SHOT = (
 NARRATIVE_KEPT = (
     "NARRATIVE KEPT: rewritten_condensed_narrative is the passage itself, tightened, never a summary of it: its kept "
     "beats in their order, to the passage's last line. A thought that drives the story (a motive, a plan, a judgement "
-    "of the other, a reaction to a turn) is a beat like a spoken line: keep it as '<name> думает: «…»' in the source's "
-    "words, and give it a panel whose DIALOGUE SEED is a VO condensing it to its point in 4–5 words. When two people "
-    "think in turn, both are kept. Code counts the source's spoken lines and thoughts against the seeds: a plan "
+    "of the other, a reaction to a turn) is a beat like a spoken line, quoted or not: narration that is the "
+    "character's mind ('How could he be proud of this one?', 'It's too easy, he told himself', 'Secretly, he was "
+    "amazed at her stupidity', 'He didn't know what he was going to do') is a thought too. Keep it as "
+    "'<name> думает: «…»' in the source's words, and voice it in a panel's DIALOGUE SEED as a VO condensing it to its "
+    "point in 4–5 words. When two people think in turn, both are kept. Code counts the source's spoken lines and thoughts against the seeds: a plan "
     "whose panels voice fewer than {share}% of them is sent back; too few panels for them is never a shorter "
     "narrative. " + SCENE_GROWS)
 
@@ -401,7 +405,9 @@ INTENSITY_FIRST = (
     "disaster), the emotionally hard (a loss, a cruelty, a confession), the active (a struggle, a pursuit, an escape). "
     "A spectacle the text describes is shown, never a backdrop: its performers (a duellist, a lion, a dancer) are "
     "actors in panels of their own, cut against the watching faces; a watching crowd is drawn, the people in the next "
-    "seats extras named by a role word.")
+    "seats extras named by a role word. A scene's panels go to its climax first, its "
+    "every physical beat a panel of its own (the draw, the shot, the fall, the aim), however many panels the scene "
+    "has; when the scene is full, its talk before the climax is condensed instead.")
 
 REVEAL_REACTION = (
     "REVEAL AND REACTION (checked): a `revelation` panel whose primary_target is a thing, or a person someone "

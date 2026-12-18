@@ -173,11 +173,11 @@ INITIAL SPATIAL DISPOSITION:
   Episode 1: describe opening starting positions. Episodes 2+: carry forward from previous EXIT STATE unless location changed. Omit for non-character transition scenes.
 
 P1 [scene_open | SCALE | LOCATION]:
-  ACTION: [what is physically happening — specific, observable]
+  ACTION: [what is physically happening — specific, observable; no spoken words or VO, which live only in DIALOGUE SEED]
   EMOTION: [face physics — micro-expression, not a label; e.g. "jaw tight, eyes tracking the envelope not her face"]
   STAKE: [one prop or spatial fact that signals something matters]
   STATE: [what condition is true at visual_end that was not true at visual_start — the new unstable state; e.g. "her hand is now on the door handle, not yet turned"]
-  DIALOGUE SEED: [the source's own ≤{{DIALOGUE_WORDS}}-word line, "— silence —", or "VO: [inner thought 4–5 words]"]
+  DIALOGUE SEED: [Name: “the source's own ≤{{DIALOGUE_WORDS}}-word line” (an exchange in one shot: Name: “…” / Name: “…”), "— silence —", or "VO: [inner thought 4–5 words]"]
   THREAD→P[N+1]: [required when STATE describes an action started but not completed — one sentence describing what the next panel's visual_start must open on. Omit when the action resolves within this panel's motion_prompt.]
 
 P[N] [hook_type | SCALE | LOCATION]:
