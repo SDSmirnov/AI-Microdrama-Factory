@@ -158,10 +158,12 @@ def generate_scene_4pass(
     p3 = run_3()
     if not p3:
         return None
-    source = ' '.join((episode_context or {}).get(k) or '' for k in ('raw_narrative', 'rewritten_condensed_narrative'))
     p3 = _enforce_lint(p3, run_3, lambda r: panel_lint.motion_issues(
-        r, scene_id, source, p1a_framed, p1, lambda nick: cast.person(nick, character_info), p2)
+        r, scene_id, p1a_framed, p1, lambda nick: cast.person(nick, character_info), p2)
         + panel_lint.reveal_speech_issues(r, p1, scene_id), 'Pass 3')
+    source = ' '.join((episode_context or {}).get(k) or '' for k in ('raw_narrative', 'rewritten_condensed_narrative'))
+    for note in panel_lint.motion_notes(p3, scene_id, source):
+        logger.warning(f"      ⚠️  Pass 3 note: {note}")
     logger.info(f"      ✅ Pass 3 done ({len(p3.get('panels', []))} motion/audio entries)")
 
     merged = _merge_scene_passes(scene_spec, p1, p1a, p2, p3, p1b_result=p1b)

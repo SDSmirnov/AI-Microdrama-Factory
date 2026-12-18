@@ -26,7 +26,7 @@ def shot_ids(body_key):
     pairs = [f'{m}:{a}>{b}' for m in ('pov', 'ots') for a in seats for b in seats if a != b]
     return [*vg.SHOT_DESCRIPTIONS, *(f'side-{s}' for s in seats if s in vg.SIDE_SEATS),
             'dash-driver', 'dash-front-passenger', *(f'lap-{s}' for s in seats), *pairs,
-            *(f'screen-{s}' for s in seats), 'screen-dash-driver', 'screen-dash-front-passenger']
+            *(f'screen-{s}' for s in seats), *(f'held-{s}' for s in seats), 'screen-dash-driver', 'screen-dash-front-passenger']
 
 
 def actor(name, position, in_frame=True, gaze=None, seat=None):
@@ -253,6 +253,7 @@ class ShotChoiceTests(unittest.TestCase):
             "from The Girl's POV, looking at The Kidnapper": 'pov:rear-right>rear-left',
             'directly over the smartphone': 'lap-rear-left',
             'rear-view mirror': 'mirror-back',
+            "zone-curb-table, over The Girl's shoulder onto the kidnapper": 'ots:rear-right>rear-left',  # Sevens S1P6
         }
         for cam, shot in cases.items():
             p = panel([REAR_PAIR[0], {**REAR_PAIR[1], 'in_frame': True}, {**REAR_PAIR[2], 'in_frame': False}],
@@ -315,7 +316,9 @@ class ShotChoiceTests(unittest.TestCase):
             self.assertEqual(vg.vehicle_kind(text), 'walk-in', text)
         for text, kind in (('a fishing boat', 'none'), ('a sports car', 'sedan'), ('the platform', None),
                            ('yellow taxi', 'sedan'), ('a black sedan by a bus stop', 'sedan'),
-                           ('shuttle van', 'minivan'), ('the space shuttle', 'none')):
+                           ('shuttle van', 'minivan'), ('the space shuttle', 'none'), ('in cab at curb', 'sedan'),
+                           ('a taxicab', 'sedan'), ('single-cab pickup', 'pickup1'), ('cab of the truck', 'truck'),
+                           ('a cab-over truck', 'truck'), ('the ship cabin', 'none')):
             self.assertEqual(vg.vehicle_kind(text), kind, text)
 
     def test_no_car_cabin_no_car_blocking(self):

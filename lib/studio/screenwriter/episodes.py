@@ -4,7 +4,7 @@ import json
 import logging
 import re
 
-from lib.core.prompts import FULL_TEXT, SCENE_GROWS, TARGET_LANGUAGE, keep_beats
+from lib.core.prompts import FULL_TEXT, PANEL_IS_SHOT, SCENE_GROWS, TARGET_LANGUAGE, keep_beats
 from lib.core.schemas import (
     SCREENPLAY_SCHEMA,
 )
@@ -286,8 +286,8 @@ def episodes_brief(prompts: dict, config: dict, character_info: dict = None, sco
     schema = copy.deepcopy(SCREENPLAY_SCHEMA)
     panel_count_field = schema['properties']['episodes']['items']['properties']['scenes']['items']['properties']['panel_count']
     panel_count_field['description'] = (
-        f"Number of panels for this scene: {panel_counts_text(config)}. One panel per beat it keeps (an action, a "
-        f"spoken line, a reaction), never padded. {SCENE_GROWS} "
+        f"Number of panels for this scene: {panel_counts_text(config)}: its panels, never padded. {PANEL_IS_SHOT} "
+        f"{SCENE_GROWS} "
         f"A detour scene: {', '.join(map(str, DETOUR_PANEL_COUNTS))} for a glimpse, else as any scene.")
     ep_required = schema['properties']['episodes']['items']['required']
     for field in ('chapter_id', 'episode_type', 'pov_character'):

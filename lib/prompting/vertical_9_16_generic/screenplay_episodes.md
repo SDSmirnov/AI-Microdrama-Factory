@@ -41,7 +41,7 @@ DO:
 **Each episode = one coherent scene or narrative beat from the source text, broken into 1–3 scenes.**
 Panel count per scene is chosen by you based on pacing (allowed: __PANEL_COUNT_OPTIONS__):
 4–6 panels = brief beat/travel, 9 panels = standard scene (default), 10–12 panels = dense dialogue or action peak.
-Each panel ≈ 3–5s of screen time.
+Each panel is one clip of {{CLIP_MIN_SECONDS}}–{{VIDEO_MAX_SECONDS}}s. {{PANEL_IS_SHOT}}
 
 Episode boundaries follow the source text naturally:
 - Scene or chapter breaks

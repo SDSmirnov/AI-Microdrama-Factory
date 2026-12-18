@@ -114,6 +114,24 @@ class CarScreenTests(unittest.TestCase):
         self.assertLess(b.camera.target[2], hz)
         self.assertIn('Shot size: screen insert over', vg.blocking_block(b))
 
+    def test_a_held_prop_over_the_riders_shoulder(self):
+        """Sevens S1P2: 'over Frelaine's shoulder onto his hands and revolver' became a mirror two-shot, the revolver
+        under the front seatback; the screen insert's lens then sat in his shoulder."""
+        p = self.car('Girl', [{'name': 'Revolver', 'position': 'in Girl right hand, cylinder open'}])
+        p['scale'] = p['drama_requirements']['shot_scale'] = 'MS'
+        p['drama_requirements'].update(composition_style='Over-the-shoulder',
+                                       focus_priority={'primary_target': 'Girl', 'secondary_target': 'Revolver'})
+        lookup = {'Black-SUV-Exterior': {'type': 'Vehicle', 'visual_desc': 'A large black SUV.'}}.get
+        b = vg.panel_blocking(p, None, lookup)
+        self.assertEqual(b.shot, 'held-rear-right')
+        hx, hy, hz = vg.head_point('rear-right', b.body, b.side)
+        x, _, z = b.camera.position
+        self.assertGreater(hx - x, 0.25)  # inward of the near shoulder (~0.17 m off the head), not inside it
+        self.assertGreater(z, hz)
+        self.assertIn("over Girl's shoulder onto Revolver in their hands", vg.blocking_block(b))
+        p['drama_requirements']['composition_style'] = 'Centered'
+        self.assertNotEqual(vg.panel_blocking(p, None, lookup).shot, 'held-rear-right')
+
     def test_the_dashboard_display(self):
         p = self.car('the navigator on the dashboard display')
         p['state']['actors'][0]['gaze_target'] = 'the navigator'

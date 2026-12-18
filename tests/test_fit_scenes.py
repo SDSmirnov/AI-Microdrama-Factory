@@ -8,7 +8,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from lib.core import prompts as prompts_mod
-from lib.core.prompts import SCENE_GROWS
+from lib.core.prompts import PANEL_IS_SHOT, SCENE_GROWS
 from lib.core.utils import panel_counts, panel_counts_text
 from lib.studio.screenwriter import plan_lint
 from lib.studio.screenwriter.episodes import episodes_brief, fit_scenes
@@ -52,7 +52,27 @@ class PanelCountsTests(unittest.TestCase):
         field = schema['properties']['episodes']['items']['properties']['scenes']['items']['properties']['panel_count']
         self.assertIn('2–15, any number', field['description'])
         self.assertIn(SCENE_GROWS, field['description'])
+        self.assertIn(PANEL_IS_SHOT, field['description'])
+        self.assertNotIn('a spoken line, a reaction', field['description'])
         self.assertIn('allowed: 2–15, any number', brief)
+
+
+class PanelIsShotTests(unittest.TestCase):
+    """DeepSeek gave «Janet.» / «Janet what?» / «Janet Patzig.» a panel each: a quick exchange shares one shot."""
+
+    def test_every_planning_style_states_the_rule(self):
+        for style in ('vertical_9_16_generic', 'action_movie_9_16', 'action_movie_16_9_wide'):
+            text = prompts_mod.load_prompts(style)[0]['screenplay_episodes']
+            self.assertIn(PANEL_IS_SHOT, text, style)
+            self.assertNotIn('a spoken line, a reaction', text, style)
+
+    def test_a_shared_seed_voices_each_line_of_the_exchange(self):
+        source = '\n\n'.join(['“My name’s Stanton Frelaine,” he said.', '“Janet.”', '“Janet what?”', '“Janet Patzig.”'])
+        scene = _scene(1, 'Cafe', 1)
+        scene['scene_instructions'] = ('P1 [dialogue_exchange | MS | Cafe]:\n  ACTION: two-shot.\n  DIALOGUE SEED: '
+                                       'Frelaine: “My name’s Stanton Frelaine.” / Janet: “Janet.” / '
+                                       'Frelaine: “Janet what?” / Janet: “Janet Patzig.”')
+        self.assertEqual(plan_lint.voiced(_plan(scene), source), 4)
 
 
 class FitScenesTests(unittest.TestCase):

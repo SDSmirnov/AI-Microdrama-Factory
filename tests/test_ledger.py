@@ -333,11 +333,12 @@ class SettingTests(unittest.TestCase):
             'Dzhukich-Office-View-From-Entrance': {'type': 'Room'}, 'Main-Street-View-Primary': {'type': 'Outdoor'},
             'Bar-View-From-Entrance': {'type': 'Room'}, 'Kestrel-Launcher': {'type': 'Object'}}
 
-    def issues(self, location, *tags, refs=REFS, disposition='', env=None):
+    def issues(self, location, *tags, refs=REFS, disposition='', env=None, entry=()):
         beats = ' '.join(f'P{i} [narrative | WS | {t}]: ACTION: …' for i, t in enumerate(tags, 1))
         play = {'episodes': [{'episode_id': 2, 'scenes': [{'scene_local_id': 1, 'location': location,
                                                            'scene_instructions': beats, 'environment': env,
-                                                           'initial_disposition': disposition}]}]}
+                                                           'initial_disposition': disposition,
+                                                           'entry_state': list(entry)}]}]}
         return [i for i in ledger.screenplay_issues(play, refs) if i.panel_index == 'scene']
 
     def test_a_ship_in_orbit_then_the_office_is_two_scenes(self):
@@ -398,6 +399,24 @@ class SettingTests(unittest.TestCase):
             self.assertEqual(len(self.issues('Main-Street', disposition=disposition)), 1, disposition)
         self.assertEqual(self.issues('Main-Street', disposition='Drunk-Man stands at curb-zone; a tram pulls past.'), [])
         self.assertEqual(self.issues('Bar', disposition='Max sits inside the taxi.'), [])  # outdoors only
+
+    def test_a_later_beat_boarding_a_vehicle_leaves_the_scene_outdoors(self):
+        # Sevens S4.1 P4: 'Janet is half inside the cab' at the curb, the scene's last beat; only its opening places it
+        play = {'episodes': [{'episode_id': 4, 'scenes': [{
+            'scene_local_id': 1, 'location': 'Main-Street', 'initial_disposition': 'Frelaine sits at the cafe table.',
+            'scene_instructions': 'P1 [scene_open | WS | Main-Street]:\n  ACTION: They talk.\n'
+                                  'P4 [scene_close | WS | Main-Street]:\n  STATE: Janet is half inside the cab.'}]}]}
+        self.assertEqual([i for i in ledger.screenplay_issues(play, self.REFS) if i.panel_index == 'scene'], [])
+        play['episodes'][0]['scenes'][0]['scene_instructions'] = 'P1 [scene_open | WS | Main-Street]: Max sits inside the taxi.'
+        self.assertEqual(len([i for i in ledger.screenplay_issues(play, self.REFS) if i.panel_index == 'scene']), 1)
+
+    def test_a_seated_entry_in_a_street_only_scene_is_a_rider_issue(self):
+        # Sevens S1: 'Cab-Driver in cab at curb' seated as driver, the cab no place; the sketch drew no cab
+        driver = {'character': 'Cab-Driver', 'place': 'zone-curb', 'vehicle_position': 'driver'}
+        [issue] = self.issues('Main-Street', entry=[driver])
+        self.assertIn('entry_state seats Cab-Driver (driver)', issue.message)
+        self.assertEqual(self.issues('Main-Street', entry=[{**driver, 'vehicle_position': 'none'}]), [])
+        self.assertEqual(len(self.issues('Main-Street', disposition='Cab-Driver sits in the cab at curb.')), 1)
 
     def test_without_refs_nothing_is_checked(self):
         self.assertEqual(self.issues('Bar', 'Bar', 'Main-Street', refs=None), [])

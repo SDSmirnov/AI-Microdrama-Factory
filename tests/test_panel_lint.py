@@ -1,6 +1,8 @@
 """panel_lint flags HARD-FAILURE rule violations in Pass 2/3 output; the scene pipeline retries that pass once."""
+import os
 import sys
 import unittest
+from unittest import mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -78,7 +80,8 @@ class MotionIssueTests(unittest.TestCase):
         p3 = {'panels': [{'panel_index': 1, 'motion_prompt': '0s→2s: Meta lips part 3 mm, brows lift 2.5mm; '
                                                              'Kerk steps 20 cm to [console]'},
                          {'panel_index': 2, 'motion_prompt': '0s→2s: Kerk raises the 9mm pistol 20 cm to [console], 35mm lens holds'}]}
-        [issue] = panel_lint.motion_issues(p3, 1)
+        self.assertEqual(panel_lint.motion_issues(p3, 1), [])  # a note, never a retry
+        [issue] = panel_lint.motion_notes(p3, 1)
         self.assertEqual(issue.panel_index, 1)
         self.assertIn("['2.5mm', '3 mm']", str(issue))
 
@@ -124,34 +127,31 @@ class ArchitectureIssueTests(unittest.TestCase):
 
 
 class InventedDialogueTests(unittest.TestCase):
-    """Match.In.Hell run 2: five spoken lines the novel never has, while the QA report claimed none."""
+    """Match.In.Hell run 2: spoken lines the novel never has; Shekley: adapted replies are allowed, so only a note."""
     SOURCE = ("Невеста (холодным, безжизненным тоном): — Шоу окончено. Действие: она поправляет волосы и смотрит на "
               "жениха с явным отвращением. Невеста (резко, с угрозой): — Не смей ко мне приближаться.")
+    P3 = {'panels': [{'panel_index': 3, 'dialogue': 'Невеста (female): Ты мне отвратителен.'},
+                     {'panel_index': 4, 'dialogue': '', 'voiceover': 'Это была ложь.'}]}  # monologue may invent
 
     def test_quoted_and_trimmed_lines_pass(self):
         self.assertEqual(panel_lint.invented_lines("Невеста (female): Шоу окончено.\nНевеста: Не смей приближаться.",
                                                    self.SOURCE), [])
 
-    def test_invented_lines_are_issues(self):
-        p3 = {'panels': [{'panel_index': 3, 'dialogue': 'Невеста (female): Ты мне отвратителен.'},
-                         {'panel_index': 4, 'dialogue': '', 'voiceover': 'Это была ложь.'}]}  # monologue may invent
-        issues = panel_lint.motion_issues(p3, 2, self.SOURCE)
-        self.assertEqual(len(issues), 1)
-        self.assertIn("'Ты мне отвратителен.' is not in the source text", str(issues[0]))
-
     def test_translated_lines_are_not_compared(self):
-        """Seventh Victim 9:16: a Russian source with TARGET_LANGUAGE English moved every spoken line to voiceover."""
-        self.assertEqual(panel_lint.invented_lines("Stenton (male): May I sit here?", self.SOURCE + " <note>"), [])
-        self.assertEqual(panel_lint.invented_lines("Bride (female): You disgust me.", "The show is over. Bride: Don't."),
-                         ["You disgust me."])
+        self.assertEqual(panel_lint.invented_lines("Stenton (male): May I sit here?", self.SOURCE), [])
 
-    def test_without_a_source_nothing_is_checked(self):
-        self.assertEqual(panel_lint.motion_issues({'panels': [{'panel_index': 1, 'dialogue': 'A: Hi.'}]}, 1), [])
+    def test_invented_lines_are_notes_only_under_warn_speech(self):
+        self.assertEqual(panel_lint.motion_issues(self.P3, 2), [])
+        with mock.patch.dict(os.environ, {'WARN_SPEECH': ''}):
+            self.assertEqual(panel_lint.motion_notes(self.P3, 2, self.SOURCE), [])
+        with mock.patch.dict(os.environ, {'WARN_SPEECH': '1'}):
+            [note] = panel_lint.motion_notes(self.P3, 2, self.SOURCE)
+        self.assertIn("'Ты мне отвратителен.' is not in the source text", str(note))
 
 
 class DialogueSeedSourceTests(unittest.TestCase):
     def test_every_style_seeding_dialogue_asks_for_the_sources_words(self):
-        """invented_lines rejects Pass 3 dialogue the source lacks."""
+        """A DIALOGUE SEED is a line the condensed narrative keeps."""
         styles = Path(__file__).resolve().parents[1] / 'lib' / 'prompting'
         for style in sorted(p.parent.name for p in styles.glob('*/config.json')):
             if 'DIALOGUE SEED' in (text := resolve_style_file(style, 'screenplay_episodes') or ''):

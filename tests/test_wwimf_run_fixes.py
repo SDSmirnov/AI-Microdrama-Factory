@@ -79,6 +79,15 @@ class GazeTests(unittest.TestCase):
         self.assertNotIn('Bride', resolve(panel(gone, actor('Evelin', 'carpet-center')), LOFT))
         self.assertIn('Bride', resolve(panel({**gone, 'in_frame': True}, actor('Evelin', 'carpet-center')), LOFT))
 
+    def test_someone_departed_is_not_placed_even_in_frame(self):
+        """Sevens S1P8: 'cab departed, not in scene' kept its anchor and in_frame, and was drawn at the curb table."""
+        for position in ('cab departed, not in scene', 'gone', 'has left the room'):
+            gone = actor('Bride', 'exit-doorway', position=position)
+            self.assertNotIn('Bride', resolve(panel(gone, actor('Evelin', 'carpet-center')), LOFT), position)
+        for position in ('at [exit-doorway], not in the scene light', 'at [exit-doorway], left hand on the frame'):
+            stays = actor('Bride', 'exit-doorway', position=position)
+            self.assertIn('Bride', resolve(panel(stays, actor('Evelin', 'carpet-center')), LOFT), position)
+
     def test_the_disposition_names_whom_they_look_at_not_who_stands_in_line(self):
         """S2P5: 'Evelin … facing Bride' while her gaze was the Groom."""
         p = panel(actor('Evelin', 'carpet-center', gaze='Groom'), actor('Groom', 'doorway-threshold'),

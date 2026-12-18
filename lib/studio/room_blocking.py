@@ -1699,6 +1699,46 @@ def _looked_out(actor: dict, others: dict[str, Pose], anchors: dict) -> tuple[fl
     return None
 
 
+_CAR_CLEAR_M, _CAR_STEP_M = 3.0, 0.25  # a wide street lens keeps this far off the riders' car, backing off by steps
+_OFF_CAR_EDGE = 0.1  # the subject's head keeps this share of the frame width off its sides
+_WIDE_STREET = ('EWS', 'WS', 'MWS')  # the scales whose lens keeps off the car; a closer one may stand at or in it
+
+
+def _off_car(shot: tuple, spot: dict, label: str, room_m, poses: dict[str, Pose], subject: str | None) -> tuple:
+    """A wide street shot whose lens stands within _CAR_CLEAR_M of the riders' car backs off along its axis until
+    clear, inside the place, stepping aside when a rider would cover the subject's head: the car is seen in the
+    street, not through (Sevens S1P3: 0.9 m off its flank at 'the cab crawls past the terrace', the driver filled the
+    frame; S1P5: straight back put Janet behind the driver's head). Else it stays."""
+    camera = shot[0]
+    w, d = room_m
+    x, y = spot['x'] * w, spot['y'] * d
+    width, length = carried_box(label) or (1.8, 4.5)
+    half_x, half_y = (width, length) if round(spot['yaw']) % 180 == 0 else (length, width)
+    half_x, half_y = half_x / 2 + _CAR_CLEAR_M, half_y / 2 + _CAR_CLEAR_M
+    cx, cy, cz = camera.position
+    fx, fy = camera.target[0] - cx, camera.target[1] - cy
+    n = math.hypot(fx, fy) or 1.0
+    fx, fy = fx / n, fy / n
+    head = _head(poses[subject], room_m) if subject in poses else None
+
+    def clear(px, py) -> bool:
+        lens = dataclasses.replace(camera, position=(px, py, cz))
+        return 0.1 <= px <= w - 0.1 and 0.1 <= py <= d - 0.1 and (abs(px - x) > half_x or abs(py - y) > half_y) \
+            and not (head and (_blocked_by(lens.position, head, poses, room_m, subject)
+                               or not _OFF_CAR_EDGE <= project(lens, head)[0] <= 1 - _OFF_CAR_EDGE))
+
+    if abs(cx - x) > half_x or abs(cy - y) > half_y:
+        return shot
+    for k in range(1, int(2 * max(w, d) / _CAR_STEP_M)):
+        back = k * _CAR_STEP_M
+        for side in (0.0, *(s * j * _CAR_STEP_M for j in range(1, 9) for s in (1, -1))):
+            px, py = cx - fx * back - fy * side, cy - fy * back + fx * side
+            if clear(px, py):
+                logger.info(f"    street camera backed {back:.2f} m, {side:+.2f} m aside, off the riders' car")
+                return (dataclasses.replace(camera, position=(px, py, cz)), *shot[1:])
+    return shot
+
+
 def riders(panel: dict, scene: dict | None, lookup, base: str, anchors: dict,
            others: dict[str, Pose] | None = None) -> tuple[dict[str, Pose], tuple]:
     """In the street of an area scene with a car: ({name: Pose} of each person seated in it, its sketch box as a
@@ -1972,6 +2012,8 @@ def panel_blocking(panel: dict, scene: dict | None, lookup, aspect: str = '9:16'
                     and not _blocked_by(trial[0].position, _head(poses[who], room_m), poses, room_m, who):
                 panel, shot, drawn = wide, trial, seen
                 break
+    if car and scale_of(panel) in _WIDE_STREET:
+        shot = _off_car(shot, car[0][3], car[0][2], room_m, poses, _subject(panel, poses))
     camera, note, cut, ots = shot
     snapped = _snap_depth_station(base, suffix, camera.position, anchors, room_h, lookup,
                                   poses[who].metres(room_m) if who in poses and scale_of(panel) in _CLOSE_SCALES

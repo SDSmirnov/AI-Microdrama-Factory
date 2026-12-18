@@ -33,7 +33,7 @@ TTS_MODEL = "google/gemini-3.8-flash-tts"
 SPEECH_RATE = 24_000  # Hz of the bare 16-bit mono PCM gpt-audio streams and Gemini TTS speaks
 # OpenRouter reserves the price of max_tokens; Gemini caps output at 65,536 whatever is asked. DeepSeek spends ~1 token
 # per Cyrillic letter, so a long Russian reply can hit this cap there (164k was tried 2026-12-11, back to 64k 12-13)
-REPLY_TOKENS = 64_000
+REPLY_TOKENS = 164_000
 
 
 def _raise_with_body(resp) -> None:
@@ -383,9 +383,8 @@ class OpenRouterLLM(BaseLLM):
             "temperature": 0.5,
             "max_tokens": max_tokens + reasoning_tokens,
         }
-        # if reasoning_tokens:
-        #    payload["reasoning"] = {"max_tokens": reasoning_tokens, "effort": 'medium'}
-        payload["reasoning"] = {"effort": 'medium'}
+        if reasoning_tokens:
+            payload["reasoning"] = {"max_tokens": reasoning_tokens, "effort": "high"}
         if schema:
             payload["response_format"] = {
                 "type": "json_schema",

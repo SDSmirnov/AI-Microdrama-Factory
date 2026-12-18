@@ -249,6 +249,25 @@ class SeedFormTests(unittest.TestCase):
 
 
 class BeatTests(unittest.TestCase):
+    QUOTED = ('“Slowly, now,” he told the driver.\n\n'
+              '“Nice to know you,” Frelaine said in a perfectly natural voice. “Are you doing anything tonight?”\n\n'
+              '“Janet,” he said. “I love you.” She sat, just looking at him.')
+
+    def test_quoted_paragraphs_are_spoken_lines_without_their_attributions(self):  # Sevens S1.2 P7, S3.1 P2, S5.1 P9
+        self.assertEqual([kind for _, kind in plan_lint.beats(self.QUOTED)], ['line'] * 3)
+        said = plan_lint.source_sentences(self.QUOTED)
+        for line in ('slowly now', 'nice to know you', 'are you doing anything tonight', 'i love you'):
+            self.assertIn(line, said)
+        self.assertNotIn('slowly now he told the driver', said)
+        play = duel('Frelaine: "Slowly, now."', 'Frelaine: "Nice to know you. Are you doing anything tonight?"',
+                    'Frelaine: "Janet. I love you."', raw=self.QUOTED)
+        self.assertEqual(plan_lint.fragment_issues(play, self.QUOTED), [])
+        self.assertEqual(plan_lint.voiced(play, self.QUOTED), 3)
+
+    def test_an_exchange_in_one_seed_is_its_speakers_lines(self):  # Sevens S3.1 P1
+        self.assertEqual([line for _, line in plan_lint._lines('Frelaine: “Janet what?” Janet: “Janet Patzig.”')],
+                         ['Janet what?', 'Janet Patzig.'])
+
     def test_paragraphs_spoken_or_thought_are_the_beats(self):
         self.assertEqual([kind for _, kind in plan_lint.beats(DUEL)],
                          ['thought', 'thought', 'line', 'line', 'thought', 'line', 'thought', 'line'])

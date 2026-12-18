@@ -48,7 +48,7 @@ class GenerateSceneWiringTests(unittest.TestCase):
             seen['pass3'] = flags(p1a_)
             return {'panels': [{'panel_index': 1, 'motion_prompt': '', 'dialogue': ''}]}
 
-        def lint(r, scene_id, source, p1a_, *args):
+        def lint(r, scene_id, p1a_, *args):
             seen['lint'] = flags(p1a_)
             return []
 

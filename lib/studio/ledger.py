@@ -24,6 +24,9 @@ _BEAT_PLACE = re.compile(r'\bP\d+\s*\[[^\]|]*\|[^\]|]*\|\s*([^\]|]+?)\s*\]')
 _RIDING = re.compile(r'\b(?:inside|aboard|riding in|rides? in|seated in|sits? in|in the moving'
                      r'|(?:behind|through|at) (?:the |a |its )?(?:[\w-]+ )?windows? of)\b([^.;,|]{1,60})', re.I)
 _CARRYING = re.compile(r'([^.;,|]{1,60}?)\s+carrying\s+(?=[A-Z])')  # 'the tram carrying Dima pulls past'
+# where a scene's opening ends: its second panel beat, or the old '||' beat separator (Sevens S4.1 P4 'Janet is half
+# inside the cab' at the curb is the scene's last beat, not where its people are)
+_AFTER_OPENING = re.compile(r'\|\||^\s*P(?!1\b)\d+\s*\[', re.M)
 ANCHOR = re.compile(r'\[([a-z0-9]+(?:-[a-z0-9]+)+)\]')
 _MOVE = re.compile(
     r'\b(?:mov|walk|step|cross|climb|scrambl|slid|lung|enter|exit|crawl|jump|approach|retreat|return|leav|arriv|'
@@ -382,11 +385,16 @@ def _rider_issue(scene: dict, kinds: dict[str, str]) -> str | None:
     """An outdoor scene whose opening disposition puts people inside a vehicle (Doppelganger EP2: Dima and Kolya
     seated in the carriage, the scene set in the tunnel it enters; the blocking sat them on the rails), or behind its
     window (the platform scene before it: a drunk shouting at 'Dima … behind the side window of the moving
-    carriage', the story told from inside)."""
+    carriage', the story told from inside), or whose entry_state seats someone (Sevens S1: 'Cab-Driver' as driver in
+    a street-only scene; the blocking sat him on the asphalt, no cab drawn)."""
     if kinds.get(area_of(scene.get('location') or '').lower()) != 'outdoor' \
             or any(_interior(p, kinds) for p in scene_places(scene)):  # an area scene with the cabin they ride in
         return None
-    opening = f"{scene.get('initial_disposition') or ''} {(scene.get('scene_instructions') or '').split('||')[0]}"
+    if seated := next((i for i in scene.get('entry_state') or [] if i.get('vehicle_position') in SEATS), None):
+        return (f"{scene['location']} is outdoors, but entry_state seats {seated.get('character')} "
+                f"({seated['vehicle_position']}) in a vehicle that is no place of the scene: a scene is set where its "
+                "people are — set it in that vehicle's interior, the street an area with it, or seat no one")
+    opening = f"{scene.get('initial_disposition') or ''} {_AFTER_OPENING.split(scene.get('scene_instructions') or '', 1)[0]}"
     rides = [m.group(0).rsplit(' ', 1)[0] for m in _RIDING.finditer(opening) if vehicle_kind(m.group(1))]
     rides += [m.group(0).strip() for m in _CARRYING.finditer(opening) if vehicle_kind(m.group(1))]
     if rides:

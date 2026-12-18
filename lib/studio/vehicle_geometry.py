@@ -102,7 +102,8 @@ _BODY_WORDS = tuple((key, re.compile(rf'\b(?:{words})s?\b')) for key, words in (
     ('minivan', r'minivan|people carrier|van'),
     ('suv', r'suv|crossover|jeep|land cruiser|escalade|range rover|g-wagon'),
     ('sedan', r'sedan|saloon|hatchback|coupe|coupé|convertible|cabriolet|limousine|limo|taxi|station wagon|'
-              r'estate car|car|automobile'),
+              r'estate car|car|automobile|taxicab|'  # 'cab' a taxi, not a truck's or a pickup's
+              r'(?<!single[- ])(?<!regular[- ])(?<!double[- ])(?<!crew[- ])(?<!extended[- ])cab(?! of|[- ]?over)'),
     # a phrase starts before the generic word inside it: 'route taxi' (a marshrutka) is no taxi, 'shuttle bus' no shuttle
     ('walk-in', r'(?:passenger|dining|sleeping|sleeper|rail|train|tram|trolley|subway|metro|baggage) car|train|'
                 r'carriage|railcar|wagon|tram|tramcar|streetcar|trolleycar|trolleybus|subway|metro|bus|minibus|omnibus|'
@@ -461,7 +462,7 @@ SHOT_DESCRIPTIONS = {
     'rear-window': 'outside behind the car, looking in through the rear window',
 }
 _SHOT_RE = re.compile(r'^(?:(pov|ots):(?P<a>[a-z-]+)>(?P<b>[a-z-]+)|side-(?P<side>[a-z-]+)|'
-                      r'dash-(?P<dash>driver|front-passenger)|lap-(?P<lap>[a-z-]+)|'
+                      r'dash-(?P<dash>driver|front-passenger)|lap-(?P<lap>[a-z-]+)|held-(?P<held>[a-z-]+)|'
                       r'screen-(?:(?P<in_dash>dash)-)?(?P<screen>[a-z-]+))$')
 _CAR_SCREEN = re.compile(r'\b(?:dash(?:board)?|navigator|gps|sat-?nav|infotainment|console|head unit|car (?:screen|display))\b',
                          re.I)
@@ -484,6 +485,8 @@ def describe_shot(shot: str, side: str = 'lhd') -> str:
     if m['screen']:
         return (f"over the shoulder of the {seat_label(m['screen'], side)} onto the "
                 f"{'dashboard centre display' if m['in_dash'] else 'screen in their hands'}")
+    if m['held']:
+        return f"over the shoulder of the {seat_label(m['held'], side)} onto what they hold in their hands"
     return f"top-down insert onto the lap of the {seat_label(m['lap'], side)}"
 
 
@@ -491,7 +494,7 @@ def shot_subject_seat(shot: str) -> str | None:
     m = _SHOT_RE.match(shot)
     if not m:
         return {'windshield-driver': 'driver', 'windshield-passenger': 'front-passenger'}.get(shot)
-    return m['b'] or m['side'] or m['dash'] or m['lap'] or m['screen']
+    return m['b'] or m['side'] or m['dash'] or m['lap'] or m['screen'] or m['held']
 
 
 def valid_shot(shot: str | None, body: Body, side: str = 'lhd') -> bool:
@@ -502,11 +505,24 @@ def valid_shot(shot: str | None, body: Body, side: str = 'lhd') -> bool:
     m = _SHOT_RE.match(shot)
     if not m:
         return False
-    seats = [s for s in (m['a'], m['b'], m['side'], m['dash'], m['lap'], m['screen']) if s]
+    seats = [s for s in (m['a'], m['b'], m['side'], m['dash'], m['lap'], m['screen'], m['held']) if s]
     if not all(s in SEATS for s in seats) or (m['side'] and m['side'] not in SIDE_SEATS) or (m['a'] and m['a'] == m['b']) \
             or (m['in_dash'] and m['screen'] not in ('driver', 'front-passenger')):
         return False
     return all(has_seat(body, s) for s in seats)
+
+
+# 'over Frelaine's shoulder onto driver' (Sevens S1P6): whose shoulder, in camera_position
+_OVER_SHOULDER = re.compile(r"\bover (?:the )?([\w-]+?)(?:'s|’s) (?:left |right )?shoulder")
+
+
+def _focus(panel: dict, key: str) -> str:
+    focus = (panel.get('drama_requirements') or {}).get('focus_priority') or {}
+    return str(focus.get(key) or '') if isinstance(focus, dict) else ''
+
+
+def _seat_named(text: str, actors: dict, occ: list[Occupant]) -> str | None:
+    return next((o.seat for o in occ if text and _matches(text, actors.get(o.name, {'name': o.name}))), None)
 
 
 def _primary_seat(panel: dict, occ: list[Occupant]) -> str | None:
@@ -520,6 +536,29 @@ def _primary_seat(panel: dict, occ: list[Occupant]) -> str | None:
     candidates = ([o for o in occ if actors.get(o.name, {}).get('in_frame')]
                   or [o for o in occ if _norm(o.name) in refs] or occ)
     return candidates[0].seat if candidates else None
+
+
+HELD_SHOT = 'over the shoulder onto the held prop'
+# screen and held inserts: the lens inward of the head (m), back of it, over it. 0.18 m in and back looked
+# through the near shoulder of a rear passenger (Sevens S1P2); this far in and up it clears it onto the lap
+_OVER_SHOULDER_M = (0.30, 0.02, 0.16)
+
+
+def held_prop(panel: dict, occ: list[Occupant], subject: str | None) -> str | None:
+    """The prop an over-the-shoulder shot (not wide) of a seated subject looks onto: its secondary target, a state
+    prop in the subject's hands (Sevens S1P2: 'over Frelaine's shoulder onto his hands and revolver' became a
+    mirror two-shot, the revolver below the front seatback)."""
+    drama = panel.get('drama_requirements') or {}
+    focus = drama.get('focus_priority') or {}
+    if drama.get('composition_style') != 'Over-the-shoulder' or scale_of(panel) in ('WS', 'EWS') \
+            or not isinstance(focus, dict) or not (holder := next((o.name for o in occ if o.seat == subject), None)):
+        return None
+    from lib.studio.positions import prop_holder
+    state = panel.get('state') or {}
+    names = {a.get('name'): a.get('visual_ref') or a.get('name') for a in state.get('actors') or []}
+    target = str(focus.get('secondary_target') or '').lower()
+    return next((p['name'] for p in state.get('props') or [] if p.get('name') and p['name'].lower() in target
+                 and names.get(prop_holder(state, p['name'])) == holder), None)
 
 
 # a camera outside the car: said, or standing in the street, or at a view of the scene's outdoor place
@@ -542,6 +581,8 @@ def choose_shot(panel: dict, occ: list[Occupant], body: Body, side: str = 'lhd')
         seat = next((o.seat for o in occ if o.name == viewer), subject or framed[0].seat)
         dash = bool(_CAR_SCREEN.search(device)) and seat in ('driver', 'front-passenger')
         return f"screen-{'dash-' if dash else ''}{seat}", 'screen insert'
+    if prop := held_prop(panel, occ, subject):
+        return f'held-{subject}', f'{HELD_SHOT}: {prop}'
     cam = (panel.get('camera_position') or '').lower()
 
     def front(seat):
@@ -564,6 +605,11 @@ def choose_shot(panel: dict, occ: list[Occupant], body: Body, side: str = 'lhd')
             return 'front-center-back', 'camera_position: between front seats'
         if _OUTSIDE_CAMERA.search(cam) and subject in SIDE_SEATS and len(framed) <= 1:
             return f'side-{subject}', 'camera_position: outside window'
+        if (over := _OVER_SHOULDER.search(cam)) and (owner := next(
+                (o for o in occ if _matches(over[1], actors.get(o.name, {'name': o.name}))), None)):
+            looked = subject if subject != owner.seat else _seat_named(_focus(panel, 'secondary_target'), actors, occ)
+            if looked and looked != owner.seat:
+                return f'ots:{owner.seat}>{looked}', 'camera_position: over the shoulder'
         owner_text = cam.split('pov')[0] if 'pov' in cam else ''
         pov_actor = next((o for o in occ if owner_text and _matches(owner_text, actors.get(o.name, {'name': o.name}))), None)
         cam_seat = pov_actor.seat if pov_actor else infer_seat(cam, side)
@@ -640,11 +686,12 @@ def build_camera(shot: str, body: Body, side: str, scale: str, aspect: tuple[int
     elif m and m['lap']:
         x, y = seat_xy(subject, body, side)
         pos, tgt, fov = (x, y + 0.12, body.cushion_z + 0.78), (x, y + 0.32, body.cushion_z + 0.05), 50
-    elif m and m['screen']:
+    elif m and (m['screen'] or m['held']):  # a held prop sits where a held screen does
         hx, hy, hz = head(subject)
         tgt = (0.0, body.dash_y - 0.02, hz - 0.3) if m['in_dash'] else (hx, hy + 0.35, hz - 0.4)
         inward = -1 if hx > 0 else 1  # over the shoulder nearer the cabin centre
-        pos, fov = (hx + inward * 0.18, hy - 0.18, min(hz + 0.06, body.roof_z - 0.06)), 50
+        side_m, back_m, up_m = _OVER_SHOULDER_M
+        pos, fov = (hx + inward * side_m, hy - back_m, min(hz + up_m, body.roof_z - 0.06)), 50
     elif m and m['a']:
         ax, ay, az = head(m['a'])
         bx, by, bz = head(m['b'])
@@ -671,7 +718,7 @@ def build_camera(shot: str, body: Body, side: str, scale: str, aspect: tuple[int
     else:
         raise ValueError(f'unknown shot: {shot}')
 
-    if m and m['screen']:
+    if m and (m['screen'] or m['held']):
         hfov, vfov = tight_fov(fov, aspect, 'MS' if scale == 'WS' else scale, math.dist(pos, tgt))
     elif scale != 'WS' and subject and not (m and m['lap']) and not (group and scale == 'MS'):
         hx, hy, hz = head(subject)
@@ -943,7 +990,7 @@ def _face_turn(shot: str, cam: Camera, occ: list[Occupant], body: Body, side: st
     seat = shot_subject_seat(shot) or subject
     o = next((o for o in occ if o.seat == seat), None)
     lost = _FACE_SEEN if o and o.gaze_seat and not profile else _FACE_LOST
-    if o is None or (m and (m['lap'] or m['screen'])) or (now := _face_cos(cam, o, body, side)) >= lost:
+    if o is None or (m and (m['lap'] or m['screen'] or m['held'])) or (now := _face_cos(cam, o, body, side)) >= lost:
         return None
     partner = f'ots:{o.gaze_seat}>{seat}' if o.gaze_seat else None
     windshield = {'driver': 'windshield-driver', 'front-passenger': 'windshield-passenger'}.get(seat)
@@ -973,7 +1020,7 @@ def _eyeline(b: Blocking, o: Occupant) -> str | None:
 def _ots_seat(shot: str) -> str | None:
     """The seat whose occupant's shoulder an 'ots:A>B' or a screen shot looks over."""
     m = _SHOT_RE.match(shot)
-    return m['a'] if m and m[1] == 'ots' else m['screen'] if m else None
+    return m['a'] if m and m[1] == 'ots' else (m['screen'] or m['held']) if m else None
 
 
 _SHOULDER_HALF_M = 0.2  # half a seated adult's shoulder width
@@ -1068,6 +1115,11 @@ def blocking_block(b: Blocking, with_sketch: bool = False, band: bool = True) ->
     if (m := _SHOT_RE.match(b.shot)) and m['screen']:
         viewer = next((o.name for o in b.occupants if o.seat == shoulder), 'the occupant')
         size = screen_line(viewer, 'the dashboard centre display' if m['in_dash'] else 'the screen in their hands', b.scale)
+    elif m and m['held']:
+        viewer = next((o.name for o in b.occupants if o.seat == shoulder), 'the occupant')
+        prop = b.reason.split(f'{HELD_SHOT}: ', 1)[-1].split(';')[0]
+        size = (f"Shot size: {b.scale} over {viewer}'s shoulder onto {prop} in their hands: the shoulder and the back "
+                f"of the head edge the frame, out of focus; the hands and {prop} are sharp in the frame centre.")
     lines = [
         f'VEHICLE BLOCKING — AUTHORITATIVE (computed from 3D seat geometry; {BLOCKING_OVERRIDES}, and any seat or '
         'visibility wording):',

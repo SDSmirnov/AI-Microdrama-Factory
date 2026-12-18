@@ -156,7 +156,7 @@ class LintTests(unittest.TestCase):
     def _issues(self, **panel):
         p3 = {'panels': [{'panel_index': 1, 'duration': 4, **panel}]}
         with mock.patch.dict(os.environ, {'AI_VIDEO_MODEL': 'alibaba/wan-3.0'}):
-            return [i.message for i in panel_lint.motion_issues(p3, 1, '', _p1a(P7), speaker=self.speaker)]
+            return [i.message for i in panel_lint.motion_issues(p3, 1, _p1a(P7), speaker=self.speaker)]
 
     def test_an_out_of_frame_speaker_and_a_pivot_line_fail(self):
         [message] = self._issues(dialogue='Менеджер (м): Эврика!')

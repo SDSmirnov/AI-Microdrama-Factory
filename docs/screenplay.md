@@ -107,13 +107,13 @@ A pass is retried once, keeping the better answer, on any of the checks below.
   - truncated `visual_continuity_rules`;
   - a single-place scene whose beats name two places;
   - an environment scene whose places do not fit its kind (`ledger._setting_issue`, `_environment_issue`);
-  - an outdoor scene whose people are inside a vehicle (`ledger._rider_issue`).
+  - an outdoor scene whose people are inside a vehicle, or whose `entry_state` seats someone, with no vehicle among its places (`ledger._rider_issue`; "cab" is a taxi: `vehicle_geometry.vehicle_kind`).
 
   A scene is set in the innermost place that holds its people.
 
   Script errors (`plan_lint.plan_issues`) share that retry: a scene whose `P<n> [` blocks are not its `panel_count`; a line `rewritten_condensed_narrative` gives a speaker (`X: «…»`) that, for most of its sentences, no DIALOGUE SEED speaks; a spoken seed that is the start of a longer source sentence (attributions cut, `plan_lint.source_sentences`; a cut before a relative or joined clause, and voiceover, are exempt).
   - Seeds (`plan_lint._lines`): ` / ` separates lines; a line is unwrapped from `"…"`/`“…”` or read from `«…»`. In the source, the part after a spoken one ending in `,!?…` is its attribution, whatever its case.
-  - **Beats** (`plan_lint.beats`): source paragraphs opening with `—` (a line) or `«` (a thought). A seed voices a beat holding a whole sentence of it or most of the seed's word stems (a VO condenses a thought); each seed voices one beat (`_voiced`). Up to the plan's reach, fewer than the style's share (`prompts.keep_beats`, config `screenplay.keep_beats`, default 0.7; microdrama 0.5, its fixed panel budget dropping minor beats whole) voiced gives one issue per lost beat, plus one when the panels are fewer than the beats to voice (`beat_issues`, naming `episodes_count`). `prompts.NARRATIVE_KEPT` asks for thoughts as beats.
+  - **Beats** (`plan_lint.beats`): source paragraphs opening with `—` or `“`/`"`/`„` (a line; outside the quotes is attribution, `_spoken_parts`) or `«` (a thought). A seed voices a beat holding a whole sentence of it or most of the seed's word stems (a VO condenses a thought); each seed line voices one beat, the longest whole-sentence match first (`_voiced`); a seed `A: “…” B: “…”` is one line per speaker (`_PARTS`). Up to the plan's reach, fewer than the style's share (`prompts.keep_beats`, config `screenplay.keep_beats`, default 0.7; microdrama 0.5, its fixed panel budget dropping minor beats whole) voiced gives one issue per lost beat, plus one when the panels are fewer than the beats to voice (`beat_issues`, naming `episodes_count`). `prompts.NARRATIVE_KEPT` asks for thoughts as beats.
   - A retry is taken when it gets as far, voices as many beats, has no more form and continuity issues and is ahead on one (`plan_lint.better`).
 
   A plan that stops before the end of the text (more than a tenth of it left after the last beat its seeds voice when unvoiced beats follow, else after the last long paragraph its `raw_narrative` holds: `plan_lint.uncovered`) is asked for the rest, up to `episodes.CONTINUATIONS` times: only the remaining text, numbered on from the last episode and continuing from its exit; a continuation that gets no further is dropped, and what is still left is logged as an error.
@@ -122,14 +122,12 @@ A pass is retried once, keeping the better answer, on any of the checks below.
   - A `new_location` into the previous present scene's place is an error.
   - Pass 1A sees the previous scene's last panel, except after `new_location`.
 - **`panel_lint` hard rules** (all retry the pass):
-  - **Dialogue**: invented dialogue (under 75% of its word stems found in the narratives; voiceover may invent; a line in another script than the source, a translation, is not compared: `panel_lint.invented_lines`).
   - **Motion**:
     - a `motion_prompt` missing its move's `[anchor]` or its posture verb;
     - a jump cut, i.e. the same scale, angle and focus as the previous panel;
     - an ECU motion below the chin, or any CU action below the frame (`_BELOW_FRAME`), and ECU text describing a body below the chin (`_face_ecu`);
     - a CU/ECU with `Truck`, `Pan`, `Tilt` or `Pedestal`;
-    - a PROP line hiding a used prop;
-    - millimetres in a `motion_prompt`.
+    - a PROP line hiding a used prop.
   - **Reveals**: a revelation without a reaction close-up of the person it reveals to (`reveal_issues`, `prompts.REVEAL_REACTION`), or, with captions off, without speech (`reveal_speech_issues`).
   - **Speech** (`speech_issues`):
     - two speakers on one line;
@@ -139,6 +137,7 @@ A pass is retried once, keeping the better answer, on any of the checks below.
   - **Duration** (`duration_issues`): under `prompts.CLIP_MIN_SECONDS` (2 s), over the hook cap (`HOOK_MAX_SECONDS`) or the video model's clip cap (`prompts.video_max_seconds`, 15 s at most for quality). A panel runs as long as its beats take; no default length (Veo rounds up to its 4, 6 or 8 s).
   - **Parallel action**: a `parallel_action` that moves the entity, or an actor's that is still or only looks (`state_issues`). A held posture is not a move.
   - **Car seating**: a twisted seated body in a car (`twist_issues`).
+- **`panel_lint.motion_notes`** (logged, never retried): millimetres in a `motion_prompt`; with `WARN_SPEECH=1`, a dialogue line under 75% of whose word stems are in the narratives (a translation, in another script, is not compared: `invented_lines`).
 - **After Pass 1B**: the ledger checks resolved positions in metres. Pass 1B is retried when:
   - a placement is off its anchors, or reaches no anchor (`positions.ungrounded`: an id the place lacks, a ring of people placed on each other);
   - the first panel is away from where the previous scene ended or from the entry/exit place;

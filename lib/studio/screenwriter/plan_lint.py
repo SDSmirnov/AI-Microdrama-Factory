@@ -48,24 +48,44 @@ def sentences(text: str) -> list[str]:
     return [s for s in map(norm, _SENTENCE.split(text)) if s]
 
 
+_OPEN, _CLOSE = '“"„', '”"“'  # a paragraph opening with these quotes is speech ('“Slowly, now,” he told the driver.')
+_QUOTED = re.compile(r'[“"„]([^”"“]*)[”"“]?')
+
+
+def _spoken_parts(para: str) -> list[tuple[str, bool]]:
+    """(part, spoken) of a dialogue paragraph: in a '— …' one, a part after a spoken one ending in a comma, !, ? or …
+    is the attribution; in a quoted one, what lies outside its quotes."""
+    if para[0] in _OPEN:
+        out, at = [], 0
+        for m in _QUOTED.finditer(para):
+            out += [(para[at:m.start()], False), (m[1], True)]
+            at = m.end()
+        return [(part, spoken) for part, spoken in out + [(para[at:], False)] if part.strip()]
+    out, spoken = [], False
+    for part in _DASH.split(para.lstrip('—– ')):
+        attribution = spoken
+        out.append((part, not attribution))
+        spoken = not attribution and part.rstrip()[-1:] in ',!?…—'
+    return out
+
+
 def source_sentences(source: str) -> list[str]:
-    """The source's sentences, a dialogue paragraph without its attributions: '— Сначала, — сказал он, — мы выпьем
-    мартини.' → 'сначала мы выпьем мартини'. The part after a spoken one ending in a comma, !, ? or … is the
-    attribution, whatever its case ('— Слушай, — Руслан сделал паузу, — может, заедем?': a capitalised name kept the
-    attribution and dropped the line after it); narration that follows it stays (more text only makes the checks
-    lenient). A line resumed with a capital after a comma-ended attribution ('— Думаю, да, — ответил он, — Съезд
-    закрывается.') also gives its parts as sentences: a seed may end the first part, or keep both as one."""
+    """The source's sentences, a dialogue paragraph ('— …' or opening with a quote) without its attributions:
+    '— Сначала, — сказал он, — мы выпьем мартини.' → 'сначала мы выпьем мартини'; '“Slowly, now,” he told the
+    driver.' → 'slowly now'. The part after a spoken one ending in a comma, !, ? or … is the attribution, whatever its
+    case ('— Слушай, — Руслан сделал паузу, — может, заедем?': a capitalised name kept the attribution and dropped the
+    line after it), and so is narration after a quoted line. A line resumed with a capital after a comma-ended
+    attribution ('— Думаю, да, — ответил он, — Съезд закрывается.') also gives its parts as sentences: a seed may end
+    the first part, or keep both as one."""
     out = []
     for para in filter(None, map(str.strip, source.splitlines())):
-        if para[0] in '—–':
-            kept, spoken = [], False
-            for part in _DASH.split(para.lstrip('—– ')):
-                attribution = spoken
-                if not attribution:
-                    kept.append(part)
+        if para[0] in '—–' + _OPEN:
+            kept = []
+            for part, spoken in _spoken_parts(para):
+                if spoken:
+                    kept.append(part.strip())
                 elif kept and part.rstrip()[-1:] in '.!?…':  # 'сказал он.' ended the sentence its line began
                     kept[-1] = kept[-1].rstrip(' ,—') + '.'
-                spoken = not attribution and part.rstrip()[-1:] in ',!?…—'
             cuts = [0, *(i for i in range(1, len(kept)) if kept[i][:1].isupper()), len(kept)]
             if len(cuts) > 2:
                 out += [s for a, b in zip(cuts, cuts[1:]) for s in sentences(' '.join(kept[a:b]))]
@@ -78,7 +98,8 @@ def source_sentences(source: str) -> list[str]:
 _SPEAKER = re.compile(r'^\s*([^\W\d][\w-]*(?:\s*\([^)]*\))?)\s*:\s*(.+)$')
 
 
-_PARTS = re.compile(r'\s+/\s+')  # 'A (male): "…" / B (female): "…"': one seed, two lines
+# 'A (male): "…" / B (female): "…"' or 'A: “…” B: “…”' (Sevens S3.1 P1): one seed, two lines
+_PARTS = re.compile(r'\s+/\s+|(?<=[”"])\s+(?=[^\W\d][\w-]*(?:\s*\([^)]*\))?\s*:\s*[“"«])')
 _WRAPPED = re.compile(r'^["“„](.*)["”“]$', re.S)  # a line in straight or curly quotes; «» nest, so quotes() reads them
 
 
@@ -203,14 +224,14 @@ def _paras(source: str) -> list[str]:
     return [p for p in map(str.strip, source.splitlines()) if p]
 
 
-def _stems(text: str) -> set[str]:
-    return {w[:_STEM] for w in norm(text).split() if len(w) >= _STEM_MIN}
+def _stems(text: str, n: int = _STEM) -> set[str]:
+    return {w[:n] for w in norm(text).split() if len(w) >= _STEM_MIN}
 
 
 def beats(source: str) -> list[tuple[int, str]]:
-    """(paragraph index, kind) of each paragraph someone speaks ('— …': 'line') or thinks (opening «…»: 'thought'):
-    the story the panels must carry. Narration between them is shown, not voiced."""
-    return [(i, 'line' if p[0] in '—–' else 'thought') for i, p in enumerate(_paras(source)) if p[0] in '—–«“"']
+    """(paragraph index, kind) of each paragraph someone speaks ('— …' or opening “…”: 'line') or thinks (opening
+    «…»: 'thought'): the story the panels must carry. Narration between them is shown, not voiced."""
+    return [(i, 'thought' if p[0] == '«' else 'line') for i, p in enumerate(_paras(source)) if p[0] in '—–«' + _OPEN]
 
 
 def _echo(stems: set[str], text_stems: set[str]) -> float:
@@ -226,7 +247,8 @@ def _echoes(line: str, text: str) -> bool:
 
 def _voiced(screenplay: dict, source: str) -> set[int]:
     """Paragraph indices of the beats some DIALOGUE SEED voices: a whole source sentence of it, or most word stems of
-    a seed line (a voiceover condenses a thought). Each seed line voices one beat, the one it matches best."""
+    a seed line (a voiceover condenses a thought). Each seed line voices one beat, the one it matches best: whole
+    sentences over stems, more of the line's words in them, then a beat not voiced yet, then the earlier."""
     paras = _paras(source)
     found = {i: (_stems(paras[i]), set(source_sentences(paras[i]))) for i, _ in beats(source)}
     voiced = set()
@@ -235,8 +257,10 @@ def _voiced(screenplay: dict, source: str) -> set[int]:
             for _, line, _ in _seeds(scene):
                 said, stems = set(sentences(line)), _stems(line)
                 score = {i: 1.0 if said & whole else _echo(stems, own) for i, (own, whole) in found.items()}
+                # 'Janet. I love you.' voices '“Janet,” he said. “I love you.”', not an earlier '“Janet.”'
+                words = {i: sum(len(s.split()) for s in said & whole) for i, (_, whole) in found.items()}
                 if best := [i for i, x in score.items() if x >= _MATCH]:
-                    voiced.add(max(best, key=lambda i: (score[i], i not in voiced, -i)))
+                    voiced.add(max(best, key=lambda i: (score[i], words[i], i not in voiced, -i)))
     return voiced
 
 
@@ -359,21 +383,19 @@ _SPEECH = re.compile(r'\b(?:t[oe]ll|told|sa(?:y|ys|id)|ask|explain|shout|yell|sc
 _UNSAID = re.compile(r'\b(?:something|anything|words?|in (?:english|spanish|french|german|italian|russian|chinese|\w+ish)'
                      r'|что-то|что-нибудь|по-\w+|неразборчиво|невнятно)\b', re.I)
 _BARK_WORDS = 4  # an unspecified cry staged as a line: this many words at most, no new fact
-
-
-def _stems(text: str) -> set[str]:
-    return {w[:5] for w in norm(text).split() if len(w) > 3}
+# a staged line reports a sentence holding this share of its stems, cut short: 'There's a jewel' ~ 'there was a jewel'
+_REPORTED, _REPORTED_STEM = 0.6, 5
 
 
 def reported(line: str, said: list[str]) -> bool:
     """A line staging speech the source reports ('they told me there was a small, dark jewel inside my skull' →
     'There's a jewel inside your skull'): most of its words in a reporting sentence; or a short cry for speech it
     leaves unsaid ('his wife ran in, shouting something in Spanish' → 'Carlos! No!'). `said`: reporting sentences."""
-    stems = _stems(line)
+    stems = _stems(line, _REPORTED_STEM)
     cry = all(p.rstrip().endswith('!') for p in _SENTENCE.split(line.strip()) if p.strip())
     if cry and len(norm(line).split()) <= _BARK_WORDS and any(_UNSAID.search(s) for s in said):
         return True
-    return bool(stems) and any(len(stems & _stems(s)) >= 0.6 * len(stems) for s in said)
+    return bool(stems) and any(len(stems & _stems(s, _REPORTED_STEM)) >= _REPORTED * len(stems) for s in said)
 
 
 def added_lines(draft: dict, episode: dict, source: str) -> list[str]:

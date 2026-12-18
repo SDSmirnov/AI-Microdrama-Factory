@@ -59,6 +59,9 @@ _TURNED_AWAY = re.compile(r'(?:(?:^|[,;(])\s*|\bwith\s+(?:(?:his|her|their)\s+)?
 # 'on the hallway side of [exit-door]' (WWIMF S2P4-6) is out of the room, though it names the door
 _OFFSTAGE = re.compile(r'\b(?:outside|beyond)\b|\b(?:in|into|along|down|on)\s+the\s+(?:outer\s+)?(?:hallway|corridor|street|stairwell)\b',
                        re.I)
+# gone from the place whatever in_frame says (Sevens S1P8: 'cab departed, not in scene' kept its anchor, drawn on it)
+_DEPARTED = re.compile(r'\bnot\s+in\s+(?:the\s+)?scene\s*(?:[,.;)]|$)|\b(?:departed|has\s+left|left\s+the\s+(?:scene|place))\b'
+                       r'|^\W*gone\b', re.I)
 # "his reflection in [full-length-mirror]", "her eyes in the mirror": looking into the mirror, not at the person
 _REFLECTION = re.compile(r'\breflect\w*|\bin (?:the |a )?\[?[\w-]*mirror', re.I)
 _STOP = {'the', 'a', 'an', 'of', 'on', 'at', 'in', 'to', 'by', 'near', 'and', 'with', 'his', 'her', 'its', 'their'}
@@ -604,6 +607,8 @@ def prop_holder(state: dict, prop: str, field: str = 'position') -> str | None:
     text = str((item or {}).get(field) or '').lower()
     return next((a['name'] for a in state.get('actors') or [] if a.get('name') and re.search(
         rf"{_name_ref(a['name'])}'s\s+(?:\w+\s+)?(?:hands?|fists?|grip|fingers|arms|palms?)\b"
+        # no possessive: 'in Stanton-Frelaine right hand' (Sevens S1P2)
+        rf"|\bin\s+(?:the\s+)?{_name_ref(a['name'])}\s+(?:left\s+|right\s+|both\s+)?(?:hands?|fists?|grip|palms?)\b"
         # worn: "on The-Man's left wrist", "set in Evelin's pinned updo" (not "beside Evelin's shoulder": a blade there)
         rf"|\b(?:on|in|around)\s+(?:the[- ])?{_name_ref(a['name'])}'s\s+(?:\w+\s+)?(?:{_WORN_ON})\b"
         rf"|\b(?:held|gripped|clutched|grasped|worn)\s+(?:\w+\s+)?(?:by|on)\s+(?:the\s+)?{_name_ref(a['name'])}(?![\w-])",
@@ -741,7 +746,8 @@ def resolve(panel: dict, anchors: dict) -> dict[str, Pose]:
     for a in actors:
         if a.get('vehicle_position') in SEATS or (not a.get('placement') and IN_VEHICLE.search(a.get('position') or '')):
             continue  # inside a vehicle: car blocking owns them, the room has no place for them
-        if a.get('in_frame') is False and _OFFSTAGE.search(a.get('position') or ''):
+        if a.get('in_frame') is False and _OFFSTAGE.search(a.get('position') or '') \
+                or _DEPARTED.search(a.get('position') or ''):
             continue  # left the place ('in the outer hallway beyond [exit-doorway]'): no spot inside it
         if p := a.get('placement') or legacy_placement(a, anchors, [n for n in names if n != a.get('name')]):
             stated.append((a, _named_seat(a, p, anchors), 'placement' if a.get('placement') else 'text'))

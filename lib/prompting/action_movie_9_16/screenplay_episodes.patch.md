@@ -18,7 +18,7 @@ A mixed episode uses the type that covers most of its panels. Never use "standar
 A sequence that changes location (corridor → stairwell → street) becomes one scene per location, in order. Each scene carries its own `location` and `initial_disposition`.
 
 Panel count per scene is chosen by you based on pacing (allowed: __PANEL_COUNT_OPTIONS__):
-4–6 panels = brief beat, travel or a single exchange; 9 panels = standard sequence (default); 10–12 panels = sustained engagement or dense dialogue.
+4–6 panels = brief beat, travel or a single exchange; 9 panels = standard sequence (default); 10–12 panels = sustained engagement or dense dialogue. {{PANEL_IS_SHOT}}
 
 Episode boundaries follow the source text:
 - A physical sequence ends — the fight is over, the chase stops, the breach is complete

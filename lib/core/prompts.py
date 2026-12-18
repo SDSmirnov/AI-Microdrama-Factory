@@ -270,7 +270,8 @@ DIALOGUE_WORDS = 8
 DIALOGUE_ADAPTATION = (
     "DIALOGUE ADAPTATION: the film runs minutes, not the book's length. Keep the beats the story needs and drop a "
     "minor beat whole (a digression, a repeated joke, a pun) rather than trimming every line of it. A kept line is "
-    "the source's own words, quoted. A speech longer than a panel's word cap is split at its sentence ends over "
+    "the source's own words, quoted or adapted (tightened, put in the speaker's voice) without changing "
+    "what it says. A speech longer than a panel's word cap is split at its sentence ends over "
     "consecutive panels, each sentence whole, or loses a minor sentence whole; never merge its sentences into one. "
     "Only a single sentence itself over the cap is condensed, into one complete sentence in the speaker's voice and "
     "words. Never "
@@ -287,6 +288,15 @@ DIALOGUE_ADAPTATION = (
 SCENE_GROWS = ("A scene is one place in one continuous time. Beats that need more panels raise its panel_count, up to "
                "the largest allowed; a new scene starts only where the place or the time cuts, a new episode only when "
                "its scenes are full.")
+
+# DeepSeek read "one panel per beat (a spoken line, a reaction)" literally: Shekley «Janet.» / «Janet what?» /
+# «Janet Patzig.» took a clip each, 14 source words a panel against Gemini's 30–50, every scene at the cap.
+PANEL_IS_SHOT = (
+    "A PANEL IS A SHOT, NOT A LINE: one camera setup and the clip it plays. A quick back-and-forth (a name and its "
+    "answer, a question and a one-word reply, lines of a few words each) shares one two-shot or over-the-shoulder "
+    "panel, its DIALOGUE SEED giving each line with its speaker, ' / ' between them, as many as its clip can voice. A "
+    "line takes a panel of its own when it is long, turns the scene, or needs the speaker's face alone. A reaction "
+    "takes a panel of its own only when the text states it or it answers a reveal, never after every line.")
 
 # Billionaire S1E1: a 1200-word chapter of two people's alternating thoughts condensed to 122 words, none of its 17
 # thoughts kept; one 9-panel scene matched that summary and every check against it passed (`plan_lint.beat_issues`).
@@ -484,6 +494,7 @@ def _substitute(text: str, config: dict | None = None) -> str:
             .replace("{{REMOTE_PARTY}}", REMOTE_PARTY)
             .replace("{{NARRATIVE_KEPT}}", narrative_kept(config))
             .replace("{{SCENE_GROWS}}", SCENE_GROWS)
+            .replace("{{PANEL_IS_SHOT}}", PANEL_IS_SHOT)
             .replace("{{SCALE_RHYTHM}}", SCALE_RHYTHM)
             .replace("{{OPEN_FRONT}}", OPEN_FRONT)
             .replace("{{INTENSITY_FIRST}}", INTENSITY_FIRST)

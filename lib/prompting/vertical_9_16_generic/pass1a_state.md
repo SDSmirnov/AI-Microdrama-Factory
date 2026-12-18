@@ -66,6 +66,8 @@ vehicle_position — REQUIRED for every actor when the scene is inside or immedi
                   "driver" | "front-passenger" | "rear-left" | "rear-center" | "rear-right" |
                   "third-left" | "third-center" | "third-right" (third row: 3-row SUVs/minivans only) |
                   "cargo" | "trunk" | "outside" (standing at/next to the vehicle) | "none".
+                  A taxi's or hired car's fare sits in the rear on the curb side (rear-right where traffic keeps
+                  right), diagonal to the driver; a rider who watches or aims at something outside sits on its side.
                   One person per seat. A seat holds for the whole scene unless the action moves the person
                   (state the move in motion_action). Render prompts derive frame-left/right from this seat.
 in_frame        — boolean: is this actor in the frame at this panel's declared scale. Code derives it from the camera

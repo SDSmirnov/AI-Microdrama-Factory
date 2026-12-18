@@ -1,4 +1,5 @@
 """Deterministic checks of Pass 2 / Pass 3 output against rules the prompts mark as HARD FAILURE."""
+import os
 import re
 from collections.abc import Callable
 
@@ -585,12 +586,12 @@ def light_issues(p2: dict | None, active_lighting: str, scene_id, changes: str =
     return issues
 
 
-def motion_issues(p3: dict | None, scene_id, source: str = '', p1a: dict | None = None,
+def motion_issues(p3: dict | None, scene_id, p1a: dict | None = None,
                   p1: dict | None = None, speaker: Callable[[str], str | None] | None = None,
                   p2: dict | None = None) -> list[Issue]:
     """Pass 3: forbidden fluids and camera-relative directions in motion_prompt; a place the panel's action moves
-    to or a posture it takes that motion_prompt never reaches; millimetres; an ECU (Pass 1 scale) moving the body below the chin;
-    voice over the TTS budget of the clip the video model makes; dialogue not in the source; `speech_issues`;
+    to or a posture it takes that motion_prompt never reaches; an ECU (Pass 1 scale) moving the body below the chin;
+    voice over the TTS budget of the clip the video model makes; `speech_issues`;
     `duration_issues`; an actor who acts in motion_prompt but is in neither the start frame nor the end frame
     (`unseen_actor_issues`)."""
     states, scales, riders = _by_index(p1a), {i: _setup(p)[0] for i, p in _by_index(p1).items()}, seated(p1a, BELTED_SEATS)
@@ -613,14 +614,8 @@ def motion_issues(p3: dict | None, scene_id, source: str = '', p1a: dict | None 
         for anchor in dict.fromkeys(a for a in _DESTINATION.findall(action) if a not in motion):
             issues.append(Issue(scene_id, idx, '', f"motion_prompt never reaches [{anchor}], where motion_action "
                                                    "moves: perform the whole action within the clip"))
-        for line in invented_lines(p.get('dialogue') or '', source) if source else ():
-            issues.append(Issue(scene_id, idx, '', f"dialogue line {line!r} is not in the source text: no invented "
-                                                   "speech; make it voiceover (inner monologue) or drop it"))
         if words := _found(_FLUIDS, motion):
             issues.append(Issue(scene_id, idx, '', f"motion_prompt animates unrenderable fluids {words}"))
-        if words := _found(_MILLIMETRES, motion):
-            issues.append(Issue(scene_id, idx, '', f"motion_prompt measures in millimetres {words}: give face, breath "
-                                                   "and finger actions a verb and no number"))
         if words := _found(_TO_CAMERA, motion):
             issues.append(Issue(scene_id, idx, '', f"motion_prompt uses camera-relative direction {words}: name a world target"))
         away = {a['name'] for a in ((states.get(idx) or {}).get('state') or {}).get('actors', [])
@@ -634,6 +629,21 @@ def motion_issues(p3: dict | None, scene_id, source: str = '', p1a: dict | None 
             if chars > VOICE_CHARS_PER_SEC * seconds:
                 issues.append(Issue(scene_id, idx, '', f"dialogue + voiceover is {chars} chars, over the "
                                                        f"{VOICE_CHARS_PER_SEC * seconds:g}-char budget of a {seconds:g}s clip"))
+    return issues
+
+
+def motion_notes(p3: dict | None, scene_id, source: str = '') -> list[Issue]:
+    """Pass 3 advisories, logged and never retried: millimetres in motion_prompt; with WARN_SPEECH=1 and a source,
+    dialogue whose words the source mostly lacks (an adapted reply is allowed, so this is only a hint)."""
+    speech = bool(source) and os.environ.get('WARN_SPEECH') == '1'
+    issues = []
+    for p in (p3 or {}).get('panels', []):
+        idx = p.get('panel_index')
+        if words := _found(_MILLIMETRES, p.get('motion_prompt') or ''):
+            issues.append(Issue(scene_id, idx, '', f"motion_prompt measures in millimetres {words}: give face, breath "
+                                                   "and finger actions a verb and no number"))
+        for line in invented_lines(p.get('dialogue') or '', source) if speech else ():
+            issues.append(Issue(scene_id, idx, '', f"dialogue line {line!r} is not in the source text"))
     return issues
 
 

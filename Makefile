@@ -19,7 +19,7 @@ LLM       ?= gemini
 # OPENCODE_SERVER_PASSWORD: the opencode text backend (AI_TEXT_LLM=opencode) logs in with it.
 # VIDEO_PROMPT_SIMPLE=1: grok-openrouter sends the old (pre-3cb39d1) x.ai prompt and the first frame only.
 # NO_VOICEOVER=1: video prompts carry no off-screen voiceover (voice it separately with tts/dub); dialogue stays.
-export TARGET_LANGUAGE OPENCODE_SERVER_PASSWORD VIDEO_PROMPT_SIMPLE NO_VOICEOVER $(filter AI_%,$(.VARIABLES))
+export TARGET_LANGUAGE OPENCODE_SERVER_PASSWORD VIDEO_PROMPT_SIMPLE NO_VOICEOVER WARN_SPEECH $(filter AI_%,$(.VARIABLES))
 
 # Post-production defaults
 JSON        ?= cinematic_render/animation_metadata.json

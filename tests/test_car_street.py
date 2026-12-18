@@ -148,6 +148,23 @@ class RidersSeenFromTheStreetTests(unittest.TestCase):
         self.assertEqual(car[3]['yaw'], 180)
         self.assertIn('- Taksi-Exterior: the car in the roadway', block_text(b))
 
+    def test_a_wide_street_lens_keeps_off_the_car_and_its_subject_clear(self):
+        """Sevens S1P3/P5: 0.9 m off the cab's flank the driver filled the frame; backed straight off, he covered
+        Janet, the subject."""
+        from lib.studio.room_blocking import _CAR_CLEAR_M, _blocked_by, _head, project
+        for focus in ('Stenton', 'Janet'):
+            p = self.street_panel()
+            p['camera_position'] = 'Cafe-View-Primary, the Taksi crawling past the tables'  # 1.8 m off the car
+            p['drama_requirements']['focus_priority']['primary_target'] = focus
+            b = blocking(p)
+            car = next(c[3] for c in b.carried if c[0] == 'Taksi-Exterior')
+            x, y, _ = b.camera.position
+            self.assertTrue(abs(x - car['x'] * b.room_m[0]) > 0.9 + _CAR_CLEAR_M
+                            or abs(y - car['y'] * b.room_m[1]) > 2.25 + _CAR_CLEAR_M, focus)
+            head = _head(b.poses[focus], b.room_m)
+            self.assertFalse(_blocked_by(b.camera.position, head, b.poses, b.room_m, focus), focus)
+            self.assertTrue(0.1 <= project(b.camera, head)[0] <= 0.9, focus)
+
     def test_a_close_street_camera_on_a_rider_alone_keeps_the_side_window(self):
         p = panel(self.CAMERA)
         self.assertIsInstance(blocking(p), vg.Blocking)

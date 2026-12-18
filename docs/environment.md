@@ -39,6 +39,7 @@ Defaults in parentheses. `AI_*` make variables are exported to the CLI.
   - `AI_IMAGE_BACKEND=auto` routes by OpenRouter's Image API listing (`lib/llm/image_models.py`, `/api/v1/images/models`, cached a day in `~/.cache/ai-microdrama-factory/`): a listed model goes to the Image API, except `image_models.CHAT_FIRST` (the Gemini image models, served on both); an unlisted one tries chat, and a 404 sends it to the Image API for the rest of the run. Image API payloads are cut to the listing's `supported_parameters` (`image_models.fit`): reference count, resolution, enums.
 - Gemini: `AI_SAFETY_LEVEL=default` restores SDK safety defaults (otherwise permissive).
 - `AI_EPISODES_COUNT`: `long_arc` arc length (2 or 3).
+- `WARN_SPEECH=1`: Pass 3 logs dialogue lines whose words the source mostly lacks (`panel_lint.motion_notes`); never retried, as the screenplay may adapt replies.
 
 ## Blocking and sketches
 
