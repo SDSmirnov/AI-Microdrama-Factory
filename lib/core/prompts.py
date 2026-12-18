@@ -32,7 +32,10 @@ AGENTS = (
     "WHO ACTS: a person, an animal, a creature, or a robot or machine that moves by its own will or program (a combat "
     "robot, a drone, a guard dog) is a Character, and in a panel an actor in state.actors with a position and a "
     "motion_action. A thing that is handled, carried, driven or used, or only falls, rolls or drifts, is an Object, "
-    "and in a panel a prop. A machine people ride or drive is a Vehicle."
+    "and in a panel a prop. A machine people ride or drive is a Vehicle. What someone wears (clothing, armour, a mask, "
+    "a jacket with a hidden holster) is part of the wearer's look, never an Object: each state of it the story shows "
+    "(buttoned, deployed, torn, bloodied) is a look of the wearer. A place's furniture and fixtures (a couch, a coffee "
+    "table, a door) are part of the place, never Objects."
 )
 
 # Posture words in blocking blocks are base classes; render (via the legend) and the panel QA judge both read this.
@@ -289,13 +292,22 @@ SCENE_GROWS = ("A scene is one place in one continuous time. Beats that need mor
                "the largest allowed, a ceiling, never a target; a new scene starts only where the place or the time cuts, a new episode only when "
                "its scenes are full.")
 
+# Natural acted speech runs ~2.5 words a second; 24 chars/s, the old budget, let a 10 s clip hold 45 words
+# (Sevens S3P13: four speeches in one shot), twice what an actor says in it
+VOICE_CHARS_PER_SEC = 15
+WORDS_PER_SEC = 2.5
+VOICE_BUDGET = (f"VOICE BUDGET: {VOICE_CHARS_PER_SEC} characters a second × panel duration is the limit for dialogue and "
+                f"voiceover combined (a 6 s panel holds {6 * VOICE_CHARS_PER_SEC}): natural speech, about {WORDS_PER_SEC:g} "
+                "words a second. Over it, lengthen the panel up to the clip's maximum, or give a line to the next panel; "
+                "never speed the speech.")
+
 # DeepSeek read "one panel per beat (a spoken line, a reaction)" literally: Shekley «Janet.» / «Janet what?» /
 # «Janet Patzig.» took a clip each, 14 source words a panel against Gemini's 30–50, every scene at the cap.
 PANEL_IS_SHOT = (
     "A PANEL IS A SHOT, NOT A LINE: one camera setup and the clip it plays. A quick back-and-forth (a name and its "
     "answer, a question and a one-word reply, lines of a few words each) shares one two-shot or over-the-shoulder "
     "panel, its DIALOGUE SEED giving each line after its speaker's name, ' / ' between them (Frelaine: “Janet "
-    "what?” / Janet: “Janet Patzig.”), as many as its clip can voice; one speaker's run of sentences is one part, a "
+    "what?” / Janet: “Janet Patzig.”), as many as its clip can voice at about 2.5 words a second; one speaker's run of sentences is one part, a "
     "silent turn no part. A voiceover rides on a panel's action or under its lines: one thought is one VO in one "
     "panel, never split over panels sentence by sentence, nor a panel made only to carry it. A line takes a panel of its own when it is long, turns the scene, or needs the speaker's face alone. A reaction "
     "takes a panel of its own only when the text states it or it answers a reveal, never after every line.")
@@ -326,6 +338,35 @@ IMPLIED_PEOPLE = (
 
 # Shekley S2: Frelane phoned the B.E.K. office from a drugstore booth; with no office in the scene, its clerk stood
 # behind the drugstore counter, handset to his ear, 5 m from the caller.
+VENUE_STAGING = (
+    "VENUE STAGING (a cinema, theatre, lecture hall, arena or stadium: watchers on rows): split the show and its "
+    "watchers by cutting, never a crisp distant action behind a close face: one event of the arena, stage or screen "
+    "per panel, then a cut to the rows for the reaction. Vary the camera over the scene: 1. high, over the hero's "
+    "shoulder from their row down onto the arena, stage or screen (WS): where everyone is and how far; 2. along the "
+    "row, from a seat or two aside on it (MS/MCU): talk, every watcher's eyes on the show, one on a neighbour; 3. low "
+    "from the row below, up the rows (MCU/CU): the rising watchers and lights fill the background; in a cinema faces "
+    "lit by the screen's flicker from the screen's side, the screen seen only over the backs of heads; 4. on the "
+    "arena floor or stage, low, against the rising stands and floodlights (WS/MS/CU): the performers; 5. from the "
+    "arena floor up at the stands (WS, low): the hero small in the crowd; 6. a hand on an armrest, knee or rail, a "
+    "weapon in the sand, the projector beam, an emptying stepped aisle (ECU): to open or close the scene. "
+    "camera_position names the row, stand or floor anchor the camera stands at. Every seated watcher looks the same "
+    "way, at the show, unless one deliberately looks at a partner."
+)
+STREET_STAGING = (
+    "STREET STAGING (a street, sidewalk, alley, or a cafe open onto one; not a rooftop): shoot along the street, its "
+    "facades, awnings, curb and landmarks receding (the place's Primary, Opposite and wide views), never flat against "
+    "a wall; across it (the Ortho views) only to watch from afar or for a crossing. Vary the camera over the scene: "
+    "1. along the sidewalk (WS): the built side, the curb, the traffic lane and a named landmark ahead; 2. a walk at "
+    "three-quarters (MS/MCU): from ahead for talk or tension, over the shoulder from behind for what lies ahead; "
+    "3. past a lamppost, the cafe railing, a parked car or a corner at the frame's edge, off the line to the people "
+    "(MS/CU): depth; 4. from across the street, long lens, through passers-by (MS/CU): stalking, isolation, a cafe "
+    "watched; 5. at a cafe table, over a shoulder diagonally along the facade (MCU/CU): the receding street behind "
+    "one speaker, the storefront or awning behind the other, never two flat profiles; 6. low at the curb (MS/ECU): "
+    "wheels braking, feet stopping, a hand hailing a cab, a corner turned, a traffic light or a shadow. Keep the "
+    "screen direction of a walk or an approach until it stops or turns; never cross the sidewalk's line within a "
+    "talk. Passers-by and staff cross and clear the frame or stay at a far doorway, never one cut by the frame's "
+    "edge through a dialogue."
+)
 REMOTE_PARTY = (
     "REMOTE PARTY: the far end of a call (telephone, radio, intercom, video link) is in another place, never in the "
     "caller's. To show them, the scene is a crosscut of the caller's place and theirs (a place with no reference is "
@@ -501,6 +542,7 @@ def _substitute(text: str, config: dict | None = None) -> str:
             .replace("{{NARRATIVE_KEPT}}", narrative_kept(config))
             .replace("{{SCENE_GROWS}}", SCENE_GROWS)
             .replace("{{PANEL_IS_SHOT}}", PANEL_IS_SHOT)
+            .replace("{{VOICE_BUDGET}}", VOICE_BUDGET)
             .replace("{{SCALE_RHYTHM}}", SCALE_RHYTHM)
             .replace("{{OPEN_FRONT}}", OPEN_FRONT)
             .replace("{{INTENSITY_FIRST}}", INTENSITY_FIRST)

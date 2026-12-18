@@ -158,20 +158,32 @@ def parse_aspect(aspect: str) -> tuple[int, int]:
         return 9, 16
 
 
+_OWNER = re.compile(r"([^\W\d][\w-]*(?:\s+[^\W\d][\w-]*)?)['’]s\b")  # "Janet-Marie Patzig's hands"
+
+
+def _owner(text: str) -> str:
+    return (m.group(1).lower() if (m := _OWNER.search(text)) else '')
+
+
 def part_shot(panel: dict) -> str | None:
     """'FEET' or 'HANDS': a close shot on someone's feet or hands. Feet when a focus target names them; hands when
     one does, or the shot is held on them ('Hold tightly on Martin's fingers …'), and no focus target is a face
-    (Learning S1P4: an ECU of fingers twisting the bedsheet aimed at the head and was written as a face)."""
+    (Learning S1P4: an ECU of fingers twisting the bedsheet aimed at the head and was written as a face) — but
+    another person's face at the frame's edge (Sevens S2P6: Janet's hands on the lighter, Frelaine's eye over the
+    gun sight in the foreground) is no face shot."""
     drama = panel.get('drama_requirements') or {}
     focus = drama.get('focus_priority') or {}
     if scale_of(panel) not in ('CU', 'ECU') or not isinstance(focus, dict):
         return None
-    targets = f"{focus.get('primary_target') or ''} {focus.get('secondary_target') or ''}"
+    primary, secondary = str(focus.get('primary_target') or ''), str(focus.get('secondary_target') or '')
+    targets = f"{primary} {secondary}"
     if _FEET.search(targets):
         return 'FEET'
     move = drama.get('movement_intent') or {}
     held = str(move.get('target_trajectory') or '') if isinstance(move, dict) else ''
-    if not _FACE_FIRST.search(targets) and (_HANDS.search(targets) or _HELD_ON.search(held)):
+    other = _owner(secondary) and _owner(primary) and _owner(secondary) != _owner(primary)
+    faced = _FACE_FIRST.search(primary) or not other and _FACE_FIRST.search(secondary)
+    if not faced and (_HANDS.search(targets) or _HELD_ON.search(held)):
         return 'HANDS'
     return None
 

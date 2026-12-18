@@ -92,12 +92,18 @@ class SeatEndTests(unittest.TestCase):
     def test_a_stated_side_of_a_person(self):
         martin = actor('Martin', 'seated on [three-seat-sofa] at the end toward [entrance-door]',
                        anchor='three-seat-sofa', posture='seated')
-        for side, further in (('left', True), ('right', False)):
+        # Martin faces image-right: his left is toward the far wall; his right, past the sofa's end, has no cushion,
+        # so Dad sits on the one beyond him (Sevens S7P6: Janet sat off the couch's end)
+        for side in ('left', 'right'):
             dad = actor('Dad', f"seated on [three-seat-sofa] on Martin's {side}", relation='beside', target='Martin',
                         posture='seated')
             got = poses(FLAT, martin, dad)
-            # Martin faces image-right: his left is toward the far wall
-            self.assertEqual(got['Dad'].y > got['Martin'].y, further, side)
+            self.assertGreater(got['Dad'].y, got['Martin'].y, side)
+        tucked = actor('Martin', 'seated on [three-seat-sofa]', anchor='three-seat-sofa', posture='seated')
+        dad = actor('Dad', "seated on [three-seat-sofa] on Martin's right", relation='beside', target='Martin',
+                    posture='seated')
+        got = poses(FLAT, tucked, dad)
+        self.assertLess(got['Dad'].y, got['Martin'].y)  # room on his right: there
 
     def test_standing_on_someones_right(self):
         martin = actor('Martin', 'standing at [wardrobe]', anchor='wardrobe', relation='in-front-of', posture='standing',

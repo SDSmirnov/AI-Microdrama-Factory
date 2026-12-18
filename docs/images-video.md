@@ -19,6 +19,7 @@
   - a judge fail backed by an artifact;
   - a `[CRITICAL]` or `BLOCKING:` artifact.
 - **Nobody in frame** (no actor `in_frame`): only fidelity gates; the judge gets `qa_gate.NOBODY` (character consistency 10, an atmospheric panel is not failed on drama), and a style's `qa.md` never says an empty panel scores 0.
+- **Reference weight** (`openrouter._compact`): a reference image over `REF_IMAGE_BYTES` (1.5 MB) without transparency is sent as JPEG (quality 92): OpenRouter refuses more than 30 MB of images per request (413). Video references too (`build_video_payload`); the image an edit changes, and the frames a clip starts and ends on, go as they are. A video submit waits `VIDEO_SUBMIT_TIMEOUT` (180 s): it uploads every image.
 - **What the judge sees** (`critic._qa_sketch`): the refs, then the panel's blocking sketch as geometry truth, then the panel, plus earlier fixes and how they ended.
 - **Open gate** (`AI_SKETCH_CROP`, [environment.md](environment.md)): a gated render keeps its uncropped image as `panels/NNN_PP_static.gate.png` (`blocking_sketch.gate_path`); a re-render or promoted refinement of the panel drops it.
 - **Results** go to `panels/NNN_PP_static.qa.json`, holding the kept image's scores, artifacts, `seats_seen` and fix (`must`, `not_in_frame`).
@@ -51,7 +52,7 @@ This is a report only: the next take is rebuilt from metadata.
 - **Opening**: every prompt (full, lean and simple) opens with `prompt_builder.SFX_ONLY`.
 - **Cleaning**: `motion_prompt` loses screenplay notes (`clean_motion`).
 - **POSITIVE LOCKS**:
-  - keep `in_frame=false` actors out, unless the clip lets them in through `screen_directions`, the end frame or the motion (`enters`, `off_screen`);
+  - keep `in_frame=false` actors out, unless the clip lets them in through `screen_directions`, the end frame or the motion (`enters`, `off_screen`); someone the blocking placed out of frame (`pos`) enters only by `screen_directions` or an end frame whose start frame does not draw them, and their ACTOR lines and the motion clauses they lead leave the prompt (`without_unseen`);
   - a Silence lock with no speech, and a Lip lock with only off-screen speakers;
   - no camera motion of their own.
 - **FORMAT MODE** holds the first frame's exposure, ECU framing and Static framing.

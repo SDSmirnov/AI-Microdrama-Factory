@@ -30,7 +30,7 @@ def panel(i, *actors, motion=''):
 PRESENT = {'scene_id': 1, 'transition_in': 'continuous',
            'panels': [panel(1, actor('Kenne', 'station', 'Kenne')), panel(2, actor('Kenne', 'station', 'Kenne'))]}
 MEMORY = {'scene_id': 2, 'flashback': True, 'transition_in': 'new_location',
-          'panels': [panel(1, actor('Kenne', 'courtyard', 'Kenne-Boy')), panel(2, actor('Kenne', 'gate', 'Kenne-Boy'))]}
+          'panels': [panel(1, actor('Kenne', 'courtyard', 'Kenne-Boy')), panel(2, actor('Kenne', 'gate', 'Kenne-Boy'), motion='Kenne runs to the gate')]}
 BACK = {'scene_id': 3, 'transition_in': 'continuous', 'panels': [panel(1, actor('Kenne', 'station', 'Kenne'))]}
 
 

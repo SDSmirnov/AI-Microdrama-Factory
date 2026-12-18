@@ -40,6 +40,7 @@ from lib.studio.screenwriter.passes import (
     framed_state,
     pass2_frames,
     scene_scales,
+    staging_block,
 )
 
 logger = logging.getLogger(__name__)
@@ -56,11 +57,13 @@ def generate_scene_4pass(
     continuity_block: str,
     episode_type_block: str,
     prev_episode_exit: dict = None,
+    other_scenes: str = '',
 ) -> dict | None:
     """
     Orchestrate 4-pass scene generation.
     Falls back to None on failure (caller should use legacy single-call path).
     prev_episode_exit: _extract_episode_exit of the previous scene (this episode's or the last episode's).
+    other_scenes: the episode's other scenes' scene_instructions: Pass 3 speaks none of their lines.
       visual_end → Pass 1; state → Pass 1A; Pass 1A is then checked against it by the ledger.
     """
     scene_id = scene_spec.get('scene_local_id', 1)
@@ -87,7 +90,8 @@ def generate_scene_4pass(
                        + panel_lint.architecture_issues(r, scene_id)
                        + panel_lint.scale_issues(r, scene_id, scene_scales((prev_episode_exit or {}).get('scene')))
                        + panel_lint.reveal_issues(
-        r, scene_id, lambda name: cast.person(name, character_info)), 'Pass 1', patch=False)
+        r, scene_id, lambda name: cast.person(name, character_info)), 'Pass 1', patch=False,
+                       severe=lambda issue: issue.message.endswith(f"write exactly {scene_spec.get('panel_count', 9)}"))
     if not p1:
         return None
     canonical_focus(p1, character_info)
@@ -122,7 +126,8 @@ def generate_scene_4pass(
         logger.warning("      ⚠️  Pass 1A skipped — proceeding without state")
 
     def run_1b(correction=''):
-        return _pass1b_disposition(scene_spec, p1, p1a, prompts, llm, location_anchors, correction=correction)
+        return _pass1b_disposition(scene_spec, p1, p1a, prompts, llm, location_anchors, correction=correction,
+                                   staging=staging_block(scene_spec, character_info.get))
 
     aspect = (config.get('image_generation') or {}).get('aspect_ratio', '9:16')
     p1b = _enforce_positions(p1a, run_1b(), run_1b, scene_spec, character_info, aspect, prev_episode_exit)
@@ -160,7 +165,8 @@ def generate_scene_4pass(
         return None
     p3 = _enforce_lint(p3, run_3, lambda r: panel_lint.motion_issues(
         r, scene_id, p1a_framed, p1, lambda nick: cast.person(nick, character_info), p2)
-        + panel_lint.reveal_speech_issues(r, p1, scene_id), 'Pass 3')
+        + panel_lint.reveal_speech_issues(r, p1, scene_id)
+        + panel_lint.foreign_line_issues(r, scene_id, scene_spec.get('scene_instructions') or '', other_scenes), 'Pass 3')
     source = ' '.join((episode_context or {}).get(k) or '' for k in ('raw_narrative', 'rewritten_condensed_narrative'))
     for note in panel_lint.motion_notes(p3, scene_id, source):
         logger.warning(f"      ⚠️  Pass 3 note: {note}")
@@ -290,6 +296,7 @@ def analyze_scenes_for_episode(
             continuity_block=continuity_block,
             episode_type_block=episode_type_block,
             prev_episode_exit=exit_ctx,
+            other_scenes='\n'.join(s.get('scene_instructions') or '' for s in scenes_spec if s is not scene_spec),
         )
         if scene:
             scene['episode_id'] = episode_counter

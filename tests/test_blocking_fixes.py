@@ -14,6 +14,7 @@ PLACE = 'Slope'
 ANCHORS = {'room_m': [60, 60], 'station': [0.5, 0.2], 'objects': [], 'zones': [
     {'id': 'station-zone', 'label': 'Station', 'x': 0.5, 'y': 0.2},
     {'id': 'mid-slope-zone', 'label': 'Mid slope', 'x': 0.5, 'y': 0.5},
+    {'id': 'east-slope-zone', 'label': 'East slope', 'x': 0.6, 'y': 0.5},
     {'id': 'ridge-crest-zone', 'label': 'Ridge crest', 'x': 0.5, 'y': 0.8}]}
 VIEWS = ('View-Primary', 'View-Opposite', 'View-Ortho-Primary', 'View-Ortho-Opposite')
 REFS = {f'{PLACE}-{v}': {'type': 'Outdoor', **({'anchor_points': ANCHORS} if v == 'View-Primary' else {})}
@@ -90,11 +91,13 @@ class OutsizedTests(unittest.TestCase):
 
 class OutOfFrameTests(unittest.TestCase):
     def test_someone_the_story_keeps_unseen_is_never_drawn(self):
-        p = panel(KENNE, actor('Guard', 'mid-slope-zone', in_frame=False))
+        hidden = panel(KENNE, actor('Guard', 'mid-slope-zone', in_frame=False))
+        self.assertNotIn('Guard', panel_blocking(hidden, None, REFS.get, '16:9').framed)  # behind Kenne's head (S5P2)
+        p = panel(KENNE, actor('Guard', 'east-slope-zone', in_frame=False))
         self.assertIn('Guard', panel_blocking(p, None, REFS.get, '16:9').framed)  # the camera shows him: drawn
         p['state']['must_hide'] = ['Guard']
         b = panel_blocking(p, None, REFS.get, '16:9')
-        self.assertIn('Guard (standing, at [mid-slope-zone]): out of frame in this shot — do not draw', blocking_block(b))
+        self.assertIn('Guard (standing, at [east-slope-zone]): out of frame in this shot — do not draw', blocking_block(b))
         self.assertEqual([m['id'] for m in sketch_spec(b)['views'][0]['mannequins']], ['kenne'])
 
 

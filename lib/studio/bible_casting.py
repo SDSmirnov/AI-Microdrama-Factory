@@ -25,7 +25,7 @@ from lib.core.utils import REQUESTED_DIR, atomic_write, safe_name
 from lib.llm.base import BaseLLM
 from lib.studio.archivist import (
     ENRICH_BUDGET, EXCERPT_RADIUS, Progress, _excerpts, chapter_texts, chapter_window, complex_of, entity_block,
-    find_entity, in_window, mentions, needs_ref, ref_key, render_markdown, shared_design, stated_age,
+    find_entity, in_window, mentions, needs_ref, part_of_another, ref_key, render_markdown, shared_design, stated_age,
 )
 from lib.studio.artist.catalog import load_character_refs
 from lib.studio.artist.view_catalog import _OUTDOOR_VIEWS, _ROOM_VIEWS, _VEHICLE_VIEWS, outdoor_views
@@ -713,7 +713,7 @@ def cast_from_bible(bible: dict, chapter: str | None, prompts: dict, llm: BaseLL
     requested = requested_keys(bible, requested_cards(project), texts, project)
     scoped = [e for e in bible['entities'].values()
               if chapter is None or chapter in e['chapters'] or e['key'] in requested]
-    entities = [e for e in scoped if needs_ref(e, texts) or e['key'] in requested]
+    entities = [e for e in scoped if needs_ref(e, texts) or e['key'] in requested and not part_of_another(e)]
     if skipped := [f"{e['ref_name']} ({len(e['refs'])} refs, {mentions(e, texts)} mentions)"
                    for e in scoped if e['type'] == 'Character' and e not in entities]:
         logger.info(f"  ⏭️  no ref, background only: {', '.join(skipped)}")

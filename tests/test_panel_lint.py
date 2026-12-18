@@ -69,7 +69,7 @@ class MotionIssueTests(unittest.TestCase):
             {'panel_index': 1, 'motion_prompt': '0s Anna steps toward the camera 2 steps', 'duration': 2,
              'dialogue': 'Anna (F): ' + 'x' * 40, 'voiceover': 'y' * 10},
             {'panel_index': 2, 'motion_prompt': '0s Anna steps toward [door], 2 steps', 'duration': 2,
-             'dialogue': 'Anna (F): ' + 'x' * 40, 'voiceover': ''}]}
+             'dialogue': 'Anna (F): ' + 'x' * 20, 'voiceover': ''}]}  # within 2 s of VOICE_CHARS_PER_SEC
         messages = [str(i) for i in panel_lint.motion_issues(p3, 3)]
         self.assertEqual(len(messages), 2)
         self.assertIn('toward the camera', messages[0])

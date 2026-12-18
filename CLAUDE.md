@@ -88,7 +88,7 @@ A rule that the render, critique and QA prompts must all agree on is one constan
 | `room_geometry.SERVICE_COUNTER` | a counter served across stands out from the wall, a staff aisle and zone behind it (vocabulary, its critique, `PLAN_RULES`; `room_plan._service_issues`) |
 | `room_geometry.DRESSED_SET` | a room is furnished as a real one of its kind and era: about a piece per 4 m², a table with its seats; a wall is bare only of invented openings (vocabulary, its critique; `room_geometry.dressing_issues`) |
 | `room_geometry.CABIN` | a booth, cubicle or lift car is one `custom_shape` object, its zone inside and its door on its face (vocabulary, its critique, `PLAN_RULES`; `room_plan._cabin_issues`) |
-| `prompts.AGENTS` | whatever acts on its own (a person, an animal, a robot) is a Character and an actor; a thing handled or used is an Object and a prop |
+| `prompts.AGENTS` | whatever acts on its own (a person, an animal, a robot) is a Character and an actor; a thing handled or used is an Object and a prop; what is worn is the wearer's look (its states are looks), a place's furniture is the place's (`archivist.part_of_another`) |
 | `prompts.MANNEQUIN_LEGEND` | the mannequin's face and hair cap mark direction only; its pose is neutral, and actions come from the text |
 | `prompts.POSTURE_CLASSES` | a posture is a base class (a runner is standing) |
 | `prompts.JUST_BEFORE` / `JUST_BEFORE_QA` | `visual_start` is the moment before the motion (the fist raised, not the punch landed), never its end state (`panel_lint.done_issues`); Pass 3 performs it; QA accepts the anticipation pose |
@@ -96,12 +96,14 @@ A rule that the render, critique and QA prompts must all agree on is one constan
 | `prompts.NARRATIVE_KEPT` | the condensed narrative is the passage tightened, never a summary; a thought that drives the story, quoted or in plain narration, is a beat, kept and voiced by a 4–5 word VO; too few panels is never less text, up to the style's `keep_beats` share (`plan_lint.beat_issues`) |
 | `prompts.SCENE_GROWS` | a scene is one place in one continuous time: more beats raise its panel_count; a new scene only at a cut of place or time (`episodes.fit_scenes`) |
 | `prompts.PANEL_IS_SHOT` | a panel is a shot, not a line: a quick exchange shares one panel's seed, `Name: “…” / Name: “…”`; a reaction gets a panel only when stated or after a reveal (plan schema `panel_count`, episode prompts; `plan_lint.speaker_issues`) |
+| `prompts.VOICE_BUDGET` | dialogue and voiceover fit the clip at `VOICE_CHARS_PER_SEC` (15) characters, about `WORDS_PER_SEC` (2.5) words, a second; over it, lengthen or move a line, never speed the speech (screenplay prompts, Pass 3; `panel_lint.motion_issues`, `plan_lint.crowded_issues`) |
 | `prompts.FULL_TEXT` | said after the chapter text: the plan covers it to its last line, which it quotes; a plan that stops short is asked for the rest (`plan_lint.uncovered`) |
 | `prompts.IMPLIED_PEOPLE` | an act done with an unnamed someone (buying, being served) shows them as a role-word extra; a public place in use has its staff |
 | `prompts.EVERYDAY_CARRY` | what a person surely carries for their era, sex, job and occasion is a bible feature, `source: inferred`; casting may draw its visible carrier (bible enrichment; `archivist.carry_gaps` logs a person with none) |
 | `prompts.OPEN_FRONT` | a business open onto a street is part of that Outdoor place; its indoor hall is a Room (names merge, casting) |
 | `prompts.SCALE_RHYTHM` | at most 3 panels in a row at one scale, 3 scales in a long scene, a scene cuts to another scale than the last one ended on (Pass 1, critic; `panel_lint.scale_issues`) |
 | `prompts.INTENSITY_FIRST` | panels go to the most intense moments; a spectacle is shown, its performers actors, its watchers extras; each physical beat of a climax is a panel, a full scene condenses its talk instead (episode plan, Pass 1, Pass 1A) |
+| `prompts.VENUE_STAGING` / `STREET_STAGING` | camera grammar of a venue with rows of watchers (show and watchers cut apart, one eyeline) and of a ground street (along its depth, screen direction kept, passers-by clear the frame) (Pass 1, Pass 1B; `passes.staging_block`) |
 | `prompts.REMOTE_PARTY` | the far end of a call is in another place: shown only in a crosscut of both places, else heard only, as voiceover (episode plan, Pass 1A; `panel_lint.call_issues`) |
 | `prompts.SECRET_KEPT` | what a reveal shows on a body stays hidden in every earlier panel of its bearer, across episodes |
 | `prompts.CAR_SEATED` | car seat posture: belted front seats (`BELTED_SEATS`) keep the body square, only the head turns; a rear passenger may turn and lean |

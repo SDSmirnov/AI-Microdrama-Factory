@@ -18,7 +18,7 @@
 
 ## Passes
 
-1. **Pass 1, architecture**: the scene arc (`scene_logline`, `turn_panel`; the turn gets a CU or ECU), the panels, and `drama_requirements`. A count other than the scene's `panel_count` is rewritten (`panel_lint.count_issues`); the merged scene keeps only the panels Pass 2 drew (`passes._merge_scene_passes`).
+1. **Pass 1, architecture**: the scene arc (`scene_logline`, `turn_panel`; the turn gets a CU or ECU), the panels, and `drama_requirements`. A count other than the scene's `panel_count` is rewritten (`panel_lint.count_issues`), outweighing every other issue and retried twice (`enforce._enforce_lint(severe=)`), else logged as an error; the merged scene keeps only the panels Pass 2 drew (`passes._merge_scene_passes`).
    - Shot scale rhythm (`prompts.SCALE_RHYTHM`, `panel_lint.scale_issues`): at most `SCALE_RUN` (3) panels in a row at one scale, 3 scales in a scene of 6+, the first panel on another scale than the previous scene's last (an `arc_pickup` excepted), never the previous scene's sequence; Pass 1 gets the previous scene's scales (`passes.scene_scales`).
 2. **Pass 1A, state**:
    - who is in frame and where, their `visual_ref`, `must_show` / `must_hide`, and `parallel_action` for every non-focus entity;
@@ -50,6 +50,7 @@
 - Every pass gets a SCENE ENVIRONMENT block (`passes.environment_block`).
 - **A panel's place** is its first `location_references`, else `state.place`, else the scene's location (`ledger.panel_place`).
 - **Storeys** (`prompts.STOREYS`, Pass 1A only when a scene place is a stairwell, `ledger.stairwell`): `state.storey` is the floor whose landing is at the foot of the flights shown, null elsewhere; the blocking states it and its plate (`room_blocking.storey_line`); a storey change with no walk in `motion_action` is a ledger issue.
+- **Staging grammar** (`prompts.VENUE_STAGING`, `STREET_STAGING`; Pass 1 and Pass 1B, per kind among the scene's places, `passes.staging_block`): a venue is a place with raked rows (`room_models.tiers`) or a cinema, theatre, lecture theatre or arena (`room_geometry.hall_scale` of its truth card); a street is an Outdoor place on the ground with facades among its anchors, not a rooftop. A foreground object stays in the sketch only off the line to the people (`room_blocking.lens_clear_m`).
 - **Inside vs outside**:
   - People outside a vehicle or building are never set in its rooms (`episodes.DETOUR_RULE`).
   - Only the narratives keep the source language; every other field is English, with ref and anchor ids verbatim, speaker labels included (`episodes.FIELD_LANGUAGE`).
@@ -110,10 +111,11 @@ A pass is retried once, keeping the better answer, on any of the checks below.
   - an environment scene whose places do not fit its kind (`ledger._setting_issue`, `_environment_issue`);
   - an outdoor scene whose people are inside a vehicle, or whose `entry_state` seats someone, with no vehicle among its places (`ledger._rider_issue`; "cab" is a taxi: `vehicle_geometry.vehicle_kind`).
   - an `entry_state` spot that is an anchor of a place the scene does not have (`ledger._spot_issues`): someone seen from it in another place makes the scene an `area`; an exit spot may lie outside (getting out of a taxi).
+  - panels whose ACTION shows a story vehicle (one some scene is set in, by its whole name) that is no place of the scene (`ledger._story_car_issues`): the scene becomes an `area` with it, else no car is drawn.
 
   A scene is set in the innermost place that holds its people.
 
-  Script errors (`plan_lint.plan_issues`) share that retry: a scene whose `P<n> [` blocks are not its `panel_count`; a line `rewritten_condensed_narrative` gives a speaker (`X: «…»`) that, for most of its sentences, no DIALOGUE SEED speaks; a spoken seed that is the start of a longer source sentence (one speaker's consecutive parts of a seed read as one, `_seeds(runs=True)`; attributions cut, `plan_lint.source_sentences`; a cut before a relative or joined clause, and voiceover, are exempt); a seed of several lines that leaves one without its speaker (`plan_lint.speaker_issues`, `prompts.PANEL_IS_SHOT`); a panel whose ACTION names a cast character (visual_ref set) missing from the scene's entry and exit states, by id or by a name word no other character shares and the plan never writes in lower case (`plan_lint.presence_issues`: someone seen in another place makes the scene an `area`).
+  Script errors (`plan_lint.plan_issues`) share that retry: a scene whose `P<n> [` blocks are not its `panel_count`; a line `rewritten_condensed_narrative` gives a speaker (`X: «…»`) that, for most of its sentences, no DIALOGUE SEED speaks; a spoken seed that is the start of a longer source sentence (one speaker's consecutive parts of a seed read as one, `_seeds(runs=True)`; attributions cut, `plan_lint.source_sentences`; a cut before a relative or joined clause, and voiceover, are exempt); a seed of several lines that leaves one without its speaker (`plan_lint.speaker_issues`, `prompts.PANEL_IS_SHOT`); a panel whose ACTION names a cast character (visual_ref set) missing from the scene's entry and exit states, by id or by a name word no other character shares and the plan never writes in lower case (`plan_lint.presence_issues`: someone seen in another place makes the scene an `area`); a seed with more words than the longest clip voices at `prompts.WORDS_PER_SEC` (`crowded_issues`); a speaker's line that is the source's narration, not speech: a thought said aloud (`narration_spoken_issues`; a line quoted or dashed inside narration is speech; a text marking no speech is not checked).
   - Seeds (`plan_lint._lines`): ` / ` separates lines; a line is unwrapped from `"…"`/`“…”` or read from `«…»`. In the source, the part after a spoken one ending in `,!?…` is its attribution, whatever its case.
   - **Beats** (`plan_lint.beats`): source paragraphs opening with `—` or `“`/`"`/`„` (a line; outside the quotes is attribution, `_spoken_parts`) or `«` (a thought), and narration that asks a question or names the thinking (`told himself`, `wondered`, `подумал`) outside its quotes (a thought, `plan_lint._kind`). A seed voices a beat holding a whole sentence of it or most of the seed's word stems (a VO condenses a thought); each seed line voices one beat, the longest whole-sentence match first (`_voiced`); a seed `A: “…” B: “…”` is one line per speaker (`_PARTS`). Up to the plan's reach, fewer than the style's share (`prompts.keep_beats`, config `screenplay.keep_beats`, default 0.7; microdrama 0.5, its fixed panel budget dropping minor beats whole) voiced gives one issue per lost beat, plus one when the panels are fewer than the beats to voice (`beat_issues`, naming `episodes_count`). `prompts.NARRATIVE_KEPT` asks for thoughts as beats.
   - A retry is taken when it gets as far, voices as many beats, has no more form and continuity issues and is ahead on one (`plan_lint.better`).
@@ -135,7 +137,9 @@ A pass is retried once, keeping the better answer, on any of the checks below.
     - two speakers on one line;
     - a line over `DIALOGUE_WORDS` (style `dialogue.max_words_per_line`, set by `panel_lint.configure`; `{{DIALOGUE_WORDS}}` in prompts);
     - dialogue on a `pivot` panel;
-    - an out-of-frame speaker (Pass 3 gets the blocking's `in_frame`: `passes.framed_state`).
+    - an out-of-frame speaker (Pass 3 gets the blocking's `in_frame`: `passes.framed_state`);
+    - dialogue and voiceover over `prompts.VOICE_CHARS_PER_SEC` (15) characters a second of the clip (`prompts.VOICE_BUDGET`, `{{VOICE_BUDGET}}`);
+    - a line the plan gives another scene of the episode (`foreign_line_issues`; `generate_scene_4pass(other_scenes=)`).
   - **Duration** (`duration_issues`): under `prompts.CLIP_MIN_SECONDS` (2 s), over the hook cap (`HOOK_MAX_SECONDS`) or the video model's clip cap (`prompts.video_max_seconds`, 15 s at most for quality). A panel runs as long as its beats take; no default length (Veo rounds up to its 4, 6 or 8 s).
   - **Parallel action**: a `parallel_action` that moves the entity, or an actor's that is still or only looks (`state_issues`). A held posture is not a move.
   - **Car seating**: a twisted seated body in a car (`twist_issues`).
@@ -146,6 +150,6 @@ A pass is retried once, keeping the better answer, on any of the checks below.
   - there is a camera conflict (`room_blocking.conflicts`): an unframed or covered focus, or a move to an unreachable anchor (`room_blocking.move_targets`, the `room_plan` walk check);
   - a move runs into the lens (`panel_lint.lens_issues`).
 
-  Someone still moving across a continuous cut keeps the previous placement (`enforce._carry_over`).
+  Someone still moving across a continuous cut keeps the previous placement (`enforce._carry_over`). A carried placement off the anchor Pass 1A names counts against it; an anchor in Pass 1A text is any bracketed id, one word too (`ledger.ANCHOR`: `[couch]`).
 - **Opening look**: `visual_ref` is the panel's opening look. A look its action changes (`ledger._WARDROBE`) shows from the next panel.
 - **Voices** (`pipeline.steady_voices`): each character keeps their first voiceover gender and age, and dialogue gender tags shrink to one letter.

@@ -56,20 +56,32 @@ def _enforce_ledger(p1a: dict | None, rerun, scene_spec: dict, prev_exit: dict |
     return p1a
 
 
-def _enforce_lint(result: dict | None, rerun, lint, label: str, patch: bool = True) -> dict | None:
-    """One corrective retry when panel_lint finds HARD-FAILURE rule violations; keeps the answer with fewer."""
+def _enforce_lint(result: dict | None, rerun, lint, label: str, patch: bool = True, severe=None) -> dict | None:
+    """One corrective retry when panel_lint finds HARD-FAILURE rule violations; keeps the answer with fewer. `severe`
+    marks the issues that outweigh any number of others and earn a second retry (Sevens S4: Pass 1 wrote 2 of the
+    plan's 3 panels, the dropped one its 'Just for the moment' VO, and a retry with fewer other issues lost to it)."""
     issues = lint(result)
     if not issues:
         return result
     for issue in issues:
         logger.warning(f"      ⚠️  {label}: {issue}")
-    retry = _retry(result, issues, panel_lint.issues_block(issues), rerun, patch)
-    left = lint(retry) if retry else issues
-    if retry and len(left) < len(issues):
-        logger.info(f"      🔁 {label} retry: {len(issues)} → {len(left)} rule violation(s)")
-        return retry
-    logger.warning(f"      ⚠️  {label} retry did not reduce rule violations ({len(issues)}); keeping the first answer")
-    return result
+
+    def rank(found: list) -> tuple[int, int]:
+        return sum(map(severe, found)) if severe else 0, len(found)
+
+    best, left = result, issues
+    for _ in range(2 if rank(issues)[0] else 1):
+        retry = _retry(best, left, panel_lint.issues_block(left), rerun, patch)
+        if retry and rank(got := lint(retry)) < rank(left):
+            logger.info(f"      🔁 {label} retry: {len(left)} → {len(got)} rule violation(s)")
+            best, left = retry, got
+        if not rank(left)[0]:
+            break
+    if rank(left)[0]:
+        logger.error(f"      ❌ {label}: still {'; '.join(str(i) for i in left if severe(i))} after the retries")
+    elif best is result:
+        logger.warning(f"      ⚠️  {label} retry did not reduce rule violations ({len(issues)}); keeping the first answer")
+    return best
 
 
 def canonical_refs(p1a: dict | None, refs: dict, places: list[str] = ()) -> dict | None:

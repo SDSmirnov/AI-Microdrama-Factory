@@ -165,7 +165,8 @@ DRESSED_SET = ("DRESSED SET: the room is furnished as a real one of its kind and
                "and display. A wall is called bare only to forbid an invented door or window, never to leave it "
                "empty of what such a room puts there.")
 # HALL_SCALES (prompts): scale_issues checks a room against the table HALL_SCALE states
-_HALL_KINDS = [(kind, re.compile(rf'\b(?:{words})', re.I), h, area) for kind, words, h, area in HALL_SCALES]
+_HALL_KINDS = [(kind, re.compile(rf'\b(?:{words})s?\b', re.I), h, area)  # whole words: 'cinematic' is no cinema
+               for kind, words, h, area in HALL_SCALES]
 
 
 def hall_scale(text: str) -> tuple[str, float, float] | None:
@@ -499,6 +500,9 @@ def tier_of(obj: dict, x: float, y: float, room_m, aisle: float = 0.0) -> int | 
     return min(rows - 1, max(0, int(back / depth * rows))) if depth else 0
 
 
+RAKE_LANDING_MAX_M = 4.0  # a landing behind the top row reaches a wall this near, or no farther than the rows run
+
+
 def rake_floor_m(obj: dict, x: float, y: float, room_m) -> float | None:
     """Floor under a point of a raked block's rows, across the room's width (its aisles step with them), and of the
     landing behind its top row up to the wall it rises toward; None in front of it and for anything not raked."""
@@ -514,7 +518,17 @@ def rake_floor_m(obj: dict, x: float, y: float, room_m) -> float | None:
     bx, by = float(obj.get('x', 0.5)) * w, float(obj.get('y', 0.5)) * d
     depth = abs(fx) * float(obj.get('width_x') or 0) * w + abs(fy) * float(obj.get('depth_y') or 0) * d
     back = depth / 2 - (x - bx) * fx - (y - by) * fy  # from its front edge
-    return None if back < 0 or not depth else min(rows - 1, int(back / depth * rows)) * rise
+    if back < 0 or not depth:
+        return None
+    # behind the top row: a hall's landing runs to the wall the rows rise toward, a stand's ends at its back edge
+    # when that wall is far (Sevens S5: the arena's 'rear-grandstand', rising toward the field, put a 10.75 m floor
+    # under the whole arena and sat the couple at the far stands on it)
+    ex, ey = bx - fx * depth / 2, by - fy * depth / 2  # its back edge
+    gap = min([*([w - ex] if fx < -1e-6 else [ex] if fx > 1e-6 else []),
+               *([d - ey] if fy < -1e-6 else [ey] if fy > 1e-6 else [])], default=0.0)
+    if back > depth and gap > max(RAKE_LANDING_MAX_M, depth):
+        return None
+    return min(rows - 1, int(back / depth * rows)) * rise
 
 
 def ring_share(obj: dict, x: float, y: float, room_m) -> float | None:

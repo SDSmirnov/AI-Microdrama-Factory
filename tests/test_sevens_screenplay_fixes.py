@@ -1,0 +1,299 @@
+"""Fixes from the Sevens full-screenplay review: four speeches in one 10 s shot of the cafe talk; Frelaine's thought
+'You don't kill the girl you love' said aloud with Janet 3 m off; the cab scene's first line spoken at the curb in
+the scene before it."""
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from lib.core import prompts as prompts_mod
+from lib.core.prompts import VOICE_BUDGET, VOICE_CHARS_PER_SEC, WORDS_PER_SEC, video_max_seconds
+from lib.studio import panel_lint
+from lib.studio.screenwriter import plan_lint
+
+
+def _plan(*seeds: str) -> dict:
+    blocks = '\n'.join(f"P{i} [dialogue_exchange | MS | Cafe]:\nACTION: x\nDIALOGUE SEED: {seed}"
+                       for i, seed in enumerate(seeds, 1))
+    return {'episodes': [{'episode_id': 6, 'scenes': [{'scene_local_id': 2, 'scene_instructions': blocks}]}]}
+
+
+class VoiceBudgetTests(unittest.TestCase):
+    def test_one_budget_at_natural_speech(self):
+        self.assertEqual(VOICE_CHARS_PER_SEC, 15)
+        self.assertIn('15 characters a second', VOICE_BUDGET)
+        for style in ('vertical_9_16_generic', 'action_movie_16_9_wide', 'vertical_9_16_microdrama'):
+            loaded = prompts_mod.load_prompts(style)[0]
+            self.assertIn(VOICE_BUDGET, loaded['screenplay'], style)
+            self.assertNotIn('24 char', loaded['screenplay'] + loaded.get('pass3_motion_audio', ''), style)
+
+    def test_a_panel_over_the_budget_is_sent_back(self):
+        """S3P13: 217 chars of speech in a 10 s clip passed the old 24 chars a second."""
+        panel = {'panel_index': 13, 'duration': 10, 'motion_prompt': 'x', 'voiceover': '',
+                 'dialogue': 'Janet (f): ' + 'word ' * 40}
+        self.assertTrue(any('budget' in i.message for i in panel_lint.motion_issues({'panels': [panel]}, 3)))
+
+
+class CrowdedSeedTests(unittest.TestCase):
+    def test_a_seed_longer_than_any_clip_gets_panels_of_its_own(self):
+        cap = round(WORDS_PER_SEC * video_max_seconds())
+        long = ' / '.join(f'Janet: “{"word " * 10}”' for _ in range(cap // 10 + 1))
+        [issue] = plan_lint.crowded_issues(_plan(long, 'Frelaine: “Janet what?” / Janet: “Janet Patzig.”'))
+        self.assertEqual(issue.panel_index, 1)
+
+
+class NarrationSpokenTests(unittest.TestCase):
+    SOURCE = ('But the moment had passed for him, irrevocably. You don’t kill the girl you love.\n\n'
+              'She was silent for a moment. “I’ll be sorry to see you go. Send roses to my funeral.”\n\n'
+              '“Janet,” he said. “I love you.”')
+
+    def test_a_thought_said_aloud_is_flagged(self):
+        """S6.2 P6: 'You don't kill the girl you love' as Frelaine's line."""
+        plan = _plan('Frelaine: “You don’t kill the girl you love.”', 'Janet: “I’ll be sorry to see you go.”',
+                     'VO: “You don’t kill the girl you love.”', 'Frelaine: “Janet. I love you.”')
+        self.assertEqual([i.panel_index for i in plan_lint.narration_spoken_issues(plan, self.SOURCE)], [1])
+
+    def test_a_dashed_line_after_narration_is_speech(self):
+        source = '— Ты уезжаешь?\n\nОна помолчала. — Мне будет без тебя грустно.'
+        self.assertEqual(plan_lint.narration_spoken_issues(_plan('Джанет: «Мне будет без тебя грустно.»'), source), [])
+
+    def test_a_text_that_marks_no_speech_is_not_checked(self):
+        source = 'Моя сестра совершила ошибку.\n\nОн отвернулся к окну.'
+        self.assertEqual(plan_lint.narration_spoken_issues(_plan('Марк: «Моя сестра совершила ошибку.»'), source), [])
+
+
+class ForeignLineTests(unittest.TestCase):
+    CURB = 'P2 [action | MS | Street]:\nACTION: x\nDIALOGUE SEED: — silence —'
+    CAB = 'P1 [scene_open | MS | Cab]:\nACTION: x\nDIALOGUE SEED: Frelaine: “Drive around the block very slowly.”'
+
+    def test_another_scenes_line_is_sent_back(self):
+        """S1P2: the cab scene's first line spoken at the curb, then again as the cab scene opened."""
+        p3 = {'panels': [{'panel_index': 2, 'dialogue': 'Frelaine (m): Drive around the block very slowly.'}]}
+        [issue] = panel_lint.foreign_line_issues(p3, 1, self.CURB, self.CAB)
+        self.assertEqual(issue.panel_index, 2)
+        self.assertEqual(panel_lint.foreign_line_issues(p3, 2, self.CAB, self.CURB), [])
+
+
+if __name__ == '__main__':
+    unittest.main()
+
+
+class SketchReviewSeatingTests(unittest.TestCase):
+    """The Sevens sketch review: a pair floating over the arena's stands, a couple sat into one spot of a couch,
+    Frelaine sat inside the cafe table, the lighter in Janet's hand filmed from behind her shoulder."""
+
+    def test_a_stepped_shape_is_rows_of_seats(self):
+        """S5: 'folding seats on concrete tiers', six 1.8 m steps and no count, sat its pair inside the concrete."""
+        from lib.studio.room_models import tiers
+        steps = {'operations': [{'type': 'box', 'h': 1.8, 'w': 13.0, 'd': 0.75, 'dy': 0.75, 'dz': 1.8, 'count': 6}]}
+        stands = {'id': 'stands', 'label': 'Dark-green folding seats on concrete tiers', 'category': 'bench',
+                  'custom_shape': steps}
+        self.assertEqual(tiers(stands), (6, 1.8))
+        moulding = {**stands, 'custom_shape': {'operations': [{**steps['operations'][0], 'dz': 0.02}]}}
+        self.assertEqual(tiers(moulding), (0, 0.0))
+
+    def test_the_far_and_entrance_ends_of_a_couch_are_apart(self):
+        """S6P2: 'at its entrance end' and 'at the far end of the couch' sat both at its centre."""
+        from test_learning_run_fixes import LIVING, on
+        from test_placement_semantics import panel
+        from lib.studio.positions import resolve
+        poses = resolve(panel(on('Martin', 'oatmeal-sofa', position='seated on [oatmeal-sofa] at its entrance end'),
+                              on('Eva', 'oatmeal-sofa', position='seated on [oatmeal-sofa] at the far end'),
+                              ref='Living-View-From-Entrance'), LIVING)
+        self.assertGreater((poses['Eva'].y - poses['Martin'].y) * 5.5, 0.8)
+
+    def test_across_the_table_sits_on_its_other_side(self):
+        """S3P4: 'on the street side of [janets-table], 0.8m from Zhanet across the table' sat inside its top."""
+        import math
+        from test_placement_semantics import CAFE, actor, panel
+        from lib.studio.positions import resolve
+        poses = resolve(panel(
+            actor('Zhanet', 'janets-table', relation='at', posture='seated', position='seated at [janets-table]'),
+            actor('Stenton', relation='in-front-of', target='Zhanet', distance=0.8, posture='seated',
+                  position='seated on the street side of [janets-table], 0.8m from Zhanet across the table')), CAFE)
+        table = next(o for o in CAFE['objects'] if o['id'] == 'janets-table')
+        t = (table['x'] * 20, table['y'] * 40)
+        s, z = (poses['Stenton'].x * 20, poses['Stenton'].y * 40), (poses['Zhanet'].x * 20, poses['Zhanet'].y * 40)
+        self.assertGreater(math.dist(s, t), table['width_x'] * 20 / 2)  # not in the table's top
+        self.assertLess((s[0] - t[0]) * (z[0] - t[0]) + (s[1] - t[1]) * (z[1] - t[1]), 0)
+
+    def test_a_prop_in_someones_extended_right_hand_is_held(self):
+        """S7P14: 'in Janet's extended right hand' was held by nobody; the insert came over her shoulder."""
+        from lib.studio.positions import prop_holder
+        state = {'actors': [{'name': 'Janet-Marie-Patzig'}],
+                 'props': [{'name': 'Lighter', 'position': "in Janet's extended right hand, base pointed at him"}]}
+        self.assertEqual(prop_holder(state, 'Lighter'), 'Janet-Marie-Patzig')
+
+
+class LostPanelTests(unittest.TestCase):
+    """S4: Pass 1 wrote 2 of the plan's 3 panels and lost 'Just for the moment'; a retry fixing the count but adding a
+    minor issue lost to it."""
+
+    def test_the_panel_count_outweighs_other_issues_and_earns_a_second_retry(self):
+        from lib.studio.ledger import Issue
+        from lib.studio.screenwriter.enforce import _enforce_lint
+        two, three = {'panels': [{'panel_index': 1}, {'panel_index': 2}]}, {'panels': [{}, {}, {}]}
+        replies = iter([two, three])
+
+        def lint(r):
+            count = [Issue(4, 'scene', '', '2 panels: write exactly 3')] if len(r['panels']) != 3 else []
+            return count + ([Issue(4, 1, '', 'minor')] * (2 if r is three else 0))
+
+        kept = _enforce_lint(two, lambda block: next(replies), lint, 'Pass 1', patch=False,
+                             severe=lambda i: i.message.endswith('write exactly 3'))
+        self.assertIs(kept, three)
+
+
+class StoryCarTests(unittest.TestCase):
+    def test_a_scene_showing_the_storys_car_has_it_among_its_places(self):
+        """S5.2: 'a cab waits at the curb', Frelaine at its open door, in a single-street scene: no car drawn."""
+        from lib.studio import ledger
+        refs = {'Cab-Interior-From-Entrance': {'type': 'Vehicle'}, 'Street-View-Primary': {'type': 'Outdoor'}}
+        curb = {'scene_local_id': 2, 'location': 'Street', 'environment': {'kind': 'single', 'places': ['Street']},
+                'scene_instructions': 'P1 [scene_open | WS | Street]:\n  ACTION: a cab waits at the curb; he holds its door.'}
+        ride = {'scene_local_id': 1, 'location': 'Cab', 'environment': {'kind': 'area', 'places': ['Cab', 'Street']},
+                'scene_instructions': ''}
+        plan = {'episodes': [{'episode_id': 5, 'scenes': [ride, curb]}]}
+        [issue] = [i for i in ledger.screenplay_issues(plan, refs) if 'vehicle of the story' in i.message]
+        self.assertEqual((issue.scene_id, issue.character), ('5.2', 'Cab'))
+        curb['environment'] = {'kind': 'area', 'places': ['Street', 'Cab']}
+        self.assertFalse([i for i in ledger.screenplay_issues(plan, refs) if 'vehicle of the story' in i.message])
+
+
+class StandLandingTests(unittest.TestCase):
+    def test_a_stand_far_from_the_wall_it_rises_toward_has_no_landing_over_the_arena(self):
+        """S5: the arena's rear grandstand, rising toward the field, put its top row's 10.75 m floor under the whole
+        arena and sat the couple at the far stands up there."""
+        from lib.studio.room_geometry import rake_floor_m
+        room = (45.0, 65.0)
+        stand = {'id': 'rear-grandstand', 'x': 0.5, 'y': 0.0, 'width_x': 0.9, 'depth_y': 0.1, 'facing_degrees_y': 0,
+                 'category': 'bench', 'tiers': 6, 'tier_rise_m': 2.15}
+        self.assertIsNone(rake_floor_m(stand, 3.2, 31.9, room))
+        self.assertEqual(rake_floor_m(stand, 22.5, 3.0, room), 5 * 2.15)  # its own top row stands
+
+
+class OneWordAnchorTests(unittest.TestCase):
+    def test_a_one_word_anchor_is_where_pass_1a_puts_them(self):
+        """S7: Pass 1A sat Janet in [armchair]; '[armchair]' read as no anchor, so carrying her over from S6's
+        [kitchenette-doorway] cost nothing and she sat on air at the doorway through P1-P5."""
+        from lib.studio import ledger
+        panel = {'state': {'actors': [{'name': 'Janet', 'position': 'seated in [armchair] near the far corner'}]}}
+        self.assertEqual(ledger.places(panel)['Janet'].anchor, 'armchair')
+        self.assertEqual(ledger.ANCHOR.findall('on [couch] toward [couch-side-table], at [P1]'), ['couch', 'couch-side-table'])
+
+
+class SofaSideTests(unittest.TestCase):
+    def test_beside_him_at_the_sofa_end_sits_on_the_cushion_beyond_him(self):
+        """S7P6: Frelaine at the couch's entrance end, Janet 'on his left' — off its end; _settle pushed her off it."""
+        from lib.studio import positions
+        couch = {'id': 'couch', 'x': 0.9182, 'y': 0.5238, 'width_x': 0.1636, 'depth_y': 0.4762,
+                 'facing_degrees_y': 270, 'category': 'sofa', 'placement': 'floor'}
+        him = positions._Spot(5.05, 1.53, 'couch', (-1.0, 0.0), True)
+        her = positions._place({'relation': 'left-of', 'target': 'Him', 'side': -1, 'distance_m': 0.5,
+                                'posture': 'seated'}, {'objects': [couch], 'zones': []}, (5.5, 4.2), {'Him': him})
+        self.assertEqual(her.anchor, 'couch')
+        self.assertAlmostEqual(her.y, 2.03, places=2)
+
+
+class UnseenWatchersTests(unittest.TestCase):
+    def panel(self, **extra):
+        watcher = {'name': 'Janet', 'in_frame': False, 'pos': {'x_m': 3.2, 'y_m': 32.5}}
+        return {'state': {'actors': [{'name': 'Netman', 'in_frame': True}, watcher]},
+                'visual_start': 'MS 36mm eye-level\nNetman: standing\nJanet: seated, gaze:sand-floor',
+                'visual_end': 'Netman: falling\nJanet: seated, chin lifted',
+                'motion_prompt': '0s Janet: seated.\n2.0s→2.8s: Netman folds; CONCURRENT: Janet chin lifts 5°\n'
+                                 '2.8s→4.0s: Netman collapses; Janet chest rises.', **extra}
+
+    def test_a_watcher_the_blocking_leaves_out_stays_out_of_the_clip(self):
+        """S5P2: the couple in the stands acted in Pass 3's motion, so the clip took their refs and drew them by the
+        fighters the frame held."""
+        from lib.animation.prompt_builder import off_screen, without_unseen
+        p = self.panel()
+        self.assertEqual(off_screen(p), ['Janet'])
+        shot = without_unseen(p)
+        self.assertNotIn('Janet', shot['visual_start'] + shot['visual_end'] + shot['motion_prompt'])
+        self.assertEqual(shot['motion_prompt'], '2.0s→2.8s: Netman folds.\n2.8s→4.0s: Netman collapses.')
+
+    def test_the_blocking_lets_them_walk_in(self):
+        from lib.animation.prompt_builder import off_screen
+        self.assertEqual(off_screen(self.panel(screen_directions=['Janet enters from the left'])), [])
+
+    def test_walking_into_the_end_frame_still_enters(self):
+        from lib.animation.prompt_builder import off_screen
+        p = self.panel()
+        p['visual_start'] = 'MS 36mm eye-level\nNetman: standing'
+        self.assertEqual(off_screen(p), [])
+
+
+class CafeTerraceTests(unittest.TestCase):
+    def test_a_table_against_the_facade_is_a_table(self):
+        """S3P5: 'Janet's table against facade' was drawn as a 16 m slab on the building line."""
+        from lib.studio.room_models import is_facade
+        self.assertFalse(is_facade({'id': 'f-janets-table', 'label': "Janet's table against facade: single chair"}))
+        self.assertTrue(is_facade({'id': 'right-facade-01-cafe', 'label': 'cafe frontage, dark-wood storefront'}))
+
+    def test_whom_camera_position_frames(self):
+        """S3P5: 'Stanton at the marble table, Janet opposite him, the waiter beyond' framed Janet, whom Pass 1A left
+        out; 'out of frame beyond' frames nobody."""
+        from lib.studio.room_blocking import _framed_by_camera
+        names = {'Stanton-Frelaine', 'Janet-Marie-Patzig', 'Waiter'}
+        cam = 'the terrace: Stanton Frelaine at the marble table, Janet-Marie Patzig opposite him, the waiter beyond'
+        self.assertEqual(_framed_by_camera({'camera_position': cam}, names), names)
+        cam = "at zone-coffee-table-front, Janet-Marie-Patzig's face in the armchair, Stanton-Frelaine out of frame beyond"
+        self.assertEqual(_framed_by_camera({'camera_position': cam}, names), {'Janet-Marie-Patzig'})
+
+
+class CabDriverTests(unittest.TestCase):
+    def test_a_driver_just_past_the_frame_edge_is_drawn(self):
+        """S2P2: a CU through the rear window on the rear-right passenger left the driver 5° past the edge; the render
+        framed wider and drew the cab with no one at the wheel, or him without his reference."""
+        from lib.studio import vehicle_geometry as vg
+        from lib.studio.blocking import Camera
+        body = vg.BODIES['sedan']
+        cam = Camera((0.0, -3.13, 1.08), (0.44, -1.04, 0.96), 28.0, 16.0)
+        driver, rear = vg.Occupant('Cab-Driver', 'driver'), vg.Occupant('Stanton', 'rear-right')
+        self.assertEqual(vg._placement(cam, driver, body, 'lhd')[:2],
+                         ('at the frame-left edge, at the wheel, cut by the frame', True))
+        self.assertTrue(vg._placement(cam, rear, body, 'lhd')[2])
+        wide_of = Camera((0.0, -3.13, 1.08), (1.6, -1.04, 0.96), 28.0, 16.0)  # far past the edge: still out
+        self.assertFalse(vg._placement(wide_of, driver, body, 'lhd')[1])
+
+
+class PartOfAnotherTests(unittest.TestCase):
+    def test_worn_things_and_furniture_get_no_card(self):
+        """Sevens: a Protec-Suit jacket card in charcoal fought Frelaine's forest-green suit look; the couch and the
+        coffee table had cards beside the room's views."""
+        from lib.studio.archivist import needs_ref
+        def obj(key): return {'key': key, 'name': key, 'type': 'Object', 'refs': [{}] * 4, 'chapters': ['1']}
+        for key in ('protec-suit-special', 'frelaines-belt', 'couch', 'coffee-table', 'largest-armchair'):
+            self.assertFalse(needs_ref(obj(key)), key)
+        for key in ('revolver', 'cigarette-lighter-weapon', 'suitcase', 'trick-canes'):
+            self.assertTrue(needs_ref(obj(key)), key)
+        self.assertTrue(needs_ref({**obj('couch'), 'type': 'Character'}))
+
+
+class StagingTests(unittest.TestCase):
+    def test_venues_and_streets_get_their_staging_grammar(self):
+        from lib.core.prompts import STREET_STAGING, VENUE_STAGING
+        from lib.studio.screenwriter.passes import _staging, staging_block
+
+        def card(kind, desc, *objects):
+            return {'type': kind, 'visual_desc': desc,
+                    'anchor_points': {'room_m': [20, 30], 'objects': list(objects), 'zones': []}}
+        refs = {
+            'Arena-View-Primary': card('Outdoor', 'LOCATION TYPE: large oval outdoor stadium arena, 65 m long'),
+            'Hall-View-From-Entrance': card('Room', 'Lecture theatre', {
+                'id': 'rows', 'label': 'raked rows of seats', 'tiers': 8, 'tier_rise_m': 0.5,
+                'facing_degrees_y': 0, 'x': 0.5, 'y': 0.5, 'width_x': 0.8, 'depth_y': 0.5}),
+            'Street-View-Primary': card('Outdoor', 'A side street', {
+                'id': 'right-facade-01', 'label': 'brick facade', 'x': 0.9, 'y': 0.5}),
+            'Park-View-Primary': card('Outdoor', 'An open meadow', {'id': 'oak', 'label': 'oak tree', 'x': 0.5, 'y': 0.5}),
+            'Basement-View-From-Entrance': card('Room', 'A wide cinematic shot into a basement shelter'),
+            'Roof-View-Primary': card('Outdoor', 'A flat roof', {'id': 'facade', 'label': 'facade', 'x': 0.9, 'y': 0.5}),
+        }
+        for place, want in (('Arena', VENUE_STAGING), ('Hall', VENUE_STAGING), ('Street', STREET_STAGING),
+                            ('Park', ''), ('Basement', ''), ('Roof', '')):
+            self.assertEqual(_staging(place, refs.get), want, place)
+        both = {'location': 'Street', 'environment': {'kind': 'area', 'places': ['Arena', 'Street']}}
+        self.assertEqual(staging_block(both, refs.get), f"{STREET_STAGING}\n\n{VENUE_STAGING}")

@@ -7,7 +7,7 @@ must not add lines: `added_lines` finds one neither the draft nor the source has
 import math
 import re
 
-from lib.core.prompts import KEEP_BEATS, SCENE_GROWS
+from lib.core.prompts import KEEP_BEATS, SCENE_GROWS, WORDS_PER_SEC, video_max_seconds
 from lib.core.utils import detour, timeline
 from lib.studio.ledger import Issue
 
@@ -192,6 +192,54 @@ def speaker_issues(screenplay: dict) -> list[Issue]:
                                             f"DIALOGUE SEED «{seed.strip()}» holds {len(parts)} lines without "
                                             "naming each one's speaker: write Name: “…” / Name: “…”; one person's "
                                             "speech is one part"))
+    return issues
+
+
+def crowded_issues(screenplay: dict) -> list[Issue]:
+    """A DIALOGUE SEED with more speech than the longest clip voices at WORDS_PER_SEC (Sevens S3P13: four speeches,
+    45 words, in one shot of a cafe talk): the turns take panels of their own."""
+    cap, issues = round(WORDS_PER_SEC * video_max_seconds()), []
+    for ep in screenplay.get('episodes') or []:
+        for scene in ep.get('scenes') or []:
+            for panel, block in _blocks(scene)[1:]:
+                words = sum(len(text.split()) for seed in _SEED.findall(block) for _, text in _lines(seed))
+                if words > cap:
+                    issues.append(Issue(f"{ep.get('episode_id')}.{scene.get('scene_local_id')}", panel, '',
+                                        f"DIALOGUE SEED holds {words} words, more than the {cap} a "
+                                        f"{video_max_seconds()} s clip voices at {WORDS_PER_SEC:g} words a second: "
+                                        "give the turns panels of their own (a larger panel_count)"))
+    return issues
+
+
+_SPOKEN_AFTER = re.compile(r'(?<=[.!?…])\s+(?=[—–]\s)')  # narration, then a dashed line in the same paragraph
+
+
+def narration_spoken_issues(screenplay: dict, source: str) -> list[Issue]:
+    """A seed line a speaker says that is the source's narration, not anyone's speech: a thought said aloud (Sevens
+    S6.2 P6: 'You don't kill the girl you love', Frelaine's thought, spoken with Janet 3 m off). Speech the source
+    reports ('Frelaine told her of his business') may be staged as a line (prompts.DIALOGUE_ADAPTATION)."""
+    if not any(kind == 'line' for _, kind in beats(source)):
+        return []  # a text that marks no speech (WWIMF): its narration and lines cannot be told apart
+    said, told = set(), set()
+    for para in _paras(source):
+        # a line after narration in the same paragraph: 'Она помолчала. — Мне будет без тебя грустно.' (Seventh S6)
+        head, *lines = _SPOKEN_AFTER.split(para) if para[0] not in '—–' + _OPEN else ('', para)
+        for line in lines:
+            said |= {s for part, spoken in _spoken_parts(line if line[0] in '—–' + _OPEN else f'— {line}')
+                     if spoken for s in sentences(part)}
+        # a line quoted inside narration ('She was silent for a moment. “I'll be sorry to see you go.”') is speech
+        said |= {s for _, line in quotes(head) for s in sentences(line)} | {
+            s for m in _QUOTED.finditer(head) for s in sentences(m[1])}
+        told |= {s for s in sentences(_INLINE_QUOTE.sub(' ', head)) if not _SPEECH.search(s)}
+    issues = []
+    for ep in screenplay.get('episodes') or []:
+        for scene in ep.get('scenes') or []:
+            for panel, line, voiceover in _seeds(scene):
+                lines = [x for x in sentences(line) if len(x.split()) >= 3]
+                if not voiceover and lines and all(x in told and x not in said for x in lines):
+                    issues.append(Issue(f"{ep.get('episode_id')}.{scene.get('scene_local_id')}", panel, '',
+                                        f"«{line}» is the source's narration, nobody's speech: a thought is a VO "
+                                        "(VO: …), never said aloud"))
     return issues
 
 
@@ -473,10 +521,11 @@ def last_told(screenplay: dict, source: str) -> str:
 
 def form_issues(screenplay: dict | None, source: str) -> list[Issue]:
     """What a plan gets wrong in the panels it has: P-blocks, time cuts in a scene, detour markup, unnamed speakers,
-    people outside their scene, unspoken kept lines, cut seeds."""
+    people outside their scene, a seed too long for a clip, narration said aloud, unspoken kept lines, cut seeds."""
     plan = screenplay or {}
     return (count_issues(plan) + cut_issues(plan) + detour_issues(plan) + speaker_issues(plan) + presence_issues(plan)
-            + coverage_issues(plan) + fragment_issues(plan, source))
+            + crowded_issues(plan) + narration_spoken_issues(plan, source) + coverage_issues(plan)
+            + fragment_issues(plan, source))
 
 
 def plan_issues(screenplay: dict | None, source: str, episodes_count: int | None = None,

@@ -776,7 +776,15 @@ def _placement(cam: Camera, o: Occupant, body: Body, side: str) -> tuple[str, bo
     if cam.hidden_seat == o.seat:
         return 'the camera IS this person (POV) — not visible', False, False
     hx, hy, hz = head_point(o.seat, body, side)
-    return placement(cam, (hx, hy, hz), (hx, hy + 0.05, body.cushion_z + 0.3))
+    place = placement(cam, (hx, hy, hz), (hx, hy + 0.05, body.cushion_z + 0.3))
+    u, v, depth = project(cam, (hx, hy, hz))
+    if o.seat == 'driver' and not place[1] and depth > 0 and 0 <= v <= 1 and -_DRIVER_EDGE <= u <= 1 + _DRIVER_EDGE:
+        # a render frames a little wider than the lens: a driver just past the edge drew an empty wheel (Sevens S2P2)
+        return f"at the {'frame-left' if u < 0.5 else 'frame-right'} edge, at the wheel, cut by the frame", True, False
+    return place
+
+
+_DRIVER_EDGE = 0.25  # share of the frame width past its edge the driver's head still counts as drawn
 
 
 def _out_placement(cam: Camera, u: Outsider, body: Body, side: str) -> tuple[str, bool, bool]:

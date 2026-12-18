@@ -27,7 +27,7 @@ _CARRYING = re.compile(r'([^.;,|]{1,60}?)\s+carrying\s+(?=[A-Z])')  # 'the tram 
 # where a scene's opening ends: its second panel beat, or the old '||' beat separator (Sevens S4.1 P4 'Janet is half
 # inside the cab' at the curb is the scene's last beat, not where its people are)
 _AFTER_OPENING = re.compile(r'\|\||^\s*P(?!1\b)\d+\s*\[', re.M)
-ANCHOR = re.compile(r'\[([a-z0-9]+(?:-[a-z0-9]+)+)\]')
+ANCHOR = re.compile(r'\[([a-z][a-z0-9]*(?:-[a-z0-9]+)*)\]')  # an anchor id in brackets: '[couch]', '[kitchenette-doorway]'
 _MOVE = re.compile(
     r'\b(?:mov|walk|step|cross|climb|scrambl|slid|lung|enter|exit|crawl|jump|approach|retreat|return|leav|arriv|'
     r'switch|scoot|shift|yank|shov|dash|rush|kneel|duck|drag|pull|push|throw|descend|ascend)\w*'
@@ -355,6 +355,18 @@ def _setting_issue(scene: dict, kinds: dict[str, str], complexes: dict[str, str]
     return None
 
 
+def _story_car_issues(scene: dict, sid: str, cars: set[str]) -> list[Issue]:
+    """A scene whose panel ACTION shows a story vehicle (one some scene is set in) that is no place of it: the sketch
+    and the renders get no car (Sevens S5.2: 'a cab waits at the curb', Frelaine at its open door, a single street)."""
+    own = {area_of(p).lower() for p in scene_places(scene)}
+    actions = ' '.join(re.findall(r'ACTION:([^\n]*)', scene.get('scene_instructions') or ''))
+    return [Issue(sid, 'scene', car, f"the panels show {car}, a vehicle of the story, but it is no place of this "
+                                     f"scene: make the environment an area of {scene.get('location') or 'its place'} "
+                                     f"and {car}")
+            for car in sorted(cars) if car.lower() not in own
+            and re.search(rf"(?<![\w-]){'[- ]'.join(map(re.escape, car.split('-')))}s?(?![\w-])", actions, re.I)]
+
+
 def _spot_issues(scene: dict, sid: str, spots: dict[str, set[str]]) -> list[Issue]:
     """An entry spot that is an anchor of a place the scene has not got: the person stands elsewhere (Sevens S4.1:
     Janet at the cafe's f-janets-table in a Cab-only scene, seen through its window). An exit spot may be elsewhere:
@@ -495,12 +507,16 @@ def screenplay_issues(screenplay: dict, refs: dict | None = None, detour_ids: se
             if info.get('complex'):
                 complexes[area] = info['complex']
     spots = {p.lower(): ids for p, ids in anchor_ids(refs).items()} if kinds else {}
+    # the story's vehicles: those a scene is set in (Sevens: the Cab), not the traffic a street shows
+    cars = {v.lower() for v in vehicle_names(refs or {})}
+    story_cars = {area_of(p) for ep in screenplay.get('episodes', []) for sc in ep.get('scenes', [])
+                  for p in scene_places(sc) if area_of(p).lower() in cars}
     for ep in screenplay.get('episodes', []) if kinds else ():
         for scene in ep.get('scenes', []):
             sid = f"{ep.get('episode_id')}.{scene.get('scene_local_id')}"
             for message in filter(None, (_setting_issue(scene, kinds, complexes), _rider_issue(scene, kinds))):
                 issues.append(Issue(sid, 'scene', scene.get('location', ''), message))
-            issues += _spot_issues(scene, sid, spots)
+            issues += _spot_issues(scene, sid, spots) + _story_car_issues(scene, sid, story_cars)
     for (_, prev), (ep_id, cur) in (pair for line in lines.values() for pair in zip(line, line[1:])):
         sid = f"{ep_id}.{cur.get('scene_local_id')}"
         if cur.get('transition_in') == 'new_location' and _same_place(prev, cur):

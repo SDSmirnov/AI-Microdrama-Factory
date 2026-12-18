@@ -296,7 +296,7 @@ CATEGORY_HEX: dict[str, str] = {
     'pipe': '#7f8c8d',
     'tray': '#95a5a6',
     'column': '#6d7b86',
-    'vehicle': '#a93226',
+    'vehicle': '#a39b8f',  # neutral: a red car read as part of a mannequin of the scene's palette (Sevens S2)
     'crate': '#b9770e',
     'chair': '#16a085',
     'table': '#a0522d',
@@ -378,8 +378,14 @@ SPOT_WORDS = frozenset({'spot', 'stance', 'position', 'zone', 'area'})
 FACADE = re.compile(r'\b(facades?|façades?|buildings?|storefronts?|shopfronts?)\b')
 
 
+# a facade word after these places a thing by the facade: 'Janet's table against facade' is a table (Sevens S3P5 drew
+# it as a 16 m slab on the building line, and Janet and Stanton sat at no table)
+_BY_FACADE = re.compile(r'\b(?:against|by|beside|near|under|along|at|on|before|outside|in front of)\s+(?:the\s+|a\s+)?$')
+
+
 def is_facade(obj: dict) -> bool:
-    return bool(FACADE.search(f"{obj.get('id', '')} {obj.get('label', '')}".lower()))
+    text = f"{obj.get('id', '')} {obj.get('label', '')}".lower()
+    return any(not _BY_FACADE.search(text[:m.start()]) for m in FACADE.finditer(text))
 
 
 def is_spot(obj: dict) -> bool:
@@ -464,12 +470,27 @@ def tiers(obj: dict) -> tuple[int, float]:
         m = _TIER_COUNT.search(text)
         word = m and m[1].lower()
         rows = int(word) if word and word.isdigit() else _COUNT_WORDS.get(word) or _MORE_WORDS.get(word) or 0
+    steps = _shape_steps(obj)
+    if rows < 2 and steps:
+        return steps
     if rows < 2:
         return 0, 0.0
     rise = obj.get('tier_rise_m')
     if not (isinstance(rise, (int, float)) and rise >= 0):
-        rise = next((r for kind, r in _KIND_RISES if kind.search(text)), 0.0)
+        rise = steps[1] if steps else next((r for kind, r in _KIND_RISES if kind.search(text)), 0.0)
     return rows, float(rise)
+
+
+def _shape_steps(obj: dict) -> tuple[int, float] | None:
+    """(rows, rise) of a custom shape built as steps: a part repeated `count` times, each `dz` higher (Sevens S5: the
+    arena's 'folding seats on concrete tiers', six 1.8 m steps, named no count, sat its pair inside the concrete)."""
+    ops = ((obj.get('custom_shape') or {}).get('operations')) or []
+    return next(((int(op['count']), float(op['dz'])) for op in ops
+                 if isinstance(op.get('count'), int) and op['count'] >= 2
+                 and isinstance(op.get('dz'), (int, float)) and op['dz'] >= _STEP_RISE_M), None)
+
+
+_STEP_RISE_M = 0.15  # a step this high is a row one sits on; 2 cm steps are a chair's moulding
 
 
 def is_ring(obj: dict) -> bool:

@@ -256,12 +256,15 @@ def _subject(panel: dict, poses: dict[str, Pose]) -> str | None:
 
 def _group(panel: dict, poses: dict[str, Pose], subject: str | None, room_m) -> list[str]:
     """The framed people a medium shot can hold together: within _GROUP_REACH_M of the subject (a crowd 12 m
-    behind them is background, not part of the group)."""
+    behind them is background, not part of the group), or named by camera_position (Sevens S3P5: 'Stanton at the
+    marble table, Janet opposite him, the waiter beyond' 4 m off framed the waiter over Stanton's shoulder, Janet's
+    chair at the lens)."""
     if subject is None:
         return []
     here = poses[subject].metres(room_m)
-    return [n for a in panel.get('state', {}).get('actors', []) if a.get('in_frame') and (n := a.get('name')) in poses
-            and math.dist(poses[n].metres(room_m), here) <= _GROUP_REACH_M]
+    framed = [n for a in panel.get('state', {}).get('actors', []) if a.get('in_frame') and (n := a.get('name')) in poses]
+    named = _framed_by_camera(panel, set(framed))
+    return [n for n in framed if len(named) > 2 and n in named or math.dist(poses[n].metres(room_m), here) <= _GROUP_REACH_M]
 
 
 def _tight(panel: dict, poses: dict[str, Pose], scale: str, subject: str | None, room_m) -> bool:
@@ -1732,20 +1735,28 @@ def _looked_out(actor: dict, others: dict[str, Pose], anchors: dict) -> tuple[fl
 
 _CAR_CLEAR_M, _CAR_STEP_M = 3.0, 0.25  # a wide street lens keeps this far off the riders' car, backing off by steps
 _OFF_CAR_EDGE = 0.1  # the subject's head keeps this share of the frame width off its sides
-_WIDE_STREET = ('EWS', 'WS', 'MWS')  # the scales whose lens keeps off the car; a closer one may stand at or in it
+_WIDE_STREET = ('EWS', 'WS', 'MWS')  # the scales whose lens keeps _CAR_CLEAR_M off the car
+# a closer street lens stands in the car only to look out of it (over a rider's shoulder, out of the window); one
+# aimed into it keeps this far off its body (Sevens S2P8: an MS from the cab's trunk at its riders)
+_CAR_SKIN_M = 0.3
 
 
-def _off_car(shot: tuple, spot: dict, label: str, room_m, poses: dict[str, Pose], subject: str | None) -> tuple:
-    """A wide street shot whose lens stands within _CAR_CLEAR_M of the riders' car backs off along its axis until
-    clear, inside the place, stepping aside when a rider would cover the subject's head: the car is seen in the
-    street, not through (Sevens S1P3: 0.9 m off its flank at 'the cab crawls past the terrace', the driver filled the
-    frame; S1P5: straight back put Janet behind the driver's head). Else it stays."""
+def _off_car(shot: tuple, spot: dict, label: str, room_m, poses: dict[str, Pose], subject: str | None,
+             margin: float = _CAR_CLEAR_M) -> tuple:
+    """A street shot whose lens stands within `margin` of the riders' car (a wide one _CAR_CLEAR_M; a closer one
+    _CAR_SKIN_M, unless it looks out of the car) backs off along its axis until clear, inside the place, stepping aside when a
+    rider would cover the subject's head: the car is seen in the street, not through (Sevens S1P3: 0.9 m off its flank
+    at 'the cab crawls past the terrace', the driver filled the frame; S1P5: straight back put Janet behind the
+    driver's head). Else it stays."""
     camera = shot[0]
     w, d = room_m
     x, y = spot['x'] * w, spot['y'] * d
     width, length = carried_box(label) or (1.8, 4.5)
     half_x, half_y = (width, length) if round(spot['yaw']) % 180 == 0 else (length, width)
-    half_x, half_y = half_x / 2 + _CAR_CLEAR_M, half_y / 2 + _CAR_CLEAR_M
+    tx, ty, _ = camera.target
+    if margin == _CAR_SKIN_M and (abs(tx - x) > half_x / 2 or abs(ty - y) > half_y / 2):
+        return shot  # a close lens in the car looking out of it: over a rider's shoulder, out of the window
+    half_x, half_y = half_x / 2 + margin, half_y / 2 + margin
     cx, cy, cz = camera.position
     fx, fy = camera.target[0] - cx, camera.target[1] - cy
     n = math.hypot(fx, fy) or 1.0
@@ -1866,9 +1877,23 @@ def _intent(panel: dict) -> tuple[frozenset, frozenset]:
         text = str(target or '')
         # a prop's name names nobody: 'Martin-Descartes-Essay' on the tutor's screen is no shot of Martin (Learning S1P3)
         show |= {n for n in [prop_holder(state, text)] if n} | set(() if text.lower() in props else persons_named(text, names))
+    show |= _framed_by_camera(panel, names)
     # Doppelganger S1P2: a CU on the tablet lying on the table, must_show []: no camera, nobody placed
     show = (show & names) or {a['name'] for a in state.get('actors') or [] if a.get('in_frame') and a.get('name')}
     return frozenset(show & names) - hide, hide
+
+
+_OFF_FRAME = re.compile(r"\W*(?:[\w'’]+\W+){0,2}?(?:out of (?:the )?(?:frame|shot)|off[- ]?(?:screen|frame)|unseen"
+                        r"|not (?:visible|seen|shown|in (?:the )?frame))", re.I)
+
+
+def _framed_by_camera(panel: dict, names: set[str]) -> set[str]:
+    """People Pass 1B's camera_position puts in the frame: named, not as its POV nor 'out of frame' (Sevens S3P5:
+    'Stanton at the marble table, Janet opposite him, the waiter beyond' — Pass 1A left Janet out, and the camera
+    stood in her chair and showed him alone at the table)."""
+    text = panel.get('camera_position') or ''
+    return {n for n in persons_named(text, names) if not _pov_of(n, text.lower())
+            and not any(_OFF_FRAME.match(text, m.end()) for m in re.finditer(_name_ref(n), text, re.I))}
 
 
 def _camera_input(panel: dict, show: frozenset) -> dict:
@@ -1890,8 +1915,9 @@ def _derived_framing(panel: dict, shot: tuple, poses: dict[str, Pose], room_m, s
         return intent
     shown = {n for n in poses if _shown(shot, poses, [n], room_m)}
     text = (panel.get('camera_position') or '').lower()
-    return frozenset(((intent & shown) or intent)
-                     | {n for n in shown - intent if n != shot[3] and not _pov_of(n, text)}) - hide
+    return frozenset(((intent & shown) or intent)  # anyone else only uncovered: not the couple behind his back (S5P2)
+                     | {n for n in shown - intent if n != shot[3] and not _pov_of(n, text)
+                        and _visible(shot, poses, [n], room_m)}) - hide
 
 
 def _pov_of(name: str, text: str) -> bool:
@@ -1935,7 +1961,8 @@ def panel_blocking(panel: dict, scene: dict | None, lookup, aspect: str = '9:16'
         suffix = _end_view(panel, poses, base, lookup, anchors, 'View-Primary')
     own = suffix = requested_view(panel, suffix, poses, base, lookup, anchors) or suffix
     framed = [a['name'] for a in actors if a.get('in_frame') and a.get('name') in poses]
-    must = [n for n in (panel.get('state') or {}).get('must_show') or [] if n in framed]
+    must = [n for n in dict.fromkeys([*((panel.get('state') or {}).get('must_show') or []),
+                                      *sorted(_framed_by_camera(panel, set(poses)))]) if n in framed]
     faced = facing_view(panel, suffix, poses, base, lookup, anchors, ratio)
     suffix = open_view(panel, faced, poses, base, lookup, anchors, ratio)
     shot = panel_camera(panel, suffix, poses, room_m, room_h, ratio, anchors)
@@ -1963,13 +1990,18 @@ def panel_blocking(panel: dict, scene: dict | None, lookup, aspect: str = '9:16'
     # close shot widens its scale to hold them instead (_WIDER)
     dropped = [n for n in must if not _shown(shot, poses, [n], room_m)] if scale_of(panel) not in _WIDER else []
     if not screen and (lost or dropped or not _seen(shot[0], poses, framed, room_m)):
-        seeing = [(_shown(c, poses, must, room_m), n, s, c) for s in usable_views(base, suffix, lookup) if s != suffix
+        # shown uncovered: a view behind the Netman 'framed' the Swordsman and the couple his back hid (Sevens S5P2)
+        seeing = [(_visible(c, poses, must, room_m), n - _hidden(c[0], poses, framed, room_m, c[3]), s, c)
+                  for s in usable_views(base, suffix, lookup) if s != suffix
                   and (n := _seen((c := panel_camera(panel, s, poses, room_m, room_h, ratio, anchors))[0],
                                   poses, framed, room_m)) and not (lost and not _shown(c, poses, [focus], room_m))
-                  and not (dropped and _shown(c, poses, must, room_m) <= len(must) - len(dropped))]
+                  and not (dropped and _visible(c, poses, must, room_m) <= len(must) - len(dropped))]
         _, _, fdx, fdy = view_camera(suffix, anchors)
-        if seeing:  # most must_show, then most people seen; the same heading first, so the frame keeps its direction
-            *_, suffix, shot = min(seeing, key=lambda t: (-t[0], -t[1], view_camera(t[2], anchors)[2:] != (fdx, fdy)))
+        if seeing:  # most must_show, then most people seen; a group's faces (Pari S2P3: a view of four backs); the same
+            # heading first, so the frame keeps its direction (one person from behind may be the shot); then faces
+            faces = lambda c: _faces(c[0], poses, framed, room_m)
+            *_, suffix, shot = min(seeing, key=lambda t: (-t[0], -t[1], -faces(t[3]) if len(framed) > 1 else 0,
+                                                          view_camera(t[2], anchors)[2:] != (fdx, fdy), -faces(t[3])))
             turned = (f"does not frame {focus}" if lost else f"does not frame {', '.join(dropped)}" if dropped
                       else "has nobody in frame (everyone is behind its camera)")
         elif not lost:
@@ -2052,8 +2084,9 @@ def panel_blocking(panel: dict, scene: dict | None, lookup, aspect: str = '9:16'
                     and not _blocked_by(trial[0].position, _head(poses[who], room_m), poses, room_m, who):
                 panel, shot, drawn = wide, trial, seen
                 break
-    if car and scale_of(panel) in _WIDE_STREET:
-        shot = _off_car(shot, car[0][3], car[0][2], room_m, poses, _subject(panel, poses))
+    if car:
+        shot = _off_car(shot, car[0][3], car[0][2], room_m, poses, _subject(panel, poses),
+                        _CAR_CLEAR_M if scale_of(panel) in _WIDE_STREET else _CAR_SKIN_M)
     camera, note, cut, ots = shot
     snapped = _snap_depth_station(base, suffix, camera.position, anchors, room_h, lookup,
                                   poses[who].metres(room_m) if who in poses and scale_of(panel) in _CLOSE_SCALES
@@ -2118,6 +2151,13 @@ def _shown(shot: tuple, poses: dict[str, Pose], names: list[str], room_m) -> int
     """People a panel_camera shot shows at all: head or chest on frame, or a body at its edge (a shoulder)."""
     cam = shot[0]
     return sum(n == shot[3] or bool(_seen(cam, poses, [n], room_m) or _edge_of_frame(cam, poses[n], room_m))
+               for n in names)
+
+
+def _visible(shot: tuple, poses: dict[str, Pose], names: list[str], room_m) -> int:
+    """People a shot shows (_shown) whose head nobody covers: the over-the-shoulder partner counts as shown."""
+    return sum(n == shot[3] or bool(_shown(shot, poses, [n], room_m)
+                                    and not _blocked_by(shot[0].position, _head(poses[n], room_m), poses, room_m, n))
                for n in names)
 
 
@@ -3638,8 +3678,8 @@ def _car_shot(panel: dict, scene: dict, lookup, aspect: str, cast: dict | None =
     - a seated person the block says not to draw is out of frame, out of `references`, and their ACTOR lines leave
       visual_start/visual_end: an older block drew the over-the-shoulder owner as a 'foreground shoulder' the lens
       never shows, and the render drew him and widened a CU to an MS to fit him (Billionaire-fresh S2P4);
-    - given the cast, a driver sits at a free wheel of a car that drives (vehicle_geometry.seat_driver), in
-      `references` when drawn."""
+    - given the cast, a driver sits at a free wheel of a car that drives (vehicle_geometry.seat_driver);
+    - every occupant the block draws is in `references` (a driver at the frame edge too)."""
     if cast is not None:
         vehicle_geometry.seat_driver(panel, scene, cast)
     if not (b := vehicle_geometry.panel_blocking(panel, scene, lookup, aspect)):
@@ -3663,9 +3703,9 @@ def _car_shot(panel: dict, scene: dict, lookup, aspect: str, cast: dict | None =
                 gone |= names
             elif key in tokens:
                 heads.update(dict.fromkeys(names, (tokens[key], key in belted)))
-            if actor.get('implied_driver') and key not in hidden and actor.get('visual_ref') \
+            if key not in hidden and actor.get('visual_ref') and (actor.get('implied_driver') or lookup(key)) \
                     and key not in (refs := panel.setdefault('references', [])):
-                refs.append(key)
+                refs.append(key)  # whoever the block draws: the driver at the frame edge too (Sevens S2P2)
     if gone:
         panel['references'] = [r for r in panel.get('references') or [] if r not in gone]
     for actor in panel.get('state', {}).get('actors', []):

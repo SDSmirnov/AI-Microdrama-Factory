@@ -8,6 +8,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from lib.core.prompts import VOICE_CHARS_PER_SEC
 from lib.animation.prompt_builder import (_location_map, _positive_locks, _split_dialogue, _style_prefix,
                                           off_screen)
 from lib.animation.refs import RefBite
@@ -174,7 +175,7 @@ class LintTests(unittest.TestCase):
         messages = self._issues(dialogue='Гендир (м): ' + 'Слово ' * 7 + '\n' + 'Гендир (м): ' + 'Длиннющее ' * 7
                                 + ('\nГендир (м): ' + 'Предложение ' * 6) * 2, duration=15)
         self.assertTrue(any('over the 10s clip' in m for m in messages), messages)
-        self.assertTrue(any('240-char budget of a 10s clip' in m for m in messages), messages)
+        self.assertTrue(any(f'{VOICE_CHARS_PER_SEC * 10}-char budget of a 10s clip' in m for m in messages), messages)
 
     def test_a_hook_over_its_cap_fails_in_pass_1_too(self):
         p1 = {'panels': [{'panel_index': 1, 'hook_type': 'cold_open/revelation', 'duration': 7},

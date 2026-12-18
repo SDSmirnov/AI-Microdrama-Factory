@@ -1881,8 +1881,26 @@ def needs_ref(entity: dict, texts: dict[str, str] | None = None) -> bool:
     twice in a short chapter, is half of every two-shot on the train; Evelin's cane, named six times with two facts,
     is in every panel of hers). A one-off extra (a messenger, a corridor) gets no ref; the
     screenplay stages it as background."""
-    return (len(entity['refs']) >= 3 or len(entity['chapters']) >= 2
-            or entity['type'] in MENTIONS and mentions(entity, texts or {}) >= MENTIONS[entity['type']])
+    return not part_of_another(entity) and (
+        len(entity['refs']) >= 3 or len(entity['chapters']) >= 2
+        or entity['type'] in MENTIONS and mentions(entity, texts or {}) >= MENTIONS[entity['type']])
+
+
+_WORN = re.compile(r'\b(?:suit|jacket|coat|overcoat|raincoat|dress|gown|uniform|armou?r|vest|shirt|blouse|trousers|'
+                   r'skirt|robe|cloak|cape|hat|cap|helmet|mask|gloves?|boots?|shoes?|scarf|tie|belt)s?\b')
+_FURNITURE = frozenset({'bed', 'bench', 'cabinet', 'chair', 'counter', 'shelf', 'sofa', 'table', 'door', 'window',
+                        'staircase', 'column', 'balustrade'})
+
+
+def part_of_another(entity: dict) -> bool:
+    """An Object that is a garment (its wearer's look: AGENTS) or a place's furniture (the place's anchors and views):
+    no ref of its own. Sevens: a Protec-Suit jacket card in charcoal fought Frelaine's forest-green suit look, and the
+    couch and coffee table had cards beside the room's views."""
+    if entity.get('type') != 'Object':
+        return False
+    from lib.studio.room_models import classify_object
+    words = ' '.join(re.split(r'[-_ ]+', f"{entity.get('key', '')} {entity.get('name', '')}".lower()))
+    return bool(_WORN.search(words)) or classify_object({'id': entity.get('key', ''), 'label': words}) in _FURNITURE
 
 
 def complex_of(bible: dict | None, entity: dict | None) -> dict | None:

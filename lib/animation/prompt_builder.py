@@ -541,7 +541,7 @@ _NOT_ENTERING = re.compile(r"(?:\b(?:toward|towards|to|at|onto|on|into|from|with
 def in_end_frame(name: str, panel: dict) -> bool:
     """screen_directions say the actor enters, or the end frame has their ACTOR line."""
     return (any(d.startswith(f"{name} enters") for d in panel.get("screen_directions") or [])
-            or bool(re.search(rf"^{re.escape(name)}(?:-[\w-]+)?\s*:", on_screen(panel.get("visual_end")), re.M)))
+            or _drawn(name, panel.get("visual_end")))
 
 
 def acts_in(name: str, motion: str) -> bool:
@@ -552,8 +552,39 @@ def acts_in(name: str, motion: str) -> bool:
 
 
 def enters(name: str, panel: dict) -> bool:
-    """The clip lets an out-of-frame actor in: in_end_frame, or the motion has them act."""
+    """The clip lets an out-of-frame actor in: in_end_frame, or the motion has them act. Someone the blocking placed
+    out of this frame (`pos`) enters only by in_end_frame, and not when visual_start draws them too: that text was
+    written for a frame that held them (Sevens S5P2: the couple in the stands behind the fight, in both frames and
+    the motion, came into the clip by the fighters)."""
+    if any(a.get("name") == name and a.get("pos") for a in (panel.get("state") or {}).get("actors") or []):
+        return in_end_frame(name, {**panel, "visual_end": "" if _drawn(name, panel.get("visual_start"))
+                                   else panel.get("visual_end")})
     return in_end_frame(name, panel) or acts_in(name, clean_motion(panel.get("motion_prompt")))
+
+
+def _drawn(name: str, frame: str | None) -> bool:
+    """The frame text has an ACTOR line for them."""
+    return bool(re.search(rf"^{re.escape(name)}(?:-[\w-]+)?\s*:", on_screen(frame), re.M))
+
+
+def without_unseen(panel: dict) -> dict:
+    """The panel with the shot text of everyone off screen for the whole clip dropped: their ACTOR lines in
+    visual_start/visual_end, their own timed lines and the clauses they lead in motion_prompt."""
+    away = off_screen(panel)
+    if not away:
+        return panel
+    who = "|".join(map(re.escape, away))
+    actor = re.compile(rf"^(?:[\d.]+s\s+)?(?:{who})(?:-[\w-]+)?\s*:", re.M)
+    led = re.compile(rf"\s*(?:CONCURRENT:\s*)?(?:{who})(?![\w-])")
+
+    def motion_line(line: str) -> str:
+        head, *rest = line.split(";")
+        kept = ";".join([head, *(c for c in rest if not led.match(c))])
+        return kept if kept == line or kept.rstrip().endswith((".", "!", "?")) else f"{kept.rstrip()}."
+
+    lines = lambda text: "\n".join(l for l in (text or "").splitlines() if not actor.match(l.strip()))
+    return {**panel, "visual_start": lines(panel.get("visual_start")), "visual_end": lines(panel.get("visual_end")),
+            "motion_prompt": "\n".join(motion_line(l) for l in lines(panel.get("motion_prompt")).splitlines())}
 
 
 def off_screen(panel: dict) -> list:
@@ -877,6 +908,7 @@ def build_video_prompt(panel: dict, refs: list, voices: list,
     NO_VOICEOVER=1 drops the panel's voiceover and its voice; dialogue stays.
     """
     panel, voices = _without_voiceover(panel or {}, voices or [])
+    panel = without_unseen(panel)
     vs = (panel.get("visual_start") or "").strip()
     header = _parse_header(vs)
     vs_clean = "\n".join(

@@ -3,8 +3,8 @@ import copy
 import json
 import logging
 
-from lib.core.prompts import (CAR_SEATED, DIALOGUE_ADAPTATION, INTENSITY_FIRST, NEAR_SIDE, SCALE_RHYTHM, STOREYS, TARGET_LANGUAGE,
-                              captions_on, place_physics, scene_arc, scene_setting)
+from lib.core.prompts import (CAR_SEATED, DIALOGUE_ADAPTATION, INTENSITY_FIRST, NEAR_SIDE, SCALE_RHYTHM, STOREYS, STREET_STAGING,
+                              TARGET_LANGUAGE, VENUE_STAGING, captions_on, place_physics, scene_arc, scene_setting)
 from lib.core.schemas import (
     PASS1_SCHEMA,
     PASS1A_SCHEMA,
@@ -15,7 +15,9 @@ from lib.core.schemas import (
 from lib.llm.base import BaseLLM
 from lib.core.utils import rooftop
 from lib.studio.artist.view_catalog import ROOFTOP_EDGE_VIEWS, VIEW_ALIKE, WIDE_VIEWS
-from lib.studio.ledger import environment_kind, scene_places, stairwell, terrain
+from lib.studio.ledger import area_of, environment_kind, location_anchors, scene_places, stairwell, terrain
+from lib.studio.room_geometry import hall_scale
+from lib.studio.room_models import is_facade, tiers
 from lib.studio.blocking_sketch import block_text, panel_blocking
 from lib.studio.room_blocking import RoomBlocking, repoint_camera, subject, world_disposition
 from lib.studio.screenwriter import cast
@@ -54,6 +56,25 @@ def terrain_block(scene_spec: dict, character_info: dict | None) -> str:
     lines = [f"{place}: {' '.join(filter(None, physics))}" for place in scene_places(scene_spec)
              if any(physics := place_physics(*terrain(place, (character_info or {}).get)))]
     return "PLACE PHYSICS — motion_prompt and sound_design obey it:\n" + '\n'.join(lines) if lines else ''
+
+
+_VENUES = frozenset({'lecture theatre', 'cinema', 'theatre', 'arena'})
+
+
+def _staging(place: str, lookup) -> str:
+    """VENUE_STAGING for a place with rows of watchers (raked rows, or a hall of a venue kind), STREET_STAGING for a
+    street on the ground (facades among its anchors), else ''."""
+    card = lookup(f'{area_of(place)}-View-From-Entrance') or lookup(f'{area_of(place)}-View-Primary') or {}
+    objects = (location_anchors(place, lookup) or {}).get('objects', [])
+    if any(tiers(o)[1] for o in objects) or (hall_scale(card.get('visual_desc', '')) or ('',))[0] in _VENUES:
+        return VENUE_STAGING
+    street = card.get('type') == 'Outdoor' and terrain(place, lookup) == (True, 'air') and not rooftop(area_of(place))
+    return STREET_STAGING if street and any(is_facade(o) for o in objects) else ''
+
+
+def staging_block(scene_spec: dict, lookup) -> str:
+    """The staging grammar of each kind of place the scene cuts between (Pass 1 and Pass 1B)."""
+    return '\n\n'.join(dict.fromkeys(filter(None, (_staging(p, lookup) for p in scene_places(scene_spec)))))
 
 
 def _pass1_architecture(
@@ -98,6 +119,8 @@ def _pass1_architecture(
 {scales_block}
 
 {INTENSITY_FIRST}
+
+{staging_block(scene_spec, (character_info or {}).get)}
 
 TARGET SCENE: {scene_id} — {scene_spec.get('location', '')}
 {environment_block(scene_spec)}
@@ -241,6 +264,7 @@ def _pass1b_disposition(
     llm: BaseLLM,
     location_anchors: dict,
     correction: str = '',
+    staging: str = '',
 ) -> dict | None:
     """Pass 1B: requested view (camera_position) + placements per panel.
 
@@ -282,6 +306,8 @@ def _pass1b_disposition(
 {anchors_block}
 
 {drama_block}
+
+{staging}
 
 SCENE: {scene_spec.get('location', '')}
 {environment_block(scene_spec)}

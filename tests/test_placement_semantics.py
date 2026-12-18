@@ -744,8 +744,11 @@ class UngroundedPlacementTests(unittest.TestCase):
                   position='seated at [janets-table] nearest the roadway, opposite Stenton')), CAFE)
         self.assertEqual((poses['Zhanet'].anchor, poses['Zhanet'].source), ('janets-table', 'text'))
         self.assertEqual(poses['Stenton'].source, 'placement')  # still across the table from her
-        self.assertLess(math.dist((poses['Stenton'].x * 20, poses['Stenton'].y * 40),
-                                  (poses['Zhanet'].x * 20, poses['Zhanet'].y * 40)), 1.5)  # across a 0.8 m table
+        s, z = (poses['Stenton'].x * 20, poses['Stenton'].y * 40), (poses['Zhanet'].x * 20, poses['Zhanet'].y * 40)
+        self.assertLess(math.dist(s, z), 1.8)  # across a 0.8 m table, each seated past its edge
+        table = next(o for o in CAFE['objects'] if o['id'] == 'janets-table')
+        t = (table['x'] * 20, table['y'] * 40)
+        self.assertLess((s[0] - t[0]) * (z[0] - t[0]) + (s[1] - t[1]) * (z[1] - t[1]), 0)  # the table between them
 
     def test_an_anchor_the_place_lacks_falls_back_to_the_text(self):
         poses = resolve(panel(actor('Zhanet', 'bentwood-chairs', relation='on', posture='seated',

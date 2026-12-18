@@ -34,7 +34,27 @@ SPEECH_RATE = 24_000  # Hz of the bare 16-bit mono PCM gpt-audio streams and Gem
 # OpenRouter reserves the price of max_tokens; Gemini caps output at 65,536 whatever is asked. DeepSeek spends ~1 token
 # per Cyrillic letter, so a long Russian reply can hit this cap there (164k: 2026-12-11, 64k 12-13, 164k again 12-18).
 # A short reply's caller sets its own budget: a looping model thinks to the cap and answers nothing.
-REPLY_TOKENS = 164_000
+REPLY_TOKENS = 64_000
+
+
+# A reference image heavier than this goes as JPEG: OpenRouter refuses more than 30 MB of images in one request, and
+# nine 2-4 MB PNG refs, a background, a sketch and a mannequin layer passed it (Sevens S2P1, S2P4: 413)
+REF_IMAGE_BYTES = 1_500_000
+REF_JPEG_QUALITY = 92
+
+
+def _compact(data: bytes, mime: str) -> tuple[bytes, str]:
+    """(data, mime) of a reference image, re-encoded as JPEG when it is a heavy opaque raster; one with transparency
+    (a mannequin layer) stays as it is."""
+    if len(data) <= REF_IMAGE_BYTES or mime not in ('image/png', 'image/webp', 'image/bmp', 'image/tiff'):
+        return data, mime
+    from PIL import Image
+    with Image.open(BytesIO(data)) as im:
+        if 'A' in im.getbands() or 'transparency' in im.info:
+            return data, mime
+        buf = BytesIO()
+        im.convert('RGB').save(buf, format='JPEG', quality=REF_JPEG_QUALITY)
+    return (buf.getvalue(), 'image/jpeg') if buf.tell() < len(data) else (data, mime)
 
 
 def _raise_with_body(resp) -> None:
@@ -108,6 +128,8 @@ DEFAULT_VIDEO_MODEL = _default_video_model()
 VIDEO_TERMINAL_STATUSES = ("completed", "failed", "cancelled", "expired")
 
 VIDEO_MAX_REFS = 14  # grok-imagine-video-1.5 (openrouter.ai model page)
+# the submit uploads every image: an 18 MB body (Sevens S2P1: five 1-4 MB PNG refs) timed out at 60 s, three times
+VIDEO_SUBMIT_TIMEOUT = 180
 
 
 class VideoPayloadError(ValueError):
@@ -141,11 +163,12 @@ def build_video_payload(
     - no reference_images -> image-to-video mode: frame_images first_frame.
 
     start_image / last_frame / reference_images items: bytes, file path,
-    Path, PIL.Image, data-url, or a ready content-part dict.
+    Path, PIL.Image, data-url, or a ready content-part dict. A heavy reference
+    goes as JPEG (_compact); the frames the clip starts and ends on as they are.
 
     Raises VideoPayloadError when total images exceed the model cap.
     """
-    references = [OpenRouterLLM._to_image_part(ref) for ref in (reference_images or [])]
+    references = [OpenRouterLLM._to_image_part(ref, compact=True) for ref in (reference_images or [])]
     if references:
         total = 1 + len(references)
         if total > VIDEO_MAX_REFS:
@@ -336,12 +359,16 @@ class OpenRouterLLM(BaseLLM):
         raise TypeError(f"Unsupported media type: {type(item)!r}")
 
     @staticmethod
-    def _to_image_part(item) -> dict:
+    def _to_image_part(item, compact: bool = False) -> dict:
+        """An image content part; compact: a reference, sent lighter when heavy (_compact). An image to edit or a
+        video frame goes as it is."""
         if isinstance(item, dict):
             return item
         if isinstance(item, str) and item.startswith("data:image/"):
             return {"type": "image_url", "image_url": {"url": item}}
         data, mime = OpenRouterLLM._coerce_bytes(item, "image/png")
+        if compact:
+            data, mime = _compact(data, mime)
         b64 = base64.b64encode(data).decode("utf-8")
         return {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{b64}"}}
 
@@ -363,11 +390,11 @@ class OpenRouterLLM(BaseLLM):
                 if len(item) < 4096 and '\n' not in item:
                     p = Path(item)
                     if p.exists():
-                        return self._to_image_part(p) if media == "image" else self._to_video_part(p)
+                        return self._to_image_part(p, compact=True) if media == "image" else self._to_video_part(p)
             except OSError:
                 pass
             return {"type": "text", "text": item}
-        return self._to_image_part(item) if media == "image" else self._to_video_part(item)
+        return self._to_image_part(item, compact=True) if media == "image" else self._to_video_part(item)
 
     # ------------------------------------------------------------------
     # Text / JSON generation
@@ -897,7 +924,7 @@ class OpenRouterLLM(BaseLLM):
             provider = self.routing.get("provider")
             if provider:
                 body = {**payload, "provider": provider}
-            return _post_json(OPENROUTER_VIDEOS_URL, body, self._headers(), 60)
+            return _post_json(OPENROUTER_VIDEOS_URL, body, self._headers(), VIDEO_SUBMIT_TIMEOUT)
 
         # The job is paid once submitted: a transient error while polling or downloading must not lose it.
         @retry_on_errors(max_retries=3, backoff_factor=2)

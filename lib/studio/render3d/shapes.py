@@ -2265,7 +2265,8 @@ LENS_CLEAR_M = 0.5  # the camera's own space: its body and this much of its sigh
 SUBJECT_GAP_M = 0.15  # the cleared line stops this short of the target: the table under a prop insert stays
 
 
-_FRAMING = ('door', 'window')  # struck only in the lens's own space: a doorway frames the shot through it
+# struck only in the lens's own space: a doorway frames the shot through it; a car carries the riders the shot is on
+_FRAMING = ('door', 'window', 'vehicle')
 
 
 def blocks_lens(obj, position, target, pad=0.02, reach=LENS_CLEAR_M):

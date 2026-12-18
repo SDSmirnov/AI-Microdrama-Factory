@@ -241,8 +241,7 @@ AMBIENT: bank clerks and customers in mid-to-far background — slow drift betwe
 ## AUDIO
 
 ### VOICE BUDGET (hard technical limit)
-24 characters/second × duration = max chars for `dialogue` + `voiceover` COMBINED.
-6s panel = 144 chars. 4s panel = 96 chars. Count before writing — TTS truncates on overflow.
+{{VOICE_BUDGET}} Count before writing.
 
 ### MANDATORY VOICE COVERAGE
 Every panel MUST have `dialogue` OR `voiceover` populated. Both empty = HARD FAILURE.

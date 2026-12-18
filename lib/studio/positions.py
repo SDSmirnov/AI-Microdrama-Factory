@@ -26,6 +26,11 @@ HEAD_Z = {'standing': 1.6, 'seated': 1.2, 'kneeling': 1.0, 'crouching': 0.9, 'ly
 _SITTABLE = {'chair', 'bench', 'sofa', 'bed'}
 _SURFACES = frozenset({'sidewalk', 'patch'})  # ground one stands on: 'at [right-sidewalk]' is on it, not beside it
 _WORKTOPS = frozenset({'table', 'counter'})
+# 'across the table from Janet', 'opposite her at [f-janets-table]': seated on the table's other side from that person
+_ACROSS = re.compile(r'\b(?:across|opposite)\b', re.I)
+_ACROSS_M = 0.25  # a sitter's hips beyond the table's edge
+# a seat's end by the room's ends, not an anchor: 'at its entrance end', 'at the far end of the couch' (Sevens S6P2)
+_ROOM_END = re.compile(r'\b(entrance|door|near|front|far|back)[- ]end\b', re.I)
 _GAP_M = 0.35        # standing clearance from furniture
 _PERSONAL_M = 0.45   # minimum distance between two people
 _MARGIN_M = 0.25     # distance kept from the location bounds
@@ -312,6 +317,14 @@ def _place(p: dict, anchors: dict, room_m, placed: dict[str, _Spot]) -> _Spot | 
     relation = p.get('relation') if p.get('relation') in RELATIONS else 'at'
     distance = p.get('distance_m') if isinstance(p.get('distance_m'), (int, float)) and p['distance_m'] > 0 else None
     target = placed.get(p.get('target') or '')
+    if target and (table := match_anchor(p.get('across') or '', anchors, strict=True)):
+        # across the table from them (Sevens S3P4: 'on the street side of [f-janets-table], across the table' read as
+        # sitting on it, inside its top)
+        tx, ty = float(table.get('x', 0.5)) * w, float(table.get('y', 0.5)) * d
+        out = _unit(tx - target.x, ty - target.y)
+        fw, fd = _footprint(table, room_m)
+        reach = abs(out[0]) * fw / 2 + abs(out[1]) * fd / 2 + _ACROSS_M
+        return _Spot(tx + out[0] * reach, ty + out[1] * reach, table['id'], (-out[0], -out[1]), False, target.floor_m)
     if target:
         if toward := p.get('toward'):
             face = _unit(toward[0] - target.x, toward[1] - target.y)
@@ -338,6 +351,9 @@ def _place(p: dict, anchors: dict, room_m, placed: dict[str, _Spot]) -> _Spot | 
                         else 0) or (1 if mid + half - at >= at - mid + half else -1)  # the stated end, else more room
                 step = (math.hypot(*off) or _SIDE_M) * sign
                 point = (target.x + step, target.y) if k == 0 else (target.x, target.y + step)
+            mid, half, at = (bx, by)[k], max(0.0, (fw, fd)[k] / 2 - _SEAT_INSET_M), (target.x, target.y)[k]
+            if abs(point[k] - mid) > half >= abs(2 * at - point[k] - mid):  # no cushion on that side of him: the other
+                point = (2 * at - point[0], point[1]) if k == 0 else (point[0], 2 * at - point[1])  # (Sevens S7P6)
             point = tuple(min(c + max(0.0, half - _SEAT_INSET_M), max(c - max(0.0, half - _SEAT_INSET_M), v))
                           for v, c, half in zip(point, (bx, by), (fw / 2, fd / 2)))
             return _Spot(*point, target.anchor, face, True, target.floor_m)  # turned to them, as on a bed
@@ -606,7 +622,8 @@ def prop_holder(state: dict, prop: str, field: str = 'position') -> str | None:
     item = next((p for p in state.get('props') or [] if p.get('name') == prop), None)
     text = str((item or {}).get(field) or '').lower()
     return next((a['name'] for a in state.get('actors') or [] if a.get('name') and re.search(
-        rf"{_name_ref(a['name'])}'s\s+(?:\w+\s+)?(?:hands?|fists?|grip|fingers|arms|palms?)\b"
+        # 'in Janet's extended right hand' (Sevens S7P14: two words between, read as held by nobody)
+        rf"{_name_ref(a['name'])}'s\s+(?:\w+\s+){{0,2}}(?:hands?|fists?|grip|fingers|arms|palms?)\b"
         # no possessive: 'in Stanton-Frelaine right hand' (Sevens S1P2)
         rf"|\bin\s+(?:the\s+)?{_name_ref(a['name'])}\s+(?:left\s+|right\s+|both\s+)?(?:hands?|fists?|grip|palms?)\b"
         # worn: "on The-Man's left wrist", "set in Evelin's pinned updo" (not "beside Evelin's shoulder": a blade there)
@@ -755,14 +772,24 @@ def resolve(panel: dict, anchors: dict) -> dict[str, Pose]:
             continue  # left the place ('in the outer hallway beyond [exit-doorway]'): no spot inside it
         if p := a.get('placement') or legacy_placement(a, anchors, [n for n in names if n != a.get('name')]):
             stated.append((a, _named_seat(a, p, anchors), 'placement' if a.get('placement') else 'text'))
-    todo = []
-    for a, p, source in _grounded(stated, anchors, names):
+    todo, grounded = [], _grounded(stated, anchors, names)
+    aims = {a['name']: (p.get('target'), p.get('anchor')) for a, p, _ in grounded}
+    for a, p, source in grounded:
         words = _own_words(a, names)
         side = {'left': -1, 'right': 1}.get((m := _SEAT_SIDE.search(words)) and m[1].lower(), 0)
         position = a.get('position') or ''
         item = match_anchor(p.get('anchor') or '', anchors) if not p.get('target') else None
         end = match_anchor(seating.end_anchor(position) or '', anchors, strict=True) if seating.end_anchor(position) \
             else _aisle(position, anchors, item)
+        if not end and item and (m := _ROOM_END.search(position)):  # toward the entrance (y=0) or the far wall
+            end = {'x': item.get('x', 0.5), 'y': 0.0 if m[1].lower() in ('entrance', 'door', 'near', 'front') else 1.0}
+        # across a table from a mate who sits at it, unless the mate is placed from this actor (one of the two anchors)
+        mate = p.get('target') or person_named(position.lower(), [n for n in names if n != a.get('name')])
+        table = item or match_anchor((aims.get(mate) or (None, ''))[1] or '', anchors)
+        if (a.get('posture') or p.get('posture')) == 'seated' and mate and table \
+                and classify_object(table) in _WORKTOPS and _ACROSS.search(position) \
+                and (aims.get(mate) or (None,))[0] != a.get('name'):
+            p = {**p, 'target': mate, 'across': table['id']}
         lies = seating.lies_toward(f"{position}; {a.get('pose') or ''}")
         lain = match_anchor(lies[0], anchors, strict=True) if lies else None
         p = {**p, 'toward': _stated_direction(a, p, anchors, room_m), 'seat_side': side,

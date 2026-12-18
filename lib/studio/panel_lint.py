@@ -4,13 +4,12 @@ import re
 from collections.abc import Callable
 
 from lib.core.prompts import (AGENTS, BELTED_SEATS, CAR_SEATED, CLIP_MIN_SECONDS, DIALOGUE_WORDS, REMOTE_PARTY, SCALE_RUN, captions_on,
-                              dialogue_words, video_max_seconds)
+                              VOICE_CHARS_PER_SEC, dialogue_words, video_max_seconds)
 from lib.animation.prompt_builder import acts_in, clean_motion, in_end_frame
 from lib.core.utils import speaker_lines
 from lib.studio import seating
 from lib.studio.ledger import Issue, area_of, environment_kind, scene_places
 
-VOICE_CHARS_PER_SEC = 24  # screenplay.md VOICE BUDGET
 # the styles' hard caps (pass1_architecture.md) and the schema's duration description: a 7 s cold open, a 13 s
 # verbal hook and an 8 s pivot (Doppelganger S1) held a monologue the clip could not
 HOOK_MAX_SECONDS = {'cold_open': 4, 'verbal_hook': 4, 'pivot': 4}
@@ -628,7 +627,25 @@ def motion_issues(p3: dict | None, scene_id, p1a: dict | None = None,
             chars = sum(len(text) for _, text in speaker_lines(p.get('dialogue'))) + len((p.get('voiceover') or '').strip())
             if chars > VOICE_CHARS_PER_SEC * seconds:
                 issues.append(Issue(scene_id, idx, '', f"dialogue + voiceover is {chars} chars, over the "
-                                                       f"{VOICE_CHARS_PER_SEC * seconds:g}-char budget of a {seconds:g}s clip"))
+                                                       f"{VOICE_CHARS_PER_SEC * seconds:g}-char budget of a {seconds:g}s "
+                                                       "clip: lengthen duration up to the clip's maximum, or give a "
+                                                       "line to the next panel; never squeeze the speech"))
+    return issues
+
+
+def foreign_line_issues(p3: dict | None, scene_id, own: str, others: str) -> list[Issue]:
+    """Pass 3 dialogue that the plan gives another scene of the episode, not this one (Sevens S1P2: 'Drive around the
+    block very slowly' at the curb, then again as the cab scene opened on it). own, others: scene_instructions."""
+    from lib.studio.screenwriter.plan_lint import _seeds, sentences
+    mine = {x for _, line, _ in _seeds({'scene_instructions': own}) for x in sentences(line)}
+    theirs = {x for _, line, _ in _seeds({'scene_instructions': others}) for x in sentences(line)} - mine
+    issues = []
+    for p in (p3 or {}).get('panels', []):
+        for _, text in speaker_lines(p.get('dialogue')):
+            if foreign := [x for x in sentences(text) if len(x.split()) >= 2 and x in theirs]:
+                issues.append(Issue(scene_id, p.get('panel_index'), '', f"dialogue «{text}» is another scene's line "
+                                                                        f"({'; '.join(foreign)}): speak only the "
+                                                                        "lines this scene's DIALOGUE SEEDs give"))
     return issues
 
 
