@@ -92,7 +92,7 @@ cast-requested:  ## Cast what screenplay stopped for (exit 3, ref_thriller/.requ
 	$(MAKE) room-plan
 	$(MAKE) room-views VIEWS=truth
 
-detail-rooms:  ## Enrich room ref descriptions with named furniture, equipment, per-character anchors (VIEWS=all|truth|used)
+detail-rooms:  ## Enrich room ref descriptions with named furniture, equipment, per-character anchors; streets with their facades (VIEWS=all|truth|used)
 	python cli.py --llm $(LLM) --style $(STYLE) detail-rooms $(NOVEL) $(if $(VIEWS),--views $(VIEWS),) $(if $(FORCE),--force,)
 
 refs:  ## Render missing/stale reference PNGs (NO_ROOMS=1 skips Room views; TYPES=Outdoor,Vehicle filters)

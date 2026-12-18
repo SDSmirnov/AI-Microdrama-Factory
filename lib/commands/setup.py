@@ -276,12 +276,13 @@ def register(sub):
 
     p = sub.add_parser(
         'detail-rooms',
-        help='Enrich room ref visual_desc with named furniture, equipment, and per-character anchors',
+        help='Enrich room ref visual_desc with named furniture, equipment, and per-character anchors; '
+             'a street with its facades along each side',
     )
     p.add_argument('novel', help='Novel text file')
     p.add_argument('--force', action='store_true', help='Re-process rooms already marked details_applied')
     p.add_argument('--views', choices=VIEW_SCOPES, default='all',
-                   help="Views to detail: all, truth (VFE and VTE: what room-plan and the screenplay need) or used "
+                   help="Views to detail: all, truth (VFE, VTE and outdoor View-Primary: what room-plan and the screenplay need) or used "
                         "(truth plus those the panels' location_references name)")
     p.set_defaults(func=cmd_detail_rooms)
 

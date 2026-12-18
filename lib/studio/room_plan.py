@@ -858,6 +858,13 @@ def _plan_room(project, llm, config: dict, name: str, info: dict, attempts: int)
     return issues
 
 
+def _unplaced(anchors: dict, vocabulary: list[dict] | None) -> list[str]:
+    """detail-rooms positions the outdoor anchors left out."""
+    ids = {a.get('id') for key in ('objects', 'zones') for a in anchors.get(key, [])}
+    missing = [p['id'] for p in vocabulary or [] if p.get('kind') in ('object', 'zone') and p['id'] not in ids]
+    return [f"named positions missing from objects and zones: {', '.join(missing)}"] if missing else []
+
+
 def _plan_outdoor(project, llm, name: str, info: dict, attempts: int):
     """Text-first anchors for a grounded Outdoor View-Primary ref so screenplay can run before image QA."""
     from lib.core.utils import rooftop
@@ -867,7 +874,8 @@ def _plan_outdoor(project, llm, name: str, info: dict, attempts: int):
     extra, best = '', None
     for attempt in range(1, attempts + 1):
         anchors = _generate_outdoor_anchors(info, llm, extra=extra)
-        issues = ([] if rooftop(name) else landmark_issues(anchors)) if anchors else ['no layout returned']
+        issues = ([] if rooftop(name) else _unplaced(anchors, info.get('room_vocabulary'))
+                  + landmark_issues(anchors)) if anchors else ['no layout returned']
         logger.info(f"  📐 {base} (outdoor): plan attempt {attempt} — {len(issues)} issue(s)")
         if anchors and (best is None or len(issues) < len(best[1])):
             best = (anchors, issues)

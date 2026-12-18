@@ -9,18 +9,18 @@ from lib.core.project import Project
 from lib.core.prompts import DOOR_HANDEDNESS, HALL_SCALE, RAKED_SEATING
 from lib.core.schemas import (
     ROOM_DETAIL_CRITIQUE_SCHEMA, ROOM_DETAIL_SCHEMA, ROOM_VOCABULARY_CRITIQUE_SCHEMA,
-    ROOM_VOCABULARY_SCHEMA,
+    ROOM_VOCABULARY_SCHEMA, STREET_VOCABULARY_SCHEMA,
 )
-from lib.core.utils import CYR_TO_LAT, atomic_write, safe_name
+from lib.core.utils import CYR_TO_LAT, atomic_write, rooftop, safe_name
 from lib.llm.base import BaseLLM
 from lib.studio import vehicle_templates
 from lib.studio.archivist import complex_of, find_entity, load_bible, place_block, shared_design
 from lib.studio.artist.catalog import load_character_refs
-from lib.studio.artist.view_catalog import _ROOM_VIEWS
+from lib.studio.artist.view_catalog import _OUTDOOR_VIEWS, _ROOM_VIEWS
 from lib.studio.artist.view_geometry import _parse_room_dims
-from lib.studio.room_geometry import (CABIN, DRESSED_SET, FUNCTIONAL_LAYOUT, SERVICE_COUNTER, ceiling_stated_m,
-                                     dressing_issues, scale_issues, view_rule)
-from lib.studio.room_models import _singular, classify_object, count_before
+from lib.studio.room_geometry import (CABIN, DRESSED_SET, FUNCTIONAL_LAYOUT, LANDMARKS, SERVICE_COUNTER, STREET_FRONTAGE,
+                                     ceiling_stated_m, dressing_issues, frontage_issues, scale_issues, view_rule)
+from lib.studio.room_models import _singular, classify_object, count_before, is_facade
 
 logger = logging.getLogger(__name__)
 
@@ -384,6 +384,94 @@ def _build_vocabulary(llm: BaseLLM, base: str, text: str, views: dict, story_bib
     return vocabulary
 
 
+OUTDOOR_TRUTH = 'View-Primary'
+
+
+def _build_street_vocabulary_prompt(base: str, text: str, primary_desc: str, bible: str = '') -> str:
+    return (
+        "You are a production designer laying out an outdoor location before any image of it exists.\n\n"
+        "Your task: the named-position vocabulary of this place: every building along it, every landmark and every "
+        "spot people stand at. Its anchors are placed from it and every camera view is written from it, so it is "
+        "view-neutral: a side is named as the View-Primary camera sees the place (left side, right side, far end, "
+        "near end behind the camera, middle), a distance as metres from the near end.\n\n"
+        f"## NOVEL EXCERPT (what happens here, which buildings and things the story names):\n<STORY>{text}</STORY>\n\n"
+        f"## LOCATION: {base}\n\n"
+        f"## CURRENT BASE DESCRIPTION (View-Primary):\n{primary_desc}\n\n"
+        f"{_section(bible)}"
+        "## RULES\n"
+        "- length_m: how far the place runs from its near end to its far end; keep the description's figure.\n"
+        f"- {STREET_FRONTAGE}\n"
+        f"- {LANDMARKS}\n"
+        "- Every other landmark, fixture and thing the story uses is an object entry with its side and height_m: "
+        "a lamppost, a newsstand, a traffic light, a terrace's railing and tables. A door is told in its facade's "
+        "description unless the story uses it; then it is an entry of its own.\n"
+        f"- {SPOT_RULE} A zone lies by a landmark and is named after it, never after a person.\n"
+        f"- {HAND_PROP_RULE}\n"
+        "- One room-wide entry: the ground, the roadway, the light and the era.\n"
+        "- Every STORY BIBLE feature is here from the start: give each one an entry with its bible id as the id.\n"
+        "- Baseline state only: no damage, debris, people or vehicles that arrive later.\n"
+        "- description: what it is, how far from the near end, and its look (material, colour, storeys, signage "
+        "without lettering). No vague phrases ('various shops', 'typical buildings').\n"
+        f"- Doors: {DOOR_HANDEDNESS}"
+    )
+
+
+def _build_street_vocabulary(llm: BaseLLM, base: str, text: str, views: dict, story_bible, props: set[str],
+                             names: set[str]) -> list[dict]:
+    """An outdoor place's named positions, its facades covering each built side; one more round when they do not."""
+    logger.info(f"  📋 {base}: building the street vocabulary...")
+    primary = views.get(OUTDOOR_TRUTH, {})
+    prompt = _build_street_vocabulary_prompt(base, text, primary.get('visual_desc', '').strip(),
+                                             place_block(story_bible, base))
+    result, issues = {}, []
+    for _ in range(2):
+        result = llm.make_json(prompt, STREET_VOCABULARY_SCHEMA) or {}
+        vocabulary = [p for p in result.get('named_positions') or [] if p.get('id')]
+        if not vocabulary:
+            logger.warning(f"  ⚠️  {base}: street vocabulary returned nothing — skipping")
+            return []
+        length = float(result.get('length_m') or 0) or float(((primary.get('anchor_points') or {}).get('room_m')
+                                                               or [0, 0])[1])
+        if not (issues := frontage_issues(vocabulary, length) if length else ['give length_m']):
+            break
+        logger.warning(f"  ⚠️  {base}: {'; '.join(issues)}")
+        prompt += (f"\n\nYOUR PREVIOUS VOCABULARY:\n{json.dumps(result, ensure_ascii=False)}\nIT FAILED THESE "
+                   "CHECKS — return it corrected, everything else unchanged:\n" + ''.join(f"- {i}\n" for i in issues))
+    vocabulary = _impersonal_zones(base, _drop_hand_props(base, _ascii_ids(base, vocabulary), props), names)
+    logger.info(f"  📐 {base}: {len(vocabulary)} named positions, {sum(map(is_facade, vocabulary))} facades"
+                + (f" ({len(issues)} issue(s) left)" if issues else ''))
+    return vocabulary
+
+
+def street_line(p: dict) -> str:
+    sizes = [f"{p['frontage_m']:g} m frontage" if p.get('frontage_m') else '',
+             f"{p['height_m']:g} m tall" if p.get('height_m') else '']
+    return f"  [{p['id']}] ({', '.join(filter(None, [p.get('side', 'none'), *sizes]))}) {p['description']}"
+
+
+def _build_outdoor_view_prompt(base: str, suffix: str, view_desc: str, vocabulary: list[dict], design: str = '') -> str:
+    vocab_block = "\n".join(map(street_line, vocabulary))
+    return (
+        "You are a production designer writing one camera view's description of an outdoor location.\n\n"
+        f"## LOCATION: {base}\n## VIEW: {suffix}\n## CAMERA: {dict(_OUTDOOR_VIEWS).get(suffix, '')}\n"
+        f"{view_rule(suffix)}\n\n"
+        "## SHARED NAMED-POSITION VOCABULARY (sides as the View-Primary camera sees them; use the ids verbatim):\n"
+        f"{vocab_block}\n\n"
+        f"{_design_section(design)}"
+        f"## CURRENT VIEW DESCRIPTION:\n{view_desc}\n\n"
+        "## YOUR TASK\n"
+        "Rewrite the current view description from the shared vocabulary. Rules:\n"
+        "1. Keep its LOCATION TYPE, STATION, lens, ground, sky, light and closing line.\n"
+        "2. Name every facade this camera sees, side by side in the order it sees them, its id in backticks with its "
+        "storeys, colour, ground floor and trait; then every other vocabulary object it sees, in backticks, at its "
+        "place. Left and right are this camera's: turn the vocabulary's sides as the CAMERA line says.\n"
+        "3. What is behind the camera is listed only at the very end as bare backticked ids ('Behind the camera, "
+        "not visible: `id-1`, `id-2`.'), with no look.\n"
+        "4. CLOSED INVENTORY: no building, opening or landmark outside the vocabulary.\n"
+        f"5. {DOOR_HANDEDNESS}"
+    )
+
+
 def _save_view(project: Project, name: str, **fields) -> bool:
     """Write fields into a view's JSON; an existing PNG predates them and re-renders."""
     sname = safe_name(name)
@@ -400,11 +488,12 @@ def _save_view(project: Project, name: str, **fields) -> bool:
     return True
 
 
-TRUTH_SUFFIXES = ('View-From-Entrance', 'View-To-Entrance')  # detailed in every scope: room-plan and VFE QA read them
+# detailed in every scope: room-plan, the VFE QA and the outdoor anchors read them
+TRUTH_SUFFIXES = ('View-From-Entrance', 'View-To-Entrance', OUTDOOR_TRUTH)
 
 
 def _detail_room(llm: BaseLLM, project: Project, text: str, story_bible, base: str, views: dict, vocabulary,
-                 suffixes: list[str], workers: int) -> None:
+                 suffixes: list[str], workers: int, outdoor: bool = False) -> None:
     """One room: its vocabulary (from its template, saved, or built), then each view's description from it.
     A new vocabulary unmarks the room's detailed views outside ``suffixes``: their ids are the old one's."""
     if fixed := next(filter(None, map(vehicle_templates.vocabulary, views.values())), None):
@@ -416,8 +505,8 @@ def _detail_room(llm: BaseLLM, project: Project, text: str, story_bible, base: s
         logger.info(f"  📋 {base}: {len(suffixes)} view(s) added after detailing — "
                     f"writing them from the saved vocabulary")
     else:
-        vocabulary = _build_vocabulary(llm, base, text, views, story_bible, _prop_keys(project.character_info),
-                                       _name_words(project.character_info))
+        vocabulary = (_build_street_vocabulary if outdoor else _build_vocabulary)(
+            llm, base, text, views, story_bible, _prop_keys(project.character_info), _name_words(project.character_info))
         if not vocabulary:
             return
         for s in views.keys() - set(suffixes):
@@ -433,9 +522,12 @@ def _detail_room(llm: BaseLLM, project: Project, text: str, story_bible, base: s
         suffix, info = args
         full_name = f"{base}-{suffix}"
         view_desc = info.get('visual_desc', '').strip()
-        result = llm.make_json(_build_view_prompt(base, suffix, view_desc, vocabulary, design), ROOM_DETAIL_SCHEMA)
-        enriched = (result or {}).get('enriched_visual_desc', '').strip()
-        if enriched:
+        prompt = (_build_outdoor_view_prompt if outdoor else _build_view_prompt)(base, suffix, view_desc, vocabulary, design)
+        enriched = (llm.make_json(prompt, ROOM_DETAIL_SCHEMA) or {}).get('enriched_visual_desc', '').strip()
+        if enriched and outdoor:  # the room critique audits a room's walls and closing line
+            if missing := _missing_ids(enriched, vocabulary):
+                logger.warning(f"  ⚠️  {full_name}: ids missing: {', '.join(missing)}")
+        elif enriched:
             enriched = _critique_view(llm, base, suffix, view_desc, enriched, vocabulary, design)
             if missing := _missing_ids(enriched, vocabulary):
                 logger.warning(f"  ⚠️  {full_name}: ids still missing after critique: "
@@ -473,7 +565,9 @@ def _in_scope(project: Project, views: str):
 
 def detail_room_refs(text: str, llm: BaseLLM, project: Project, force: bool = False,
                      views: str = 'all') -> list[str]:
-    """Enrich Room ref visual_desc with named furniture, equipment, and per-character anchor labels.
+    """Enrich Room ref visual_desc with named furniture, equipment, and per-character anchor labels; a grounded
+    Outdoor place (not a rooftop) gets a street vocabulary instead: its buildings side by side (STREET_FRONTAGE),
+    landmarks and spots, which its anchors place, and its views rewritten from it with no critique round.
 
     Two-phase per room, each phase followed by one self-critique round:
       Phase 1 — one LLM call derives a view-neutral named-position vocabulary (roles, equipment,
@@ -491,20 +585,26 @@ def detail_room_refs(text: str, llm: BaseLLM, project: Project, force: bool = Fa
     """
     load_character_refs(project)
 
-    all_suffixes = [s for s, _ in _ROOM_VIEWS]
+    room_suffixes = [s for s, _ in _ROOM_VIEWS]
+    street_suffixes = sorted((s for s, _ in _OUTDOOR_VIEWS), key=len, reverse=True)  # longest first: -Wide ones
 
     rooms: dict[str, dict[str, dict]] = {}
+    outdoor = set()
     for name, info in project.character_info.items():
-        if info.get('type') != 'Room':
+        if info.get('type') == 'Room':
+            suffixes = room_suffixes
+        elif info.get('type') == 'Outdoor' and info.get('ground') is not False and not rooftop(name):
+            suffixes = street_suffixes  # a rooftop is laid out on its roof box, open water has no sides
+        else:
             continue
-        for suffix in all_suffixes:
-            if name.endswith(f'-{suffix}'):
-                base = name[:-(len(suffix) + 1)]
-                rooms.setdefault(base, {})[suffix] = info
-                break
+        if suffix := next((s for s in suffixes if name.endswith(f'-{s}')), None):
+            base = name[:-(len(suffix) + 1)]
+            rooms.setdefault(base, {})[suffix] = info
+            if suffixes is street_suffixes:
+                outdoor.add(base)
 
     if not rooms:
-        logger.info("  ℹ️  No Room refs found.")
+        logger.info("  ℹ️  No Room or Outdoor refs found.")
         return []
 
     in_scope = _in_scope(project, views)
@@ -514,7 +614,8 @@ def detail_room_refs(text: str, llm: BaseLLM, project: Project, force: bool = Fa
         saved = next((v['room_vocabulary'] for v in room.values()
                       if v.get('details_applied') and v.get('room_vocabulary')), None)
         template = any(map(vehicle_templates.vocabulary, room.values()))
-        scoped = [s for s in all_suffixes if s in room and (template or in_scope(base, s))]
+        scoped = [s for s in (street_suffixes if base in outdoor else room_suffixes)
+                  if s in room and (template or in_scope(base, s))]
         left += sum(force or not v.get('details_applied') for s, v in room.items() if s not in scoped)
         pending = [s for s in scoped if not room[s].get('details_applied')]
         if force or not saved:
@@ -538,7 +639,7 @@ def detail_room_refs(text: str, llm: BaseLLM, project: Project, force: bool = Fa
     def detail(target: tuple) -> bool:
         base = target[0]
         try:
-            _detail_room(llm, project, text, story_bible, *target, workers=views_at_once)
+            _detail_room(llm, project, text, story_bible, *target, workers=views_at_once, outdoor=base in outdoor)
             return True
         except Exception:  # one room's failure leaves the others' work saved
             logger.exception(f"  ❌ {base}: detailing failed")

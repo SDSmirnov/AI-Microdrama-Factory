@@ -73,10 +73,11 @@ Writes each room's `room_vocabulary` (each entry an `object`, a `zone` or `room-
   - In a cabin of many like rows, only the story's seats get entries (`SEAT_ROWS_RULE`).
   - The room is dressed as a real one of its kind and era (`room_geometry.DRESSED_SET`, vocabulary and critique): a vocabulary with fewer pieces than one per `M2_PER_PIECE` m² (6 to 12), or a table with no seat, gets one more critique told so (`dressing_issues`).
 - Complex members get the SHARED DESIGN, and the critique flags departures from it.
+- **Outdoor places** (grounded, not a rooftop) get a street vocabulary (`STREET_VOCABULARY_SCHEMA`: `length_m`, entries with `side`, `frontage_m`, `height_m`): every building along a built side as a `-facade` entry, near end to far end (`room_geometry.STREET_FRONTAGE`), plus `LANDMARKS` and zones. Facades short of `FRONTAGE_SHARE` of the length, overrunning it or unsized get one more round (`frontage_issues`). Views are rewritten from it with no critique round. The outdoor anchor reading takes it as named positions, facades back to back (`room_anchors._street_positions`); `room-plan` lists ids it left out (`_unplaced`).
 - A `template` room takes the template's vocabulary with no model call.
 - **Views**:
   - Missing views are created first (`remake_room_refs`).
-  - `--views` takes `all`, `truth` (VFE+VTE) or `used` (views the panels name).
+  - `--views` takes `all`, `truth` (VFE+VTE, outdoor View-Primary) or `used` (views the panels name).
   - `--force` redoes rooms already detailed. A new vocabulary unmarks the room's detailed views outside the run.
 - Marks PNGs `needs_regenerate`. Rooms run in parallel; a room that raises exits 2, and the others are saved.
 

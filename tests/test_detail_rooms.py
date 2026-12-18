@@ -303,3 +303,76 @@ class CabinRowTests(unittest.TestCase):
         for prompt in (rd._build_vocabulary_prompt('Boeing-777-Economy-Cabin', 'text', {}),
                        rd._build_vocabulary_critique_prompt('Boeing-777-Economy-Cabin', 'text', 'desc', [])):
             self.assertIn(rd.SEAT_ROWS_RULE, prompt)
+
+
+def facade(fid, side, frontage):
+    return {'id': fid, 'kind': 'object', 'side': side, 'frontage_m': frontage, 'height_m': 15,
+            'description': f'{fid}: four storeys.'}
+
+
+# Sevens' side street off Lexington: four buildings a side named, read as 4 m blocks with bare gaps between them
+SHORT = {'length_m': 50, 'named_positions': [facade('left-tan-brick-facade', 'left', 10),
+                                             facade('left-brownstone-facade', 'left', 10),
+                                             facade('right-cafe-facade', 'right', 12)]}
+FULL = {'length_m': 50, 'named_positions': [
+    facade('left-tan-brick-facade', 'left', 15), facade('left-brownstone-facade', 'left', 15),
+    facade('left-pharmacy-facade', 'left', 18), facade('right-cafe-facade', 'right', 12),
+    facade('right-bar-facade', 'right', 20), facade('right-limestone-facade', 'right', 18),
+    {'id': 'cafe-railing-spot', 'kind': 'zone', 'side': 'right', 'description': 'by the railing'}]}
+
+
+class StreetTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.project = Project()
+        self.project.ref_dir = Path(tmp.name)
+        self.project.max_workers = 1
+        for name, extra in (('Side-Street-View-Primary', {}), ('Side-Street-View-Opposite', {}),
+                            ('Bar-Roof-View-Primary', {}), ('Open-Sea-View-Primary', {'ground': False})):
+            (self.project.ref_dir / f'{name.lower()}.json').write_text(json.dumps({
+                'name': name, 'type': 'Outdoor', 'visual_desc': 'A side street, 50 m long.', **extra}))
+
+    def test_facades_short_of_the_street_get_one_more_round_and_the_views_name_them(self):
+        from lib.core.schemas import STREET_VOCABULARY_SCHEMA
+        calls = []
+
+        class LLM:
+            def make_json(self, prompt, schema):
+                calls.append((schema, prompt))
+                if schema is STREET_VOCABULARY_SCHEMA:
+                    return FULL if any('cover 20 of 50 m' in p for _, p in calls) else SHORT
+                return {'enriched_visual_desc': ' '.join(f'`{p["id"]}`' for p in FULL['named_positions'])}
+
+        self.assertEqual([], detail_room_refs('Story.', LLM(), self.project))
+        vocab_prompts = [p for s, p in calls if s is STREET_VOCABULARY_SCHEMA]
+        self.assertEqual(2, len(vocab_prompts))  # the street only: the rooftop and the open sea are no streets
+        self.assertIn('FRONTAGE', vocab_prompts[0])
+        self.assertIn("the left side's facades cover 20 of 50 m", vocab_prompts[1])
+        self.assertIn("the right side's facades cover 12 of 50 m", vocab_prompts[1])
+        view_prompts = [p for s, p in calls if s is ROOM_DETAIL_SCHEMA]
+        self.assertEqual(2, len(view_prompts))
+        self.assertIn('[right-bar-facade] (right, 20 m frontage, 15 m tall)', view_prompts[0])
+        saved = json.loads((self.project.ref_dir / 'side-street-view-primary.json').read_text())
+        self.assertTrue(saved['details_applied'])
+        self.assertEqual([p['id'] for p in FULL['named_positions']], [p['id'] for p in saved['room_vocabulary']])
+
+    def test_frontage_issues(self):
+        from lib.studio.room_geometry import frontage_issues
+        self.assertEqual([], frontage_issues(FULL['named_positions'], 50))
+        self.assertIn("the left side's facades run 48 m along a 30 m place", ' '.join(
+            frontage_issues(FULL['named_positions'], 30)))
+        self.assertIn('give frontage_m and height_m for left-x-facade',
+                      frontage_issues([{'id': 'left-x-facade', 'side': 'left', 'frontage_m': 50}], 50)[0])
+        self.assertEqual([], frontage_issues([{'id': 'pier-lamp', 'side': 'left'}], 50))  # nothing built: no check
+
+    def test_the_outdoor_anchors_place_the_vocabulary_and_room_plan_lists_what_they_left_out(self):
+        from lib.studio.artist.room_anchors import _street_positions
+        from lib.studio.room_plan import _unplaced
+        block = _street_positions(FULL['named_positions'])
+        self.assertIn('back to back', block)
+        self.assertIn('[left-pharmacy-facade] (left, 18 m frontage, 15 m tall)', block)
+        self.assertEqual('', _street_positions(None))
+        anchors = {'objects': [{'id': p['id']} for p in FULL['named_positions'][:5]], 'zones': []}
+        self.assertEqual(['named positions missing from objects and zones: right-limestone-facade, cafe-railing-spot'],
+                         _unplaced(anchors, FULL['named_positions']))

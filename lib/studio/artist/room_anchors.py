@@ -11,6 +11,7 @@ from lib.core.utils import rooftop, safe_name
 from lib.llm.base import BaseLLM
 from lib.studio import vehicle_templates
 from lib.studio.artist.catalog import load_character_refs
+from lib.studio.artist.room_detail import street_line
 from lib.studio.room_geometry import LANDMARKS, landmark_issues, level_check
 
 logger = logging.getLogger(__name__)
@@ -153,6 +154,17 @@ _AERIAL_NOTE = (
     "its height over the street.\n")
 
 
+def _street_positions(vocabulary: list[dict] | None) -> str:
+    """The detail-rooms vocabulary as the outdoor anchors' named positions: facades back to back along their side."""
+    if not vocabulary:
+        return ''
+    return ("NAMED POSITIONS (detail-rooms): every object entry is one object and every zone entry one zone, its id "
+            "verbatim; nothing else is added. Sides are as View-Primary sees them. The facades of a side stand back to "
+            "back in their listed order from y = 0 to y = 1, each depth_y = its frontage_m / room_m depth and its "
+            "height_m as given; room_m depth is the longer side's frontages added up.\n"
+            + '\n'.join(map(street_line, vocabulary)) + '\n\n')
+
+
 def _generate_outdoor_anchors(ref: dict, llm: BaseLLM, png_path=None, png_path_reverse=None, extra: str = '') -> dict:
     """Call LLM to derive anchor_points from a View-Primary outdoor ref.
 
@@ -241,6 +253,7 @@ def _generate_outdoor_anchors(ref: dict, llm: BaseLLM, png_path=None, png_path_r
         f"5. Add an axes string that a downstream LLM can paste into a scene prompt.\n"
         f"6. NOTE for downstream use: in View-Opposite perspective x_mirrored = 1 - x "
         f"   (180° turn — left and right swap). State this in the axes string.\n\n"
+        f"{_street_positions(ref.get('room_vocabulary'))}"
         f"{extra}"
         f"Return compact JSON only."
     )

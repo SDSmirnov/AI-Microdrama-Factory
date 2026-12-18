@@ -707,6 +707,36 @@ _CRITIQUE_ISSUES = {
     ),
 }
 
+STREET_VOCABULARY_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "length_m": {"type": "number", "description": "Metres the place runs from its near end, behind the "
+                                                       "View-Primary camera, to its far end."},
+        "named_positions": {
+            "type": "array",
+            "description": "Every building, landmark and standing spot of the outdoor place; ids are used verbatim "
+                           "by its anchors and every view.",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "id": {"type": "string", "description": "kebab-case; a building's ends in -facade"},
+                    "kind": {"type": "string", "enum": ["object", "zone", "room-wide"]},
+                    "side": {"type": "string", "enum": ["left", "right", "far", "near", "middle", "none"],
+                             "description": "Where it stands as the View-Primary camera sees the place: the left or "
+                                            "right side, the far end, the near end behind the camera, the middle "
+                                            "(the roadway, the open ground), none for a room-wide entry."},
+                    "frontage_m": {"type": "number", "description": "A building: metres of street it fronts."},
+                    "height_m": {"type": "number", "description": "Metres from the ground to its top."},
+                    "description": {"type": "string", "description": "What it is, how far from the near end, its "
+                                                                     "look; no image-left/right."},
+                },
+                "required": ["id", "kind", "side", "description"],
+            },
+        },
+    },
+    "required": ["length_m", "named_positions"],
+}
+
 ROOM_VOCABULARY_CRITIQUE_SCHEMA = {
     "type": "object",
     "properties": {

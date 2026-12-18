@@ -81,6 +81,7 @@ A rule that the render, critique and QA prompts must all agree on is one constan
 | `room_geometry.BEHIND_CAMERA` | what each view cannot see |
 | `room_geometry.LEVEL_OPENING` | one walkable level is one room; stairs up end at an opening, the floor beyond is not drawn (`view_rule`) |
 | `room_geometry.LANDMARKS` | an outdoor place has a distinct landmark every 15 m of each side; zones lie by one (`landmark_issues`) |
+| `room_geometry.STREET_FRONTAGE` | a built side is one facade per building, near end to far, frontages covering its length (`detail-rooms` street vocabulary; `frontage_issues`) |
 | `prompts.DOOR_HANDEDNESS` | door mechanism, hinge side and state; a wrong-handed door is high severity |
 | `prompts.NO_LABEL_TEXT` | anchor ids never appear as lettering |
 | `room_geometry.FUNCTIONAL_LAYOUT` | nothing hides what is watched or bars what is opened; seats face what they are used with (vocabulary, its critique, `PLAN_RULES`; `room_plan._front_issues`) |
@@ -134,7 +135,7 @@ Most stages are a `cli.py` subcommand and a `make` target of the same name. The 
 | `bible` | `archivist` | story bible: entities, looks per period, complexes |
 | `styles` | `stylist` | writes the style's `custom_prompts/` overrides |
 | `casting` | `bible_casting` | which refs exist, and their JSON |
-| `detail-rooms` | `artist.room_detail` | room vocabulary and view descriptions |
+| `detail-rooms` | `artist.room_detail` | room vocabulary and view descriptions; a street's facades |
 | `room-plan` | `room_plan` | VFE anchors from a floor plan, checked in code |
 | `room-views` | `room_qa` | truth chain renders with QA |
 | `refs` | `artist.ref_render` | renders missing or stale ref PNGs |

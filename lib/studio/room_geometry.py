@@ -10,8 +10,8 @@ import re
 
 from lib.core.prompts import HALL_SCALES, RAKE_HEADROOM_M, RAKE_RISE_M, article
 from lib.studio.render3d.shapes import HEADROOM_M
-from lib.studio.room_models import (DEFAULT_HEIGHT_M, classify_object, is_cabin, is_oval, is_ring, is_sloped, tiers,
-                                   walkable_floor_m)
+from lib.studio.room_models import (DEFAULT_HEIGHT_M, classify_object, is_cabin, is_facade, is_oval, is_ring, is_sloped,
+                                   tiers, walkable_floor_m)
 
 logger = logging.getLogger(__name__)
 
@@ -105,6 +105,38 @@ LANDMARKS = (f"LANDMARKS: along each built or planted side, and at the far end, 
              f"doorway, a church front). The left side and the right side differ. A long row of facades is several "
              f"buildings, each with one trait of its own (colour, storeys, awning, cornice), never lettering. Every "
              f"standing spot lies by a landmark and is named after it.")
+
+# A street is its facades: a View-Primary text naming four buildings a side gave anchors of 4 m blocks with bare gaps
+# between them (Sevens' side street off Lexington). detail-rooms lists every building along each built side, the
+# outdoor anchor reading places them back to back; frontage_issues checks the list.
+FRONTAGE_SHARE = 0.9  # facades cover this much of a built side: a gap, an alley, a side street is the rest
+STREET_FRONTAGE = ("FRONTAGE: a side lined with buildings is one facade entry per building (its id ends in -facade), "
+                   "listed in order from the near end, behind the View-Primary camera, to the far end. Their "
+                   "frontages along the street add up to the place's whole length: no stretch is left bare but an "
+                   "alley or side street the description names. Each states its storeys and height, wall material and "
+                   "colour, its ground floor (a shop and its awning, a bar, an entrance with its stoop) and one trait "
+                   "of its own (colour, storeys, awning, cornice, fire escape); a building the story names keeps its "
+                   "place and look.")
+
+
+def frontage_issues(vocabulary: list[dict], length_m: float) -> list[str]:
+    """A built side's facades short of the place's length, or overrunning it, or unsized (STREET_FRONTAGE)."""
+    issues = []
+    if unsized := [p['id'] for p in vocabulary if is_facade(p)
+                   and not (float(p.get('frontage_m') or 0) > 0 and float(p.get('height_m') or 0) > 0)]:
+        issues.append(f"give frontage_m and height_m for {', '.join(unsized)}")
+    for side in ('left', 'right'):
+        if not (facades := [p for p in vocabulary if p.get('side') == side and is_facade(p)]):
+            continue  # open ground, water, a park: nothing built to cover
+        run = sum(float(p.get('frontage_m') or 0) for p in facades)
+        if run < FRONTAGE_SHARE * length_m:
+            issues.append(f"the {side} side's facades cover {run:g} of {length_m:g} m: add the buildings between and "
+                          "beyond them, each with a trait of its own, until the side has no bare stretch")
+        elif run > length_m / FRONTAGE_SHARE:
+            issues.append(f"the {side} side's facades run {run:g} m along a {length_m:g} m place: shorten their "
+                          "frontages to fit it")
+    return issues
+
 
 # Nothing hides what is watched or bars what is opened (Martin-Daphne: the vocabulary set a lamp table between two
 # armchairs before the TV console, square in the sofa's sightline). The vocabulary, its critique and the plan prompt

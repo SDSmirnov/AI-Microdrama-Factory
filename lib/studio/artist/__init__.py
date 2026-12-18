@@ -116,6 +116,7 @@ from lib.studio.artist.room_anchors import (
     _current_image,
     run_room_anchors,
     _AERIAL_NOTE,
+    _street_positions,
 )
 from lib.studio.artist.room_detail import (
     HAND_PROP_RULE,
@@ -145,6 +146,11 @@ from lib.studio.artist.room_detail import (
     _section,
     _critique_view,
     _build_vocabulary,
+    OUTDOOR_TRUTH,
+    _build_street_vocabulary_prompt,
+    _build_street_vocabulary,
+    street_line,
+    _build_outdoor_view_prompt,
     detail_room_refs,
 )
 from lib.studio.artist.grids import (
