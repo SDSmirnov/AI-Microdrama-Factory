@@ -90,6 +90,11 @@ class ReviewTests(unittest.TestCase):
         self.assertIs(review._cliffhanger(fixed['episodes'][1]), True)
         self.assertNotIn('REJECTED', llm.edits[0])
         self.assertIn("YOUR LAST REWRITE WAS REJECTED: drops the draft's cliffhanger", llm.edits[1])
+        llm.edits.clear()
+        replies = iter([{'episodes': [ending('reversal_climax')]}] * 2)
+        fixed, report = review.review({'episodes': [episode(1), ending('cliffhanger')]}, PROMPTS, CONFIG, llm)
+        self.assertEqual((report[1]['kept'], report[1]['rejected']), ('draft', ["drops the draft's cliffhanger"] * 2))
+        self.assertEqual((report[0]['kept'], 'rejected' in report[0]), ('draft', False))
 
     def test_the_critic_sees_the_bible_detours(self):
         seen = []
@@ -98,6 +103,7 @@ class ReviewTests(unittest.TestCase):
         llm.make_json = lambda prompt, schema: seen.append(prompt) or make_json(prompt, schema)
         review.review({'episodes': [episode(1)]}, PROMPTS, CONFIG, llm, scope={'detours': []})
         self.assertIn('BIBLE DETOURS', seen[0])
+        self.assertIn('PANELS PER SCENE: [4, 6, 9]', seen[0])  # Sevens.07: a split P20 took a 20-panel scene to 22
 
     def test_a_failing_critic_or_editor_leaves_the_draft(self):
         draft = {'episodes': [episode(1), episode(2)]}

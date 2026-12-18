@@ -34,6 +34,7 @@ Check in priority order (story and comprehension breaks first, visual craft seco
 - Return **at most 5 issues**, ordered from most damaging to least.
 - **An empty list is a good answer** when the episode works. Never invent minor nitpicks to fill slots.
 - **One defect per issue** — do not bundle unrelated complaints into a single entry.
+- **One event a panel** — a fix that frees panels drops the weakest whole, never merges separate events, actors or heights (three beasts, a barricade and a high wire) into one shot.
 - **Keep the text** — a fix never drops or shortens a line or thought the panels voice: the editor's rewrite that voices less of `raw_narrative` is thrown away whole, with every other fix in it.
 - **Stay grounded** — cite exact scene and panel numbers, and base any restored beat strictly on `raw_narrative`.
 

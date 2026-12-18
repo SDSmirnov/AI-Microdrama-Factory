@@ -415,12 +415,47 @@ _DRIVER_ROLE = re.compile(r'\b(?:driver|chauffeur|cabbie|cab driver|taxi driver)
 IMPLIED_DRIVER = 'Driver'  # an extra at the wheel when no character's role is driving
 
 
-def driver_ref(vehicle: str, cast: dict) -> str:
-    """The base character ref whose role is driving, the one naming this vehicle first; IMPLIED_DRIVER when none."""
-    roles = {n: f"{i.get('logline_subject_info') or ''} {i.get('role') or ''}" for n, i in cast.items()
-             if i.get('type') == 'Character' and not i.get('character_ref')}
-    drivers = sorted((vehicle.lower() not in text.lower(), n) for n, text in roles.items() if _DRIVER_ROLE.search(text))
-    return drivers[0][1] if drivers else IMPLIED_DRIVER
+def drives(info: dict | None) -> bool:
+    """A base character whose role is driving (a cabbie, a chauffeur)."""
+    return bool(info) and info.get('type') == 'Character' and not info.get('character_ref') and bool(
+        _DRIVER_ROLE.search(f"{info.get('logline_subject_info') or ''} {info.get('role') or ''}"))
+
+
+# the person, up to two words ('sits', 'is'), then the driving: never someone watching a car that drives
+_DRIVING = r"(?:[\s,]+[\w']+){0,2}?[\s,]+(?:drives|is driving|steers|takes the wheel|at the wheel|behind the wheel)\b"
+
+
+def said_driving(name: str, text: str) -> bool:
+    """The text puts this person at the wheel: 'Frelaine drives', 'Stanton, behind the wheel', 'Frelaine sits at the
+    wheel'; not 'Frelaine watches the cab driving'."""
+    parts = [p for p in name.split('-') if len(p) > 2]
+    return bool(parts) and bool(re.search(rf"\b(?:{'|'.join(map(re.escape, parts))})\b{_DRIVING}", text, re.I))
+
+
+def at_the_wheel(state: list[dict], refs: dict, text: str = '') -> list[str]:
+    """A scene state's driver seated anywhere but the wheel while nobody holds it, moved to it: the one the text says
+    drives (a hero driving himself), else a character whose role is driving (Sevens.07: Cab-Driver in front-passenger
+    in every cab scene, the wheel empty). The names moved."""
+    seated = [i for i in state if i.get('vehicle_position') not in (None, '', 'none', 'outside')]
+    if any(i['vehicle_position'] == 'driver' for i in seated):
+        return []
+    moved = next(([i] for i in seated if said_driving(i.get('character', ''), text)), []) or \
+        next(([i] for i in seated if drives(refs.get(i.get('character', '')))), [])
+    for i in moved:
+        i['vehicle_position'] = 'driver'
+    return [i['character'] for i in moved]
+
+
+def driver_ref(vehicle: str, cast: dict, riders: tuple = (), text: str = '') -> str:
+    """The base character whose role is driving and who belongs here: their role names this vehicle or a rider (Mihail,
+    'Ruslan's personal driver'), or the scene names them; IMPLIED_DRIVER when none (a cabbie never drives the hero's
+    own car)."""
+    def role(i: dict) -> str:
+        return f"{i.get('logline_subject_info') or ''} {i.get('role') or ''}".lower()
+    mine = [n for n, i in cast.items() if drives(i) and (
+        vehicle.lower() in role(i) or any(r.split('-')[0].lower() in role(i) for r in riders if r)
+        or re.search(rf"\b{re.escape(n.split('-')[0])}\b", text, re.I))]
+    return sorted(mine, key=lambda n: vehicle.lower() not in role(cast[n]))[0] if mine else IMPLIED_DRIVER
 
 
 def seat_driver(panel: dict, scene: dict | None, cast: dict) -> bool:
@@ -441,7 +476,10 @@ def seat_driver(panel: dict, scene: dict | None, cast: dict) -> bool:
         *(a.get(k) for a in actors for k in ('pose', 'position', 'motion_action'))))
     if not occ or any(o.seat == 'driver' for o in occ) or _PARKED.search(text):
         return False
-    name = driver_ref(base, cast)
+    if hero := next((a for a in actors if a.get('vehicle_position') and said_driving(a.get('name', ''), text)), None):
+        hero['vehicle_position'] = 'driver'  # the text says they drive: never an extra beside them at the wheel
+        return True
+    name = driver_ref(base, cast, tuple(a.get('name', '') for a in actors), text)
     actors.append({'name': name, **({'visual_ref': name} if name != IMPLIED_DRIVER else {}),
                    'vehicle_position': 'driver', 'in_frame': False, 'implied_driver': True,
                    'pose': "seated at the wheel, both hands on it, body square in the seat",

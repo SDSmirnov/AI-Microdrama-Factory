@@ -8,7 +8,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 from lib.core.prompts import keep_beats
 from lib.core.schemas import SCRIPT_CRITIQUE_SCHEMA
-from lib.core.utils import panel_counts
+from lib.core.utils import panel_counts, panel_counts_text
 from lib.llm.base import BaseLLM, accepted
 from lib.studio import ledger
 from lib.studio.screenwriter import cast, plan_lint
@@ -17,7 +17,8 @@ from lib.studio.screenwriter.episodes import canonical_people, detour_ids_of, ep
 logger = logging.getLogger(__name__)
 
 EDITOR = ("Rewrite EPISODE {episode_id} below to fix every issue the script editor found; keep everything else as it "
-          "is. Where a fix conflicts with the rules above, the rules win. Return the whole episode in the same JSON format, with its episode_id, without raw_narrative.")
+          "is. Where a fix conflicts with the rules above, the rules win. A panel turned into an ECU of a thing (a lighter's base, a button) "
+          "keeps no face in its ACTION. Return the whole episode in the same JSON format, with its episode_id, without raw_narrative.")
 
 
 # a review replies in ~2k after ≤31k of thought (DeepSeek, muse-ember 2026-12-18); a looping one stops here, not at
@@ -45,10 +46,10 @@ def _neighbours(episodes: list, i: int, previously: str = '') -> str:
                          ('AFTER', episodes[i + 1] if i + 1 < len(episodes) else None)) if e])
 
 
-def critique(episodes: list, i: int, prompts: dict, llm: BaseLLM, previously: str = '', detours: str = '') -> list[dict]:
-    """At most 5 issues of one episode; `detours`: the BIBLE DETOURS block, the only flashbacks a fix may add."""
+def critique(episodes: list, i: int, prompts: dict, llm: BaseLLM, previously: str = '', limits: str = '') -> list[dict]:
+    """At most 5 issues of one episode; `limits`: what a fix may add (the BIBLE DETOURS, the panels a scene takes)."""
     try:
-        reply = llm.make_json(f"{prompts.get('script_critic', '')}\n\n{detours}\n\n{_neighbours(episodes, i, previously)}"
+        reply = llm.make_json(f"{prompts.get('script_critic', '')}\n\n{limits}\n\n{_neighbours(episodes, i, previously)}"
                               f"\n\nEPISODE:\n"
                               f"{json.dumps(episodes[i], ensure_ascii=False, indent=1)}", SCRIPT_CRITIQUE_SCHEMA,
                               **accepted(llm.make_json, max_tokens=CRITIC_REPLY_TOKENS))
@@ -60,7 +61,8 @@ def critique(episodes: list, i: int, prompts: dict, llm: BaseLLM, previously: st
 
 def review(screenplay: dict, prompts: dict, config: dict, llm: BaseLLM, character_info: dict | None = None,
            workers: int = 4, scope: dict | None = None, text: str = '') -> tuple[dict, list[dict]]:
-    """→ (the screenplay with each faulted episode rewritten, [{episode_id, issues}]). The editor also gets the
+    """→ (the screenplay with each faulted episode rewritten, [{episode_id, issues, kept, rejected}]): `kept` is
+    'draft' or 'rewrite', `rejected` why each refused rewrite was refused. The editor also gets the
     draft's script errors (`plan_lint`) and the lines and thoughts of the text (`text`, else the episodes'
     raw_narrative) its panels lose. A rewrite that adds continuity issues (ledger) or script errors, voices less of
     the text, speaks a line neither the draft nor the source has, or loses the draft's cliffhanger, is asked for once
@@ -91,7 +93,7 @@ def review(screenplay: dict, prompts: dict, config: dict, llm: BaseLLM, characte
         ask = (f"{brief}{EDITOR.format(episode_id=draft['episode_id'])}\n\nISSUES:\n"
                + '\n'.join(f"- {x['problem']} → {x['fix']}" for x in issues)
                + f"\n\nEPISODE:\n{json.dumps(draft, ensure_ascii=False, indent=1)}")
-        reason = ''
+        reason, tried = '', rejected.setdefault(draft['episode_id'], [])
         for _ in range(EDITS):
             try:
                 reply = llm.make_json(ask + (f"\n\nYOUR LAST REWRITE WAS REJECTED: {reason}. Rewrite the episode "
@@ -99,16 +101,18 @@ def review(screenplay: dict, prompts: dict, config: dict, llm: BaseLLM, characte
                                       fixed)
             except Exception as e:
                 logger.warning(f"  ⚠️  Episode {draft['episode_id']}: the editor failed ({e}), the draft stands")
+                tried.append(f'the editor failed ({e})')
                 return draft
             got = ((reply or {}).get('episodes') or [None])[0]
             if not got or not got.get('scenes'):
-                reason = 'it returned no episode'
+                tried.append(reason := 'it returned no episode')
                 continue
             got |= {'episode_id': draft['episode_id'], 'raw_narrative': draft.get('raw_narrative', '')}
             got = canonical_people(fit_scenes({'episodes': [got]}, options), character_info or {})['episodes'][0]
             if not (reason := rejection(got, errors)):
                 return got
             logger.warning(f"  ⚠️  Episode {draft['episode_id']}: the rewrite {reason}")
+            tried.append(reason)
         logger.warning(f"  ⚠️  Episode {draft['episode_id']}: no rewrite passed, the draft stands")
         return draft
 
@@ -132,13 +136,18 @@ def review(screenplay: dict, prompts: dict, config: dict, llm: BaseLLM, characte
             return "breaks continuity: " + _news(new, old)
         return ''
 
+    rejected: dict[int, list[str]] = {}
     with ThreadPoolExecutor(max_workers=max(1, min(workers, len(episodes)))) as ex:
-        detours = cast.story_block({'detours': scope['detours']}) if (scope or {}).get('detours') is not None else ''
-        issues = list(ex.map(lambda i: critique(episodes, i, prompts, llm, (scope or {}).get('previously', ''), detours),
+        limits = cast.story_block({'detours': scope['detours']}) if (scope or {}).get('detours') is not None else ''
+        limits += (f"\n\nPANELS PER SCENE: {panel_counts_text(config)}. A fix keeps every scene within them: a beat "
+                    "added to a full scene takes the place of a weaker panel of it.")
+        issues = list(ex.map(lambda i: critique(episodes, i, prompts, llm, (scope or {}).get('previously', ''), limits),
                               range(len(episodes))))
         for e, found in zip(episodes, issues):
             for x in found:
                 logger.info(f"  📝 Episode {e['episode_id']}: {x['problem']} → {x['fix']}")
         revised = list(ex.map(edit, range(len(episodes)), issues))
-    return {**screenplay, 'episodes': revised}, [{'episode_id': e['episode_id'], 'issues': x}
-                                                 for e, x in zip(episodes, issues)]
+    return {**screenplay, 'episodes': revised}, [
+        {'episode_id': e['episode_id'], 'issues': x, 'kept': 'draft' if r is e else 'rewrite',
+         **({'rejected': rejected[e['episode_id']]} if rejected.get(e['episode_id']) else {})}
+        for e, r, x in zip(episodes, revised, issues)]

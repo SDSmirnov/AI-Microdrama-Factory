@@ -738,6 +738,13 @@ class DriverTests(unittest.TestCase):
         self.assertTrue(vg.seat_driver(p, {'location': 'Black-SUV'}, self.CAST))  # a re-run seats them afresh, once
         self.assertEqual(sum(a.get('implied_driver', False) for a in p['state']['actors']), 1)
 
+    def test_a_rider_the_text_says_drives_takes_the_wheel(self):
+        p, seated = self.seat([dict(a) for a in self.RIDERS], scene={'location': 'Black-SUV',
+                                                                     'initial_disposition': 'Ruslan drives himself.'})
+        self.assertTrue(seated)
+        self.assertEqual([(a['name'], a['vehicle_position']) for a in p['state']['actors']],
+                         [('Ruslan', 'driver'), ('Alisa', 'rear-left')])
+
     def test_an_extra_drives_when_no_character_does(self):
         cast = {k: v for k, v in self.CAST.items() if k != 'Mihail'}
         p, _ = self.seat([dict(a) for a in self.RIDERS], cast)

@@ -162,7 +162,8 @@ def count_issues(screenplay: dict) -> list[Issue]:
                 issues.append(Issue(f"{ep.get('episode_id')}.{scene.get('scene_local_id')}", 'scene', '',
                                     f"scene_instructions has {blocks} panel blocks but panel_count is "
                                     f"{scene.get('panel_count')}: the scene is drawn with panel_count panels and the "
-                                    "rest is lost — write exactly panel_count blocks. " + SCENE_GROWS))
+                                    "rest is lost — write exactly panel_count blocks; a scene at its most panels merges or drops "
+                                    "its weakest instead. " + SCENE_GROWS))
     return issues
 
 

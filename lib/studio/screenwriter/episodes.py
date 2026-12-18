@@ -10,7 +10,7 @@ from lib.core.schemas import (
 )
 from lib.core.utils import DETOUR_PANEL_COUNTS, detour, panel_counts, panel_counts_text, timeline
 from lib.llm.base import BaseLLM
-from lib.studio import ledger
+from lib.studio import ledger, vehicle_geometry
 from lib.studio.archivist import ref_name
 from lib.studio.ledger import area_of
 from lib.studio.screenwriter import cast, plan_lint
@@ -260,6 +260,11 @@ def canonical_people(screenplay: dict | None, refs: dict) -> dict | None:
                     logger.warning(f"  ⚠️  Episode {ep.get('episode_id')} scene {scene.get('scene_local_id')}: "
                                    f"{item['character']} wore {item['visual_ref']} → {item['character']}")
                     item['visual_ref'] = item['character']
+            for key in ('entry_state', 'exit_state'):
+                if moved := vehicle_geometry.at_the_wheel(scene.get(key) or [], refs, ' '.join(
+                        scene.get(k) or '' for k in ('initial_disposition', 'scene_instructions'))):
+                    logger.info(f"  🚗 Episode {ep.get('episode_id')} scene {scene.get('scene_local_id')} {key}: "
+                                f"{', '.join(moved)} at the wheel")
     return screenplay
 
 
