@@ -61,6 +61,7 @@
   - Every scene names its place (`ledger.screenplay_issues`): an empty `location` or `environment.places` entry is an issue; a place without a card keeps its own name.
   - With a bible that lists detours (`bible['detours']`), a detour scene names one in `detour_id` and is set in its `where`; `ledger.screenplay_issues(..., detour_ids)` flags any other detour scene. An older bible: no check.
   - Each detour is its own timeline (`utils.timeline`): its scenes chain and are ledger-checked against each other; the present resumes from its own last scene.
+  - `plan_lint.detour_issues`: no `detour_id` on the present, one id under one kind, and no `new_location` into the place of the scene before in another timeline (one moment is one timeline; a time change is `time_skip`).
 - **`setting`** plus the detour kind becomes SCENE SETTING (`prompts.scene_setting`) in the screenplay passes, renders and grok-openrouter video prompts, replacing `AI_ERA_LOCK`.
 - A panel count with no grid layout is rendered panel by panel. `format.panel_count_range` `[lo, hi]` allows any count in it (`utils.panel_counts`); without it, `panel_count_options`.
 - **`episodes.fit_scenes`** (plan and editor): `panel_count` follows the scene's P-blocks when allowed; a scene continuing the previous one in the same place, world and timeline, with no `time_skip`, is joined to it when the sum is allowed; a `new_location` in the same setting becomes `continuous`. A scene is a unit of place and time (`prompts.SCENE_GROWS`).

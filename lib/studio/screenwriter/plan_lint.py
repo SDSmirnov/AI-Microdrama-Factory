@@ -8,6 +8,7 @@ import math
 import re
 
 from lib.core.prompts import KEEP_BEATS, SCENE_GROWS
+from lib.core.utils import detour, timeline
 from lib.studio.ledger import Issue
 
 P_BLOCK = re.compile(r'^P(\d+) \[', re.M)
@@ -233,6 +234,33 @@ def presence_issues(screenplay: dict) -> list[Issue]:
     return issues
 
 
+def detour_issues(screenplay: dict) -> list[Issue]:
+    """Detour markup that contradicts itself: a detour_id on the present, one id under two kinds, and a scene in the
+    same place as the one before it, in another timeline, called new_location (Learning E02: the lecture of the
+    present EP1 went on in EP2 as a flashback of the same hall; back from Martin's home at 24 to it at 28 with no
+    time_skip). The present resuming `continuous` after a detour is its own last scene's continuation, not flagged."""
+    issues, kinds, prev = [], {}, None
+    for ep in screenplay.get('episodes') or []:
+        for scene in ep.get('scenes') or []:
+            sid, kind, did = f"{ep.get('episode_id')}.{scene.get('scene_local_id')}", detour(scene), scene.get('detour_id') or ''
+            where = scene.get('location', '')
+            if did and not kind:
+                issues.append(Issue(sid, 'scene', where, f"detour_id {did!r} on a scene of the present (detour "
+                                                         f"{scene.get('detour')!r}): name the detour, or clear the id"))
+            if did and kind and kinds.setdefault(did, kind) != kind:
+                issues.append(Issue(sid, 'scene', where, f"detour_id {did!r} is a {kinds[did]} in an earlier scene and "
+                                                         f"a {kind} here: one detour, one kind"))
+            if prev and timeline(scene) != timeline(prev) and scene.get('transition_in') == 'new_location' \
+                    and where and where == prev.get('location'):
+                was, now = timeline(prev) or 'the present', timeline(scene) or 'the present'
+                issues.append(Issue(sid, 'scene', where, f"new_location into the place of the scene before, in another "
+                                                         f"timeline ({was} → {now}): the same moment is one timeline, so "
+                                                         "mark both scenes alike; where the time changes, the "
+                                                         "transition is time_skip"))
+            prev = scene
+    return issues
+
+
 def coverage_issues(screenplay: dict) -> list[Issue]:
     """Lines the narrative gives a speaker ('X говорит: «…»') that no seed of the episode speaks."""
     issues = []
@@ -444,10 +472,10 @@ def last_told(screenplay: dict, source: str) -> str:
 
 
 def form_issues(screenplay: dict | None, source: str) -> list[Issue]:
-    """What a plan gets wrong in the panels it has: P-blocks, time cuts in a scene, unnamed speakers, people outside
-    their scene, unspoken kept lines, cut seeds."""
+    """What a plan gets wrong in the panels it has: P-blocks, time cuts in a scene, detour markup, unnamed speakers,
+    people outside their scene, unspoken kept lines, cut seeds."""
     plan = screenplay or {}
-    return (count_issues(plan) + cut_issues(plan) + speaker_issues(plan) + presence_issues(plan)
+    return (count_issues(plan) + cut_issues(plan) + detour_issues(plan) + speaker_issues(plan) + presence_issues(plan)
             + coverage_issues(plan) + fragment_issues(plan, source))
 
 

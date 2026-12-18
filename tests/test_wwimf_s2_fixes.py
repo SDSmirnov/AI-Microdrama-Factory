@@ -82,7 +82,7 @@ class LowRestingPropTests(unittest.TestCase):
 
 class RepointCameraTests(unittest.TestCase):
     def _b(self, x, y, turned=None):
-        return SimpleNamespace(camera=SimpleNamespace(position=(x, y, 1.5)), room_m=(6.0, 8.0), anchors=ANCHORS,
+        return SimpleNamespace(camera=SimpleNamespace(position=(x, y, 1.5)), room_m=(6.0, 8.0), room_h=3.0, anchors=ANCHORS,
                                turned=turned)
 
     def test_a_far_anchor_is_replaced_by_the_one_by_the_camera(self):

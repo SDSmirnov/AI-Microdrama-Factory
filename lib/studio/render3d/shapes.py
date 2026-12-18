@@ -2265,14 +2265,18 @@ LENS_CLEAR_M = 0.5  # the camera's own space: its body and this much of its sigh
 SUBJECT_GAP_M = 0.15  # the cleared line stops this short of the target: the table under a prop insert stays
 
 
-def blocks_lens(obj, position, target, pad=0.02):
-    """True when the object stands in the camera's own space: around the lens or across the first LENS_CLEAR_M of its
-    line to the target. The sketch drops it, as a crew strikes what the camera stands in (Doppelganger S3P4: a window
-    wall pressed to the far wall filled a close shot cut from behind that wall). A custom shape is met by its parts: a
-    lens inside a hollow fence's box or over a ring's arena (ring_boxes) stands in none of them."""
+_FRAMING = ('door', 'window')  # struck only in the lens's own space: a doorway frames the shot through it
+
+
+def blocks_lens(obj, position, target, pad=0.02, reach=LENS_CLEAR_M):
+    """True when the object stands in the camera's own space: around the lens or across the first `reach` metres of
+    its line to the target (LENS_CLEAR_M, or up to the people a panel frames: blocking.lens_clear_m). The sketch drops
+    it, as a crew strikes what the camera stands in (Doppelganger S3P4: a window wall pressed to the far wall filled a
+    close shot cut from behind that wall). A custom shape is met by its parts: a lens inside a hollow fence's box or
+    over a ring's arena (ring_boxes) stands in none of them."""
     d = [t - p for p, t in zip(position, target)]
     length = math.hypot(*d)
-    reach = min(LENS_CLEAR_M, max(0.0, length - SUBJECT_GAP_M))
+    reach = min(LENS_CLEAR_M if obj.get('category') in _FRAMING else reach, max(0.0, length - SUBJECT_GAP_M))
     start = _unturned([p - c for p, c in zip(position, obj['center_m'])], obj['yaw_degrees'])
     step = _unturned([c * reach / length for c in d], obj['yaw_degrees']) if length > 1e-9 else (0.0, 0.0, 0.0)
     boxes = ([(centre, size, yaw) for _, _, centre, size, yaw in ring_boxes(obj)] if obj.get('ring') else
@@ -2460,7 +2464,7 @@ def _view(view: dict, clip: float | None) -> View:
 def lens_blockers(objects: list[dict], view: dict) -> set[str]:
     """Ids of the objects in this spec view's camera space (blocks_lens)."""
     pos, target = view['position_m'], _view(view, None).target
-    return {o['id'] for o in objects if blocks_lens(o, pos, target)}
+    return {o['id'] for o in objects if blocks_lens(o, pos, target, reach=view.get('clear_m', LENS_CLEAR_M))}
 
 
 def pulled_walls(spec: dict, view: dict) -> set[str]:

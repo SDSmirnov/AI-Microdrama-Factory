@@ -207,10 +207,31 @@ def _shows_content(prop: dict) -> bool:
     return bool(SCREEN_DEVICE.search(text) or _SHOWS.search(text))
 
 
+# a camera_position clause that places the lens by a device rather than filming it ('near the terminal')
+_PLACED_BY = re.compile(r"\b(?:near|at|by|beside|behind|from|over|past|across|beyond|in\s+front\s+of)\b", re.I)
+# ...and one that films its face: a car's 'center console' is where a camera stands, not a screen
+_SCREEN_FACE = re.compile(r"\b(?:screens?|displays?|readouts?)\b|\bfill(?:s|ing)?\s+(?:the\s+)?frame\b", re.I)
+
+
+def _framed_screen(panel: dict) -> str | None:
+    """The clause of a CU or ECU's camera_position that frames a screen device ('tutor-computer-terminal screen on
+    tutor-desk filling frame', Learning S1P3: the primary target named the essay on it)."""
+    if scale_of(panel) not in ('CU', 'ECU'):
+        return None
+    for clause in re.split(r'[,;]', panel.get('camera_position') or ''):
+        if (m := SCREEN_DEVICE.search(clause)) and _SCREEN_FACE.search(clause) \
+                and not _PLACED_BY.search(clause, 0, m.start()) and not _FACE_FIRST.search(clause, 0, m.start()):
+            return clause.strip()
+    return None
+
+
 def screen_device(panel: dict) -> str | None:
     """The focus target of a screen insert: a non-wide shot whose primary target (or an over-the-shoulder's
     secondary) names a screen device, with no face named before it, or names a state prop whose state says it
-    displays something (a transliterated ref name such as 'Ekran-Chenya' names no device word: CRAB S2P7)."""
+    displays something (a transliterated ref name such as 'Ekran-Chenya' names no device word: CRAB S2P7). A close
+    shot whose camera_position frames a device (_framed_screen) is that device before the content its prop shows:
+    the viewer is who looks at the device (Learning S1P3: the essay on the tutor's terminal went to Martin, 2.9 m
+    away, the monitor's back to the lens)."""
     drama = panel.get('drama_requirements') or {}
     focus = drama.get('focus_priority') or {}
     if scale_of(panel) == 'WS' or not isinstance(focus, dict):
@@ -219,9 +240,11 @@ def screen_device(panel: dict) -> str | None:
              *([focus.get('secondary_target')] if drama.get('composition_style') == 'Over-the-shoulder' else []))
              if x]
     found = next((t for t in texts if (m := SCREEN_DEVICE.search(t)) and not _FACE_FIRST.search(t, 0, m.start())), None)
-    if found or not texts or _FACE_FIRST.search(texts[0]):
+    if found or texts and _FACE_FIRST.search(texts[0]):
         return found
-    prop = _state_prop(panel, texts[0])
+    if framed := _framed_screen(panel):  # the device the lens frames, not the content shown on it
+        return framed
+    prop = texts and _state_prop(panel, texts[0])
     return prop['name'] if prop and _shows_content(prop) else None
 
 

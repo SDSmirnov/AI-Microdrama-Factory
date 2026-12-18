@@ -13,7 +13,7 @@ from pathlib import Path
 from lib.core.utils import atomic_write, safe_name
 from lib.studio.blocking import Camera, basis
 from lib.studio.render3d.factory import commit_sidecar, get_engine
-from lib.studio.render3d.shapes import blocks_lens, lens_blockers, room_scenes
+from lib.studio.render3d.shapes import LENS_CLEAR_M, blocks_lens, lens_blockers, room_scenes
 from lib.studio.artist import _ROOM_VIEWS, _VIEW_CAMERA, _view_aspect_ratio, _view_rig
 from lib.studio.artist.view_geometry import CLEAR_M, CUT_STATIONS, CUT_STRADDLE_M, rooftop_rig, view_camera, view_inset_m
 from lib.studio.artist.view_catalog import _OUTDOOR_VIEW_SUFFIXES, _STREET_VIEW_SUFFIXES, outdoor_views, rooftop
@@ -125,11 +125,12 @@ def _cut(objects: list[dict], position: list[float], forward: tuple[float, float
     them hidden. The clip plane stops at the nearest kept object's front face so
     none is sliced, and never falls short of the wall's inner face: a ceiling or partition running the room's depth
     reaches that face, and a close shot's clip snapped onto it (Doppelganger S3P4 drew the far wall). lens: (camera,
-    target) in metres; objects in the camera's own space (blocks_lens) are struck, not clipped against. station: a
+    target[, metres of its line cleared]) in metres; objects in the camera's own space (blocks_lens) are struck, not
+    clipped against. station: a
     Center or By-* cut, where an object reaching CUT_STRADDLE_M past the cut is kept, sliced, and listed `sliced_ids`.
     """
     if lens:
-        objects = [o for o in objects if not blocks_lens(o, *lens)]
+        objects = [o for o in objects if not blocks_lens(o, *lens[:2], reach=lens[2] if len(lens) > 2 else LENS_CLEAR_M)]
 
     def depth(obj):
         return sum((c - p) * f for c, p, f in zip(obj['center_m'], position, forward))

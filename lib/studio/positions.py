@@ -636,9 +636,13 @@ def holder_of(state: dict, device: str, names) -> str | None:
 
 
 def screen_viewer(state: dict, device: str, names) -> str | None:
-    """Who among `names` reads the device: its holder, else whoever's gaze names it."""
+    """Who among `names` reads the device: its holder, else whom its prop stands in front of ('on [tutor-desk] in
+    front of Philosophy-Tutor': Learning S1P3, Martin's gaze across the room named the terminal too), else whoever's
+    gaze names it."""
     text, words = device.lower(), _device_words(device)
-    return holder_of(state, device, names) or next(
+    item = next((p for p in state.get('props') or [] if p.get('name') and p['name'].lower() in text), None)
+    owner = next(iter(persons_named(str((item or {}).get('position') or ''), names)), None)
+    return holder_of(state, device, names) or owner or next(
         (a['name'] for a in state.get('actors') or [] if a.get('name') in names
          and (gaze := (a.get('gaze_target') or '').lower()) and (text in gaze or words & _device_words(gaze))), None)
 

@@ -252,11 +252,14 @@ webserver:  ## Start static web server on :5005 and open Chrome at web/index.htm
 lint:  ## Lint code (ruff: pyflakes + syntax errors)
 	ruff check
 
+# tests run on the code's own defaults, never the AI_* overrides exported above
+TEST_ENV = env $(foreach v,$(filter AI_%,$(.VARIABLES)),-u $(v))
+
 test:  ## Run the test suite (pytest; unittest-style tests included)
-	python -m pytest
+	$(TEST_ENV) python -m pytest
 
 test-fast:  ## Run tests without slow Blender renders
-	python -m pytest -m "not blender and not render3d"
+	$(TEST_ENV) python -m pytest -m "not blender and not render3d"
 
 test-cov:  ## Run tests with a coverage report for lib/
 	python -m pytest --cov=lib --cov-report=term-missing -m "not blender and not render3d"
