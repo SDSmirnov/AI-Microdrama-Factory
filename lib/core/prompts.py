@@ -303,11 +303,13 @@ VOICE_BUDGET = (f"VOICE BUDGET: {VOICE_CHARS_PER_SEC} characters a second × pan
 
 # DeepSeek read "one panel per beat (a spoken line, a reaction)" literally: Shekley «Janet.» / «Janet what?» /
 # «Janet Patzig.» took a clip each, 14 source words a panel against Gemini's 30–50, every scene at the cap.
+SEED_TURNS = 4  # speaker turns one shot plays (plan_lint.shot_issues): Sevens.07 S1.2 P6 had five
 PANEL_IS_SHOT = (
     "A PANEL IS A SHOT, NOT A LINE: one camera setup and the clip it plays. A quick back-and-forth (a name and its "
     "answer, a question and a one-word reply, lines of a few words each) shares one two-shot or over-the-shoulder "
     "panel, its DIALOGUE SEED giving each line after its speaker's name, ' / ' between them (Frelaine: “Janet "
-    "what?” / Janet: “Janet Patzig.”), as many as its clip can voice at about 2.5 words a second; one speaker's run of sentences is one part, a "
+    "what?” / Janet: “Janet Patzig.”), as many as its clip can voice at about 2.5 words a second, "
+    f"{SEED_TURNS} turns at most; one speaker's run of sentences is one part, a "
     "silent turn no part. A voiceover rides on a panel's action or under its lines: one thought is one VO in one "
     "panel, never split over panels sentence by sentence, nor a panel made only to carry it. A line takes a panel of its own when it is long, turns the scene, or needs the speaker's face alone. A reaction "
     "takes a panel of its own only when the text states it or it answers a reveal, never after every line.")

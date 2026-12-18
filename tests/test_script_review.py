@@ -76,6 +76,29 @@ class ReviewTests(unittest.TestCase):
         fixed, _ = review.review(draft, PROMPTS, CONFIG, FakeLLM({'episodes': [ending('cliffhanger')]}))
         self.assertIs(review._cliffhanger(fixed['episodes'][1]), True)
 
+    def test_a_rejected_rewrite_is_asked_again_with_its_reason(self):
+        """Sevens.07: one fix outside the rules threw away the four good ones; the editor now hears why, once."""
+        def ending(hook):
+            return {**episode(2), 'scenes': [{**episode(2)['scenes'][0],
+                                              'scene_instructions': f"P9 [{hook} | ECU | Slopes]:\nACTION: x"}]}
+        llm = FakeLLM()
+        replies = iter([{'episodes': [ending('reversal_climax')]}, {'episodes': [ending('cliffhanger')]}])
+        llm.make_json = lambda prompt, schema: (
+            FakeLLM().make_json(prompt, schema) if schema is SCRIPT_CRITIQUE_SCHEMA
+            else llm.edits.append(prompt) or next(replies))
+        fixed, _ = review.review({'episodes': [episode(1), ending('cliffhanger')]}, PROMPTS, CONFIG, llm)
+        self.assertIs(review._cliffhanger(fixed['episodes'][1]), True)
+        self.assertNotIn('REJECTED', llm.edits[0])
+        self.assertIn("YOUR LAST REWRITE WAS REJECTED: drops the draft's cliffhanger", llm.edits[1])
+
+    def test_the_critic_sees_the_bible_detours(self):
+        seen = []
+        llm = FakeLLM()
+        make_json = llm.make_json
+        llm.make_json = lambda prompt, schema: seen.append(prompt) or make_json(prompt, schema)
+        review.review({'episodes': [episode(1)]}, PROMPTS, CONFIG, llm, scope={'detours': []})
+        self.assertIn('BIBLE DETOURS', seen[0])
+
     def test_a_failing_critic_or_editor_leaves_the_draft(self):
         draft = {'episodes': [episode(1), episode(2)]}
         for broken in ('critic', 'editor'):

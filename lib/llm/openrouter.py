@@ -34,7 +34,7 @@ SPEECH_RATE = 24_000  # Hz of the bare 16-bit mono PCM gpt-audio streams and Gem
 # OpenRouter reserves the price of max_tokens; Gemini caps output at 65,536 whatever is asked. DeepSeek spends ~1 token
 # per Cyrillic letter, so a long Russian reply can hit this cap there (164k: 2026-12-11, 64k 12-13, 164k again 12-18).
 # A short reply's caller sets its own budget: a looping model thinks to the cap and answers nothing.
-REPLY_TOKENS = 64_000
+REPLY_TOKENS = 164_000
 
 
 # A reference image heavier than this goes as JPEG: OpenRouter refuses more than 30 MB of images in one request, and

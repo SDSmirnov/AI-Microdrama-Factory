@@ -7,7 +7,7 @@ must not add lines: `added_lines` finds one neither the draft nor the source has
 import math
 import re
 
-from lib.core.prompts import KEEP_BEATS, SCENE_GROWS, WORDS_PER_SEC, video_max_seconds
+from lib.core.prompts import KEEP_BEATS, SCENE_GROWS, SEED_TURNS, WORDS_PER_SEC, video_max_seconds
 from lib.core.utils import detour, timeline
 from lib.studio.ledger import Issue
 
@@ -98,12 +98,14 @@ def source_sentences(source: str) -> list[str]:
     return out
 
 
-# an unquoted seed's speaker: 'Karlos (male): Готов', 'VO: …'; a word then a colon, never a phrase
-_SPEAKER = re.compile(r'^\s*([^\W\d][\w-]*(?:\s*\([^)]*\))?)\s*:\s*(.+)$')
+# a seed's speaker: 'Karlos (male)', 'VO', 'Janet-Marie Patzig'; a name of up to three words, every word after the
+# first capitalised, never a phrase ('he said:')
+_NAME = r"[^\W\d][\w'-]*(?:\s+[A-ZА-ЯЁ][\w'-]*){0,2}(?:\s*\([^)]*\))?"
+_SPEAKER = re.compile(rf'^\s*({_NAME})\s*:\s*(.+)$')
 
 
 # 'A (male): "…" / B (female): "…"' or 'A: “…” B: “…”' (Sevens S3.1 P1): one seed, two lines
-_PARTS = re.compile(r'\s+/\s+|(?<=[”"])\s+(?=[^\W\d][\w-]*(?:\s*\([^)]*\))?\s*:\s*[“"«])')
+_PARTS = re.compile(rf'\s+/\s+|(?<=[”"])\s+(?={_NAME}\s*:\s*[“"«])')
 _SILENCE = re.compile(r'\W*silence\W*', re.I)
 _WRAPPED = re.compile(r'^["“„](.*)["”“]$', re.S)  # a line in straight or curly quotes; «» nest, so quotes() reads them
 
@@ -192,6 +194,30 @@ def speaker_issues(screenplay: dict) -> list[Issue]:
                                             f"DIALOGUE SEED «{seed.strip()}» holds {len(parts)} lines without "
                                             "naming each one's speaker: write Name: “…” / Name: “…”; one person's "
                                             "speech is one part"))
+    return issues
+
+
+_HEADER = re.compile(r'^P\d+ \[[^|\]]*\|\s*([^|\]]*?)\s*(?:\||\])', re.M)
+SCALES = frozenset({'ECU', 'CU', 'MCU', 'MS', 'WS', 'WIDE', 'MACRO'})  # a P-block's SCALE: Pass 1's scales and WIDE
+
+
+def shot_issues(screenplay: dict) -> list[Issue]:
+    """A P-block whose SCALE is no shot scale ('OTS' is an angle, 'dialogue' a hook), or whose seed swaps speakers
+    more than SEED_TURNS times: one shot cannot play it."""
+    issues = []
+    for ep in screenplay.get('episodes') or []:
+        for scene in ep.get('scenes') or []:
+            sid = f"{ep.get('episode_id')}.{scene.get('scene_local_id')}"
+            for panel, block in _blocks(scene)[1:]:
+                if (head := _HEADER.match(block)) and head[1].upper() not in SCALES:
+                    issues.append(Issue(sid, panel, '', f"SCALE '{head[1]}' is no shot scale: write one of "
+                                                        "ECU, CU, MCU, MS, WS; an angle goes in ACTION"))
+                for seed in _SEED.findall(block):
+                    parts = [x for x in map(str.strip, _PARTS.split(seed)) if x and not _SILENCE.fullmatch(x)]
+                    speakers = [m[1] for x in parts if (m := _SPEAKER.match(x))]
+                    if (turns := 1 + sum(a != b for a, b in zip(speakers, speakers[1:]))) > SEED_TURNS:
+                        issues.append(Issue(sid, panel, '', f"DIALOGUE SEED has {turns} turns: one shot plays at most "
+                                                            f"{SEED_TURNS}; give the rest panels of their own"))
     return issues
 
 
@@ -523,7 +549,7 @@ def form_issues(screenplay: dict | None, source: str) -> list[Issue]:
     """What a plan gets wrong in the panels it has: P-blocks, time cuts in a scene, detour markup, unnamed speakers,
     people outside their scene, a seed too long for a clip, narration said aloud, unspoken kept lines, cut seeds."""
     plan = screenplay or {}
-    return (count_issues(plan) + cut_issues(plan) + detour_issues(plan) + speaker_issues(plan) + presence_issues(plan)
+    return (count_issues(plan) + cut_issues(plan) + detour_issues(plan) + speaker_issues(plan) + shot_issues(plan) + presence_issues(plan)
             + crowded_issues(plan) + narration_spoken_issues(plan, source) + coverage_issues(plan)
             + fragment_issues(plan, source))
 

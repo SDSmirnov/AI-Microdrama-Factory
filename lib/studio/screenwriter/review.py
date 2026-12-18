@@ -11,7 +11,7 @@ from lib.core.schemas import SCRIPT_CRITIQUE_SCHEMA
 from lib.core.utils import panel_counts
 from lib.llm.base import BaseLLM, accepted
 from lib.studio import ledger
-from lib.studio.screenwriter import plan_lint
+from lib.studio.screenwriter import cast, plan_lint
 from lib.studio.screenwriter.episodes import canonical_people, detour_ids_of, episodes_brief, fit_scenes
 
 logger = logging.getLogger(__name__)
@@ -23,7 +23,13 @@ EDITOR = ("Rewrite EPISODE {episode_id} below to fix every issue the script edit
 # a review replies in ~2k after ≤31k of thought (DeepSeek, muse-ember 2026-12-18); a looping one stops here, not at
 # the plan's 164k (DeepSeek thought 164k, its checklist repeated 59 times, and answered nothing)
 CRITIC_REPLY_TOKENS = 48_000
+EDITS = 2  # editor calls per faulted episode: a rejected rewrite is asked for once more, with the reason
 _CLIFFHANGER = re.compile(r'^P\d+ \[\s*cliffhanger\b', re.M)  # the paywall freeze a series ends on
+
+
+def _news(issues: list, before: list, limit: int = 600) -> str:
+    """The issues not among `before`, for the editor's next try."""
+    return '; '.join(x for x in map(str, issues) if x not in set(map(str, before)))[:limit]
 
 
 def _cliffhanger(episode: dict) -> bool:
@@ -39,9 +45,10 @@ def _neighbours(episodes: list, i: int, previously: str = '') -> str:
                          ('AFTER', episodes[i + 1] if i + 1 < len(episodes) else None)) if e])
 
 
-def critique(episodes: list, i: int, prompts: dict, llm: BaseLLM, previously: str = '') -> list[dict]:
+def critique(episodes: list, i: int, prompts: dict, llm: BaseLLM, previously: str = '', detours: str = '') -> list[dict]:
+    """At most 5 issues of one episode; `detours`: the BIBLE DETOURS block, the only flashbacks a fix may add."""
     try:
-        reply = llm.make_json(f"{prompts.get('script_critic', '')}\n\n{_neighbours(episodes, i, previously)}"
+        reply = llm.make_json(f"{prompts.get('script_critic', '')}\n\n{detours}\n\n{_neighbours(episodes, i, previously)}"
                               f"\n\nEPISODE:\n"
                               f"{json.dumps(episodes[i], ensure_ascii=False, indent=1)}", SCRIPT_CRITIQUE_SCHEMA,
                               **accepted(llm.make_json, max_tokens=CRITIC_REPLY_TOKENS))
@@ -56,8 +63,9 @@ def review(screenplay: dict, prompts: dict, config: dict, llm: BaseLLM, characte
     """→ (the screenplay with each faulted episode rewritten, [{episode_id, issues}]). The editor also gets the
     draft's script errors (`plan_lint`) and the lines and thoughts of the text (`text`, else the episodes'
     raw_narrative) its panels lose. A rewrite that adds continuity issues (ledger) or script errors, voices less of
-    the text, speaks a line neither the draft nor the source has, or loses the draft's cliffhanger, is dropped and the
-    draft episode kept."""
+    the text, speaks a line neither the draft nor the source has, or loses the draft's cliffhanger, is asked for once
+    more with that reason (Sevens.07: one critic's flashback outside the bible cost four good fixes); a second such
+    rewrite is dropped and the draft episode kept."""
     episodes = screenplay.get('episodes') or []
     if not episodes:
         return screenplay, []
@@ -80,41 +88,53 @@ def review(screenplay: dict, prompts: dict, config: dict, llm: BaseLLM, characte
         issues = issues + [{'problem': str(x), 'fix': 'as the error says'} for x in errors + lost]
         if not issues:
             return draft
-        try:
-            reply = llm.make_json(f"{brief}{EDITOR.format(episode_id=draft['episode_id'])}\n\nISSUES:\n"
-                                  + '\n'.join(f"- {x['problem']} → {x['fix']}" for x in issues)
-                                  + f"\n\nEPISODE:\n{json.dumps(draft, ensure_ascii=False, indent=1)}", fixed)
-        except Exception as e:
-            logger.warning(f"  ⚠️  Episode {draft['episode_id']}: the editor failed ({e}), the draft stands")
-            return draft
-        got = ((reply or {}).get('episodes') or [None])[0]
-        if not got or not got.get('scenes'):
-            logger.warning(f"  ⚠️  Episode {draft['episode_id']}: the editor returned no episode, the draft stands")
-            return draft
-        got |= {'episode_id': draft['episode_id'], 'raw_narrative': draft.get('raw_narrative', '')}
-        got = canonical_people(fit_scenes({'episodes': [got]}, options), character_info or {})['episodes'][0]
+        ask = (f"{brief}{EDITOR.format(episode_id=draft['episode_id'])}\n\nISSUES:\n"
+               + '\n'.join(f"- {x['problem']} → {x['fix']}" for x in issues)
+               + f"\n\nEPISODE:\n{json.dumps(draft, ensure_ascii=False, indent=1)}")
+        reason = ''
+        for _ in range(EDITS):
+            try:
+                reply = llm.make_json(ask + (f"\n\nYOUR LAST REWRITE WAS REJECTED: {reason}. Rewrite the episode "
+                                             "again: drop the fix that caused it, keep the others." if reason else ''),
+                                      fixed)
+            except Exception as e:
+                logger.warning(f"  ⚠️  Episode {draft['episode_id']}: the editor failed ({e}), the draft stands")
+                return draft
+            got = ((reply or {}).get('episodes') or [None])[0]
+            if not got or not got.get('scenes'):
+                reason = 'it returned no episode'
+                continue
+            got |= {'episode_id': draft['episode_id'], 'raw_narrative': draft.get('raw_narrative', '')}
+            got = canonical_people(fit_scenes({'episodes': [got]}, options), character_info or {})['episodes'][0]
+            if not (reason := rejection(got, errors)):
+                return got
+            logger.warning(f"  ⚠️  Episode {draft['episode_id']}: the rewrite {reason}")
+        logger.warning(f"  ⚠️  Episode {draft['episode_id']}: no rewrite passed, the draft stands")
+        return draft
+
+    def rejection(got: dict, errors: list) -> str:
+        """Why a rewrite of an episode is worse than its draft, '' when it is not."""
+        draft = next(e for e in episodes if e['episode_id'] == got['episode_id'])
+        i = episodes.index(draft)
         if added := plan_lint.added_lines(draft, got, source):
-            logger.warning(f"  ⚠️  Episode {draft['episode_id']}: the rewrite invents {added}, the draft stands")
-            return draft
+            return f"invents {added}, a line neither the draft nor the source has"
         if _cliffhanger(draft) and not _cliffhanger(got):
-            logger.warning(f"  ⚠️  Episode {draft['episode_id']}: the rewrite drops the cliffhanger, the draft stands")
-            return draft
-        if len(plan_lint.form_issues({'episodes': [got]}, source)) > len(errors):
-            logger.warning(f"  ⚠️  Episode {draft['episode_id']}: the rewrite adds script errors, the draft stands")
-            return draft
+            return "drops the draft's cliffhanger"
+        if len(new := plan_lint.form_issues({'episodes': [got]}, source)) > len(errors):
+            return "adds script errors: " + _news(new, errors)
         trial = {'episodes': episodes[:i] + [got] + episodes[i + 1:]}
         if plan_lint.voiced(trial, source) < plan_lint.voiced(screenplay, source) \
                 or plan_lint.reach(trial, source) < plan_lint.reach(screenplay, source):
-            logger.warning(f"  ⚠️  Episode {draft['episode_id']}: the rewrite voices less of the text, the draft stands")
-            return draft
-        if len(ledger.screenplay_issues(trial, character_info, detour_ids)) > \
-                len(ledger.screenplay_issues({'episodes': episodes}, character_info, detour_ids)):
-            logger.warning(f"  ⚠️  Episode {draft['episode_id']}: the rewrite breaks continuity, the draft stands")
-            return draft
-        return got
+            lost = plan_lint.episode_beat_issues(trial, source, i, keep_beats(config))
+            return "voices less of the text" + (': ' + '; '.join(map(str, lost))[:600] if lost else '')
+        old = ledger.screenplay_issues({'episodes': episodes}, character_info, detour_ids)
+        if len(new := ledger.screenplay_issues(trial, character_info, detour_ids)) > len(old):
+            return "breaks continuity: " + _news(new, old)
+        return ''
 
     with ThreadPoolExecutor(max_workers=max(1, min(workers, len(episodes)))) as ex:
-        issues = list(ex.map(lambda i: critique(episodes, i, prompts, llm, (scope or {}).get('previously', '')),
+        detours = cast.story_block({'detours': scope['detours']}) if (scope or {}).get('detours') is not None else ''
+        issues = list(ex.map(lambda i: critique(episodes, i, prompts, llm, (scope or {}).get('previously', ''), detours),
                               range(len(episodes))))
         for e, found in zip(episodes, issues):
             for x in found:

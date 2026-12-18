@@ -363,8 +363,42 @@ def _story_car_issues(scene: dict, sid: str, cars: set[str]) -> list[Issue]:
     return [Issue(sid, 'scene', car, f"the panels show {car}, a vehicle of the story, but it is no place of this "
                                      f"scene: make the environment an area of {scene.get('location') or 'its place'} "
                                      f"and {car}")
-            for car in sorted(cars) if car.lower() not in own
-            and re.search(rf"(?<![\w-]){'[- ]'.join(map(re.escape, car.split('-')))}s?(?![\w-])", actions, re.I)]
+            for car in sorted(cars) if car.lower() not in own and _named(car, actions)]
+
+
+_THROUGH_GLASS = re.compile(r"\bthrough (?:the |its |his |her |a )?(?:[\w’'-]+ ){0,2}(?:window|windshield|windscreen|glass)",
+                            re.I)
+
+
+def _window_issues(scene: dict, sid: str, kinds: dict[str, str]) -> list[Issue]:
+    """A scene in a car alone that shows the world through its glass (Sevens.07 S1.1: Janet at her cafe table through
+    the cab's window, the cab single): the street is never built behind the glass (room_blocking.with_street)."""
+    places = scene_places(scene)
+    text = ' '.join([scene.get('initial_disposition') or '',
+                     *re.findall(r'ACTION:([^\n]*)', scene.get('scene_instructions') or '')])
+    if len(places) == 1 and kinds.get(area_of(places[0]).lower()) == 'vehicle' and (seen := _THROUGH_GLASS.search(text)):
+        return [Issue(sid, 'scene', places[0], f"the panels show what is seen '{seen[0]}', but {places[0]} is the "
+                                               "scene's only place: make the environment an area of it and the place "
+                                               "outside, by its reference name")]
+    return []
+
+
+def _named(name: str, text: str) -> bool:
+    """A ref name in prose, its hyphens as hyphens or spaces: 'Cab' in 'a cab waits', 'Stanton-Frelaine' in 'Stanton
+    Frelaine'."""
+    return bool(re.search(rf"(?<![\w-]){'[- ]'.join(map(re.escape, name.split('-')))}s?(?![\w-])", text, re.I))
+
+
+def _state_issues(scene: dict, sid: str, people: list[str]) -> list[Issue]:
+    """An empty entry_state or exit_state of a scene whose disposition places a character of the cast: nothing
+    carries their seat, place and look across the cut (Sevens.07: every scene's states empty). An empty street or
+    ruin keeps empty states."""
+    if not any(_named(n, scene.get('initial_disposition') or '') for n in people):
+        return []
+    return [Issue(sid, key.removesuffix('_state'), '', f"{key} is empty: list every character on screen at the "
+                                                         f"scene's {'start' if key == 'entry_state' else 'end'}, "
+                                                         "with place, vehicle_position and visual_ref")
+            for key in ('entry_state', 'exit_state') if key in scene and not scene[key]]
 
 
 def _spot_issues(scene: dict, sid: str, spots: dict[str, set[str]]) -> list[Issue]:
@@ -511,12 +545,14 @@ def screenplay_issues(screenplay: dict, refs: dict | None = None, detour_ids: se
     cars = {v.lower() for v in vehicle_names(refs or {})}
     story_cars = {area_of(p) for ep in screenplay.get('episodes', []) for sc in ep.get('scenes', [])
                   for p in scene_places(sc) if area_of(p).lower() in cars}
+    people = [n for n, info in (refs or {}).items() if info.get('type') == 'Character' and not info.get('character_ref')]
     for ep in screenplay.get('episodes', []) if kinds else ():
         for scene in ep.get('scenes', []):
             sid = f"{ep.get('episode_id')}.{scene.get('scene_local_id')}"
             for message in filter(None, (_setting_issue(scene, kinds, complexes), _rider_issue(scene, kinds))):
                 issues.append(Issue(sid, 'scene', scene.get('location', ''), message))
-            issues += _spot_issues(scene, sid, spots) + _story_car_issues(scene, sid, story_cars)
+            issues += (_spot_issues(scene, sid, spots) + _story_car_issues(scene, sid, story_cars)
+                       + _window_issues(scene, sid, kinds) + _state_issues(scene, sid, people))
     for (_, prev), (ep_id, cur) in (pair for line in lines.values() for pair in zip(line, line[1:])):
         sid = f"{ep_id}.{cur.get('scene_local_id')}"
         if cur.get('transition_in') == 'new_location' and _same_place(prev, cur):
