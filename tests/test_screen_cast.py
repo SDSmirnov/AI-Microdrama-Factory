@@ -12,7 +12,7 @@ from lib.studio.screenwriter import cast
 from lib.studio.screenwriter.enforce import (
     _apply_placements, canonical_contract, canonical_focus, canonical_panel_refs, canonical_refs,
 )
-from lib.studio.screenwriter.episodes import canonical_people, episodes_brief, plan_anchors
+from lib.studio.screenwriter.episodes import canonical_people, episodes_brief, plan_anchors, scene_anchors
 
 
 def entity(key, ref_name, etype, aliases, chapters, role=''):
@@ -250,6 +250,16 @@ class BaselineTests(unittest.TestCase):
         self.assertEqual(plan_anchors({'Hall-View-From-Entrance': anchors}), {'Hall-View-From-Entrance': {
             'size_m': [6, 5], 'objects': [{'id': 'desk', 'label': 'Desk', 'notes': 'by the right wall'}],
             'zones': [{'id': 'centre-zone', 'label': 'Centre'}]}})
+
+    def test_the_scene_passes_read_a_custom_shape_as_its_description(self):
+        """Sevens arena: mesh operations were 60% of the anchors in Pass 1A, 1B and 2."""
+        stands = {'id': 'stands', 'x': 0.5, 'shape_key': 'ab12', 'custom_shape': {
+            'shape': 'ring of ten tiers', 'dims_m': [65, 85, 5], 'operations': [{'type': 'frame', 'w': 65}]}}
+        anchors = {'room_m': [65, 85], 'objects': [stands, {'id': 'gate', 'x': 0.1}], 'zones': [{'id': 'sand'}]}
+        self.assertEqual(scene_anchors({'Arena-View-Primary': anchors}), {'Arena-View-Primary': {
+            'room_m': [65, 85], 'objects': [{'id': 'stands', 'x': 0.5, 'shape': 'ring of ten tiers'}, {'id': 'gate', 'x': 0.1}],
+            'zones': [{'id': 'sand'}]}})
+        self.assertIn('custom_shape', stands)
 
     def test_pass2_keeps_the_full_description(self):
         hall = {'type': 'Room', 'visual_desc': 'Full hall description.', 'video_visual_desc': 'A long hall.'}

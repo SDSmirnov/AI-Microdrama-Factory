@@ -223,6 +223,12 @@ class ScreenwriterWiringTests(unittest.TestCase):
         first = self.p1a('rear-right')
         self.assertIs(enforce._enforce_ledger(first, mock.Mock(return_value=self.p1a('rear-left')), self.SPEC, self.PREV, set()), first)
 
+    def test_a_retry_short_of_panels_is_not_kept(self):
+        """Sevens S6: an empty one-panel stub has no continuity issues; it would replace all 13 states."""
+        first = self.p1a('rear-right')
+        stub = {'panels': []}
+        self.assertIs(enforce._enforce_ledger(first, mock.Mock(return_value=stub), self.SPEC, self.PREV, set()), first)
+
     def test_clean_answer_makes_no_retry(self):
         rerun = mock.Mock()
         enforce._enforce_ledger(self.p1a('rear-center'), rerun, self.SPEC, self.PREV, set())

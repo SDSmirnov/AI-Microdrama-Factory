@@ -68,5 +68,21 @@ class GenerateSceneWiringTests(unittest.TestCase):
         self.assertEqual([a['in_frame'] for a in merged['panels'][0]['state']['actors']], [False, True])
 
 
+class StubStateTests(unittest.TestCase):
+    def test_a_short_state_chain_is_retried_then_loses_the_scene(self):
+        """Sevens S6: Pass 1A wrote one empty panel of 13; every later step drew nobody, with no error."""
+        p1 = {'panels': [{'panel_index': i} for i in (1, 2)]}
+        stub = {'panels': [{'panel_index': 1, 'motion_action': '', 'state': {'actors': []}}]}
+        with mock.patch.object(scenes, '_pass1_architecture', return_value=p1), \
+                mock.patch.object(scenes, '_pass1a_state', return_value=stub) as pass1a, \
+                mock.patch.object(scenes, '_pass2_visual') as pass2, \
+                self.assertLogs(scenes.logger, 'ERROR'):
+            self.assertIsNone(scenes.generate_scene_4pass({'scene_local_id': 6, 'location': 'Arena', 'panel_count': 2},
+                                                          {}, {}, {}, None, {}, '', ''))
+        self.assertEqual(pass1a.call_count, 3)
+        self.assertIn('write exactly 2', pass1a.call_args.kwargs['correction'])
+        pass2.assert_not_called()
+
+
 if __name__ == '__main__':
     unittest.main()

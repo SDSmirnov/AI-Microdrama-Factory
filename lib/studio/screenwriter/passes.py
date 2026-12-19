@@ -22,7 +22,7 @@ from lib.studio.blocking import insert_prop, part_shot
 from lib.studio.blocking_sketch import block_text, panel_blocking
 from lib.studio.room_blocking import RoomBlocking, repoint_camera, subject, world_disposition
 from lib.studio.screenwriter import cast
-from lib.studio.screenwriter.episodes import _episode_narrative_block
+from lib.studio.screenwriter.episodes import _episode_narrative_block, scene_anchors
 
 logger = logging.getLogger(__name__)
 
@@ -166,7 +166,7 @@ def _pass1a_state(
         anchors_block = (
             "ROOM ANCHOR POINTS — authoritative spatial reference for this scene.\n"
             "Use ONLY these named landmarks for actor positions. FORBIDDEN: compass directions, invented doorway names.\n"
-            + json.dumps(location_anchors, ensure_ascii=False, indent=2)
+            + json.dumps(scene_anchors(location_anchors), ensure_ascii=False, indent=2)
         )
 
     skeletons_json = json.dumps(p1_scene.get('panels', []), ensure_ascii=False, indent=2)
@@ -281,7 +281,7 @@ def _pass1b_disposition(
 
     anchors_block = (
         "ROOM ANCHOR POINTS (use only named anchors listed below):\n"
-        + json.dumps(location_anchors, ensure_ascii=False, indent=2)
+        + json.dumps(scene_anchors(location_anchors), ensure_ascii=False, indent=2)
     )
 
     skeletons_json = json.dumps(p1_scene.get('panels', []), ensure_ascii=False, indent=2)
@@ -571,7 +571,7 @@ def _pass2_visual(
             "below) or a listed counterpart."
             + _also_valid + "\n"
             "HARD FAILURE: a slug in location_references that does not appear in ROOM ANCHOR POINTS or its listed counterparts.\n"
-            + json.dumps(location_anchors, ensure_ascii=False, indent=2)
+            + json.dumps(scene_anchors(location_anchors), ensure_ascii=False, indent=2)
         )
 
     skeletons_json = json.dumps(p1_scene.get('panels', []), ensure_ascii=False, indent=2)

@@ -105,7 +105,10 @@ def generate_scene_4pass(
         fill_places(p1a, scene_spec)  # first: a vehicle prop is seen from the panel's place
         return canonical_refs(p1a, character_info, ledger.scene_places(scene_spec))
 
-    p1a = _enforce_lint(run_1a(), run_1a, lambda r: unknown_ref_issues(r, character_info)
+    def counted(r):
+        return panel_lint.count_issues(r, len(p1['panels']), scene_id)
+
+    p1a = _enforce_lint(run_1a(), run_1a, lambda r: counted(r) + unknown_ref_issues(r, character_info)
                          + panel_lint.state_issues(r, scene_id) + panel_lint.place_issues(r, scene_spec, scene_id)
                          + panel_lint.scope_issues(r, p1, scene_spec, scene_id, place_ids, ledger.vehicle_names(every_ref),
                                                    lambda name: cast.person(name, character_info))
@@ -113,17 +116,18 @@ def generate_scene_4pass(
                          + panel_lint.agent_prop_issues(r, scene_id, lambda n: bool(
                              (info := character_info.get(cast.resolve(n, character_info) or ''))
                              and (info.get('type') == 'Vehicle' or cast.kind(info) == 'place'))),
-                         'Pass 1A')
+                         'Pass 1A',
+                         severe=lambda issue: getattr(issue, 'message', '').endswith(f"write exactly {len(p1['panels'])}"))
     p1a = _enforce_ledger(p1a, run_1a, scene_spec, prev_episode_exit, ledger.vehicle_names(character_info),
                           character_info.get)
+    if short := counted(p1a):  # a stub state chain draws nobody: no positions, no sketches
+        logger.error(f"      ❌ Pass 1A: {short[0]} — scene lost")
+        return None
     frame_focus_holders(p1, p1a)
     if seated := [p.get('panel_index') for p in (p1a or {}).get('panels', [])
                   if vehicle_geometry.seat_driver(p, scene_spec, character_info)]:
         logger.info(f"      🚗 a driver at the free wheel in panel(s) {seated}")
-    if p1a:
-        logger.info(f"      ✅ Pass 1A done ({len(p1a.get('panels', []))} states)")
-    else:
-        logger.warning("      ⚠️  Pass 1A skipped — proceeding without state")
+    logger.info(f"      ✅ Pass 1A done ({len(p1a['panels'])} states)")
 
     def run_1b(correction=''):
         return _pass1b_disposition(scene_spec, p1, p1a, prompts, llm, location_anchors, correction=correction,

@@ -180,6 +180,16 @@ def plan_anchors(anchors: dict) -> dict:
             for place, a in anchors.items()}
 
 
+def scene_anchors(anchors: dict) -> dict:
+    """A place's anchors as the scene passes read them: a custom shape is its one-line `shape`; its mesh operations
+    and `shape_key` are the sketch's (half an outdoor place's anchors)."""
+    def text(entry: dict) -> dict:
+        shape = (entry.get('custom_shape') or {}).get('shape')
+        return {k: v for k, v in entry.items() if k not in ('custom_shape', 'shape_key')} | ({'shape': shape} if shape else {})
+    return {place: a | {k: [text(e) for e in a[k]] for k in ('objects', 'zones') if a.get(k)}
+            for place, a in anchors.items()}
+
+
 _LOCATION_TYPES = frozenset({'room', 'vehicle', 'outdoor', 'location'})
 # Words too generic to tell one location ref from another.
 _LOCATION_STOPWORDS = frozenset({'room', 'interior', 'exterior', 'the', 'and'})

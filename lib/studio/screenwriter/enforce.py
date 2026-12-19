@@ -49,7 +49,7 @@ def _enforce_ledger(p1a: dict | None, rerun, scene_spec: dict, prev_exit: dict |
         logger.warning(f"      ⚠️  Continuity: {issue}")
     retry = _retry(p1a, issues, ledger.issues_block(issues), rerun)
     left = _ledger_issues(retry, scene_spec, prev_exit, vehicles, lookup) if retry else issues
-    if retry and len(left) < len(issues):
+    if retry and len(left) < len(issues) and len(retry.get('panels') or []) == len(p1a['panels']):
         logger.info(f"      🔁 Pass 1A retry: {len(issues)} → {len(left)} continuity issue(s)")
         return retry
     logger.warning(f"      ⚠️  Pass 1A retry did not reduce continuity issues ({len(issues)}); keeping the first answer")

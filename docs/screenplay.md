@@ -23,6 +23,7 @@
 2. **Pass 1A, state**:
    - who is in frame and where, their `visual_ref`, `must_show` / `must_hide`, and `parallel_action` for every non-focus entity;
    - each state's `place`;
+   - one state per Pass 1 panel (`panel_lint.count_issues`, severe, retried twice); a ledger retry short of panels is not kept (`enforce._enforce_ledger`); still short, the scene is lost;
    - a holder of a focused prop is put in frame (`enforce.frame_focus_holders`);
    - whatever moves by itself is an actor (`prompts.AGENTS`): a prop whose own clause walks, crawls, advances, emerges or turns its optics is retried as an actor (`panel_lint.agent_prop_issues`); a vehicle, a place, a thing worn or moved by someone and a passive form stay props.
    - The panels go to the source's most intense moments; a spectacle the text describes is shown with its performers as actors and the watchers beside the leads as extras (`prompts.INTENSITY_FIRST`, episode plan and Pass 1A). A show of several acts stages one at a time: at most two fighters (or a fighter and his beast) on the floor, the next waiting off it at the gate or behind a barrier. A panel that cuts on to a later act sets `state.time_cut`; across it `ledger.panel_issues` owes no move.
@@ -79,7 +80,7 @@
   - a place: its views, truth first;
   - a thing: base + variations.
 
-  Each unit lists its ref name, bible name, aliases, role and `look`: its `video_visual_desc`, not `visual_desc`, the image prompt its card renders from (`cast.look`). The episode plan sees only this block, and its anchor points as names (`episodes.plan_anchors`: size, object ids, labels and notes, zone ids); the scene passes keep the full anchors, and Pass 2 every ref's full description (`cast.baseline`).
+  Each unit lists its ref name, bible name, aliases, role and `look`: its `video_visual_desc`, not `visual_desc`, the image prompt its card renders from (`cast.look`). The episode plan sees only this block, and its anchor points as names (`episodes.plan_anchors`: size, object ids, labels and notes, zone ids); the scene passes keep the full anchors, a custom shape as its one-line `shape` (`episodes.scene_anchors`: its mesh operations and `shape_key` are the sketch's), and Pass 2 every ref's full description (`cast.baseline`).
 - **Scope**:
   - Prompts show the novel's bible chapter; scene passes show the scene.
   - Contract units, mentioned units (Russian inflections too) and units carried over from the previous scene outrank the chapter.
