@@ -60,7 +60,9 @@ from lib.studio.positions import (
     HEAD_Z,
     IN_VEHICLE,
     Pose,
+    _SITTABLE,
     _footprint,
+    _stated_posture,
     _name_ref,
     holder_of,
     location_anchors,
@@ -89,8 +91,10 @@ from lib.studio.room_geometry import (
     camera_z_scale_m,
     entrance_floor_m,
     nearest_landmark,
+    RING_TREAD_M,
     raked_floor_m,
     resolve_room_height_m,
+    ring_share,
     tier_of,
     underfoot_m,
     up_a_level,
@@ -101,6 +105,7 @@ from lib.studio.room_models import (
     WALL_TOL_M,
     animal_size_m,
     classify_object,
+    is_ring,
     is_sloped,
     srgb_hex_to_linear,
     tiers,
@@ -911,16 +916,22 @@ def _toward(origin, target, forward, min_dist: float = 0.5) -> bool:
 
 
 def _named_camera(panel: dict, anchors: dict, room_m, target, forward,
-                  z: float = CAMERA_HEIGHT_M) -> tuple[float, float, float] | None:
+                  z: float = CAMERA_HEIGHT_M, floor: float | None = None) -> tuple[float, float, float] | None:
     """camera_position naming an anchor ('inside taxi at street-curb') that looks at the target along the view, at
-    height z (camera_angle's) unless seated: in a vehicle, or 'sitting' before that anchor ('sitting at bar-counter';
-    not 'near entrance-doors, Ann seated on the stand-seats': the people are), on the floor under it."""
+    height z (camera_angle's, over the station's `floor`: moved, over the floor under its own spot; absolute when no
+    floor is given, a close shot's from the subject's eyes) unless seated: in
+    a vehicle, or 'sitting' before that anchor ('sitting at bar-counter'; not 'near entrance-doors, Ann seated on the
+    stand-seats': the people are), on the floor under it. Stands round an arena: their front row behind the target,
+    not the ring's centre (Sevens.07 S6P2: 'at gladiatorials-arena-stands' put the lens 5 m up over the Swordsman's
+    head, the station's rows' height at the middle of the sand)."""
     text = panel.get('camera_position') or ''
     for token in re.findall(r'[a-z0-9]+(?:-[a-z0-9]+)+', text.lower()) or [text]:
         item = match_anchor(token, anchors, strict=True)
         if not item:
             continue
         ax, ay = float(item.get('x', 0.5)) * room_m[0], float(item.get('y', 0.5)) * room_m[1]
+        if is_ring(item):
+            ax, ay = _front_row(item, target, forward, room_m)
         if not _toward((ax, ay), target, forward):
             return None
         dx, dy = target[0] - ax, target[1] - ay
@@ -929,8 +940,19 @@ def _named_camera(panel: dict, anchors: dict, room_m, target, forward,
         before = text if token == text else text[:text.lower().find(token)]
         seated = IN_VEHICLE.search(text) or re.search(r'\b(?:seated|sitting)\b', before, re.I)
         x, y = ax + dx / n * step, ay + dy / n * step
-        return x, y, _SEATED_EYE_M + raked_floor_m(anchors, x, y) if seated else z
+        return x, y, _SEATED_EYE_M + raked_floor_m(anchors, x, y) if seated else \
+            z if floor is None else z - floor + raked_floor_m(anchors, x, y)
     return None
+
+
+def _front_row(ring: dict, target, forward, room_m) -> tuple[float, float]:
+    """The middle of a ring's first row straight back from the target along the view."""
+    x, y = target[:2]
+    for _ in range(round(max(room_m) / 0.25)):
+        if (share := ring_share(ring, x, y, room_m)) is not None and share > 0:
+            break
+        x, y = x - forward[0] * 0.25, y - forward[1] * 0.25
+    return x - forward[0] * RING_TREAD_M / 2, y - forward[1] * RING_TREAD_M / 2
 
 
 def _ots_partner(subject: str, poses: dict[str, Pose], room_m, forward, deep: frozenset = frozenset()) -> str | None:
@@ -1287,7 +1309,7 @@ def _panel_camera(panel: dict, suffix: str, poses: dict[str, Pose], room_m, room
     angle = (panel.get('drama_requirements') or {}).get('camera_angle')
     z = _ANGLE_Z[angle] * camera_z_scale_m(room_h) if angle in _ANGLE_Z else CAMERA_HEIGHT_M
     sill = entrance_floor_m(anchors) if suffix == 'View-From-Entrance' else 0.0  # the entrance is a level up
-    z += sill or raked_floor_m(anchors, x, y)  # elsewhere the lens stands on the raked rows under it
+    z += (floor := sill or raked_floor_m(anchors, x, y))  # elsewhere the lens stands on the raked rows under it
     pos, ots = (x, y, z), None
     framed_poses = [poses[a['name']] for a in panel.get('state', {}).get('actors', [])
                     if a.get('in_frame') and a.get('name') in poses]
@@ -1336,7 +1358,8 @@ def _panel_camera(panel: dict, suffix: str, poses: dict[str, Pose], room_m, room
     lift = _ANGLE_Z[angle] * camera_z_scale_m(room_h) - CAMERA_HEIGHT_M if angle in _ANGLE_Z else 0.0
     from_above = tight and (part_shot(panel) or poses[subject].posture == 'lying' and not poses[subject].carried_by)
     close_z = aim[2] + (0.6 if from_above else lift) if tight else z
-    named = _named_camera(panel, anchors, room_m, aim, (fdx, fdy), close_z) if anchors and not shoulder else None
+    named = _named_camera(panel, anchors, room_m, aim, (fdx, fdy), close_z, None if tight else floor) \
+        if anchors and not shoulder else None
     if named:
         # the story's camera: stand where camera_position says, aim at the subject, lens from the framing and distance
         width = scale_frame_m(scale, aspect) if tight else group_width
@@ -1700,8 +1723,9 @@ LANE_M = 1.8  # a car's centre off the street's middle, in the lane on its ancho
 
 
 def street_place(scene: dict | None, lookup) -> str | None:
-    """The outdoor place an area scene's vehicle stands or drives in (a crosscut's places are apart)."""
-    if environment_kind(scene) != 'area':
+    """The outdoor place an area scene's vehicle stands or drives in (a crosscut's places are apart); a single scene's
+    own street, for a car its text seats someone in (scene_vehicle)."""
+    if environment_kind(scene) not in ('area', 'single'):
         return None
     return next((p for p in scene_places(scene) if (lookup(f'{p}-View-Primary') or {}).get('type') == 'Outdoor'
                  and location_anchors(f'{p}-View-Primary', lookup)), None)
@@ -1712,8 +1736,10 @@ def car_spot(panel: dict, anchors: dict, side: str) -> tuple[float, float, float
     names, in the lane on that anchor's side, driving with the traffic its drive side keeps to (a left-hand drive
     car keeps right). A street runs along y (View-Primary looks down it)."""
     actors = (panel.get('state') or {}).get('actors') or []
-    spot = next((o for a in actors if a.get('vehicle_position') in vehicle_geometry.SEATS
-                 and (o := match_anchor((a.get('placement') or {}).get('anchor') or '', anchors, strict=True))), None)
+    by = lambda riders: next((o for a in actors if riders == (a.get('vehicle_position') in vehicle_geometry.SEATS)
+                              and (o := match_anchor((a.get('placement') or {}).get('anchor') or '', anchors,
+                                                     strict=True))), None)
+    spot = by(True) or by(False)  # else abreast of the people on foot it stops by (Sevens.07 S5P6: the driver placed nowhere)
     if not spot:
         return None
     w, d = anchors['room_m'][:2]
@@ -1724,9 +1750,14 @@ def car_spot(panel: dict, anchors: dict, side: str) -> tuple[float, float, float
 RIDER_FLOOR_M = 0.2  # a car seat over a chair's: the cabin floor ~0.35 m off the road, its cushion 0.3 m over that
 
 
-def scene_vehicle(scene: dict | None, lookup) -> str | None:
-    """The scene place that is a vehicle with interior views."""
-    return next((p for p in scene_places(scene) if lookup(f'{p}{vehicle_geometry.INTERIOR_SUFFIXES[0]}')), None)
+def scene_vehicle(scene: dict | None, lookup, panel: dict | None = None) -> str | None:
+    """The scene place that is a vehicle with interior views, else one a panel actor sits in by the text ('seated
+    behind the wheel of the cab': Sevens.07 S5P6 sat the driver on the kerb, the cab not among the scene's places)."""
+    said = [w.capitalize() for a in ((panel or {}).get('state') or {}).get('actors') or []
+            if _stated_posture(f"{a.get('pose') or ''} {a.get('position') or ''}") == 'seated'
+            for w in re.findall(r'\b(?:in|of|inside) (?:the|a|his|her|their) ([a-z]+)\b', (a.get('position') or '').lower())]
+    return next((p for p in (*scene_places(scene), *said) if lookup(f'{p}{vehicle_geometry.INTERIOR_SUFFIXES[0]}')),
+                None)
 
 
 def _looked_out(actor: dict, others: dict[str, Pose], anchors: dict) -> tuple[float, float] | None:
@@ -1795,7 +1826,7 @@ def riders(panel: dict, scene: dict | None, lookup, base: str, anchors: dict,
     carried entry), the car at car_spot, its seats where the cabin puts them. A rider is seen through the glass; a rear
     one turns to whom or what they look at out there (others: the street's people)."""
     others = others or {}
-    if not (car := scene_vehicle(scene, lookup)) or street_place(scene, lookup) != base \
+    if not (car := scene_vehicle(scene, lookup, panel)) or street_place(scene, lookup) != base \
             or not (found := vehicle_geometry.cabin(car, lookup)):
         return {}, ()
     body_key, side = found
@@ -1808,7 +1839,11 @@ def riders(panel: dict, scene: dict | None, lookup, base: str, anchors: dict,
     facing = 180.0 if h > 0 else 0.0
     seated = {}
     for a in (panel.get('state') or {}).get('actors') or []:
-        if (seat := a.get('vehicle_position')) in vehicle_geometry.SEATS and vehicle_geometry.has_seat(body, seat):
+        seat = a.get('vehicle_position')
+        if seat not in vehicle_geometry.SEATS and _stated_posture(f"{a.get('pose') or ''} {a.get('position') or ''}") \
+                == 'seated':  # 'seated behind the wheel of the cab' left 'none' sat on the kerb (Sevens.07 S5P6)
+            seat = vehicle_geometry.infer_seat(a.get('position'), side)
+        if seat in vehicle_geometry.SEATS and vehicle_geometry.has_seat(body, seat):
             sx, sy = vehicle_geometry.seat_xy(seat, body, side)
             rx, ry = x + sx * h, y + (sy - middle) * h
             seen = None if seat in BELTED_SEATS else _looked_out(a, others, anchors)  # prompts.CAR_SEATED
@@ -3460,6 +3495,22 @@ def sketch_width(b: RoomBlocking) -> float:
     return blocking.gate_width(b.aspect) if b.gate else blocking.sketch_width(b.aspect, b.camera.hfov, b.view_aspect)
 
 
+def _chairs(b: RoomBlocking) -> list[dict]:
+    """A chair under each drawn person seated off any seat (at a table whose chairs the plan keeps in its words, on a
+    street, Sevens.07 S5): a seated mannequin over nothing reads as a fault."""
+    def seatless(pose: Pose) -> bool:
+        item = match_anchor(pose.anchor or '', b.anchors) if pose.anchor else None
+        return pose.posture == 'seated' and pose.source != 'vehicle' and not pose.floor_m \
+            and not (item and classify_object(item) in _SITTABLE)
+    return [{'id': f"chair-{re.sub(r'[^a-z0-9]+', '-', name.lower())}", 'label': 'chair', 'category': 'chair',
+             'x': pose.x, 'y': pose.y, 'z': 0.0, 'width_x': _CHAIR_M / b.room_m[0], 'depth_y': _CHAIR_M / b.room_m[1],
+             'height_m': 0.9, 'facing_degrees_y': pose.facing_deg}
+            for name, pose in b.poses.items() if name not in b.hidden and seatless(pose)]
+
+
+_CHAIR_M = 0.45
+
+
 def sketch_spec(b: RoomBlocking, max_px: int = 1024) -> dict:
     """One-view sketch spec (render3d.shapes.room_scenes): the room's objects, this panel's camera and a mannequin per actor."""
     zones = {z.get('id'): z for z in b.anchors.get('zones', [])}
@@ -3467,7 +3518,7 @@ def sketch_spec(b: RoomBlocking, max_px: int = 1024) -> dict:
              'depth_y': 0,  # sized by its kind
              **({'x': spot['x'], 'y': spot['y'], 'facing_degrees_y': spot['yaw']} if spot
                 else {'x': zones[zone].get('x', 0.5), 'y': zones[zone].get('y', 0.5)})}
-            for name, zone, label, spot in b.carried]
+            for name, zone, label, spot in b.carried] + _chairs(b)
     spec = build_sketch_spec({**b.anchors, 'objects': [*b.anchors.get('objects', []), *lost]} if lost else b.anchors,
                              [], {}, outdoor=b.suffix in _OUTDOOR_VIEW_SUFFIXES)
     cam = b.camera
@@ -3687,9 +3738,13 @@ def _car_shot(panel: dict, scene: dict, lookup, aspect: str, cast: dict | None =
     - a seated person the block says not to draw is out of frame, out of `references`, and their ACTOR lines leave
       visual_start/visual_end: an older block drew the over-the-shoulder owner as a 'foreground shoulder' the lens
       never shows, and the render drew him and widened a CU to an MS to fit him (Billionaire-fresh S2P4);
-    - given the cast, a driver sits at a free wheel of a car that drives (vehicle_geometry.seat_driver);
+    - given the cast, a rider the panel stows as cargo sits in a free seat (vehicle_geometry.seated_riders) and a driver
+      sits at a free wheel of a car that drives (vehicle_geometry.seat_driver);
     - every occupant the block draws is in `references` (a driver at the frame edge too)."""
     if cast is not None:
+        if base := vehicle_geometry.vehicle_base(panel, scene, cast.get):
+            vehicle_geometry.seated_riders(panel.get('state', {}).get('actors', []), cast, ' '.join(
+                str((scene or {}).get(k) or '') for k in ('initial_disposition', 'scene_instructions')), base)
         vehicle_geometry.seat_driver(panel, scene, cast)
     if not (b := vehicle_geometry.panel_blocking(panel, scene, lookup, aspect)):
         for field in ('visual_start', 'visual_end'):  # no seat camera: Pass 2's header, its placeholder brackets out
@@ -3806,6 +3861,21 @@ def annotate(scenes: list[dict], lookup, aspect: str = '9:16', cast: dict | None
     return stats | {'camera_fixed': fixed}
 
 
+def _frame_focus(panel: dict) -> dict | None:
+    """The focus person is in frame whatever Pass 1A flagged, unless hidden: Sevens.07 S6P2 focused the Swordsman,
+    framed only the Netman, and the MS lens stood over the Swordsman's head; the episode failed (UNFRAMED_FOCUS).
+    The actor turned, if any."""
+    state = panel.get('state') or {}
+    focus = (panel.get('drama_requirements') or {}).get('focus_priority') or {}
+    primary = str((focus.get('primary_target') if isinstance(focus, dict) else focus) or '')
+    hidden = set(state.get('must_hide') or [])
+    actors = {a.get('name'): a for a in state.get('actors') or [] if a.get('name') not in hidden}
+    if (who := person_named(primary, actors)) and not actors[who].get('in_frame'):
+        actors[who]['in_frame'] = True
+        return actors[who]
+    return None
+
+
 def _annotate_pass(scenes: list[dict], lookup, aspect: str, cast: dict | None) -> dict:
     stats = {'panels': 0, 'placed': 0, 'in_frame': 0, 'camera_fixed': [], 'conflicts': []}
     for scene in scenes:
@@ -3826,9 +3896,12 @@ def _annotate_pass(scenes: list[dict], lookup, aspect: str, cast: dict | None) -
                     actor['in_frame'] = True
                 if actor.pop('into_shot', False):
                     actor['in_frame'] = False
+        authored = [_frame_focus(p) for p in panels]
         shots = [panel_blocking(p, scene, lookup, aspect) for p in panels]
-        for panel, b, nxt in zip(panels, shots, [*shots[1:], None]):
+        for panel, b, nxt, actor in zip(panels, shots, [*shots[1:], None], authored):
             if not b:
+                if actor:  # no blocking frames them: the story's flag stands
+                    actor['in_frame'] = False
                 _car_shot(panel, scene, lookup, aspect, cast)
                 continue
             state = panel['state']

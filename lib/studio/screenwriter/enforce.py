@@ -8,7 +8,7 @@ from lib.studio import ledger, panel_lint, room_blocking
 from lib.studio.blocking import below_frame_props
 from lib.studio.positions import prop_holder, ungrounded
 from lib.studio.vehicle_geometry import SEATS
-from lib.studio.screenwriter.cast import name_people, person, resolve, seen_from, thing, unit
+from lib.studio.screenwriter.cast import actor_name, name_people, person, resolve, seen_from, thing, unit
 
 logger = logging.getLogger(__name__)
 
@@ -97,16 +97,23 @@ def canonical_refs(p1a: dict | None, refs: dict, places: list[str] = ()) -> dict
                 actor['visual_ref'] = ''
             actor['visual_ref'] = resolve(actor.get('visual_ref') or actor.get('name', ''), refs) \
                 or actor.get('visual_ref', '')
-            actor['name'] = person(actor.get('name', ''), refs) or actor.get('name', '')
+            actor['name'] = actor_name(actor.get('name', ''), refs)
             if actor.get('gaze_target'):
                 actor['gaze_target'] = name_people(actor['gaze_target'], refs)
+        taken = set()  # two of one name are two people: the later ones numbered, or each overwrites the other's spot
+        for actor in panel.get('state', {}).get('actors', []):
+            name, i = actor['name'], 1
+            while actor['name'] in taken:
+                i += 1
+                actor['name'] = f'{name}-{i}'
+            taken.add(actor['name'])
         here = [(panel.get('state') or {}).get('place') or next(iter(places), '')]
         for prop in panel.get('state', {}).get('props', []):
             name = prop.get('name', '')
             prop['name'] = thing(name, refs) or seen_from(name, refs, here) or name
         for key in ('must_show', 'must_hide'):
             if key in panel.get('state', {}):
-                panel['state'][key] = [person(n, refs) or n for n in panel['state'][key]]
+                panel['state'][key] = [actor_name(n, refs) for n in panel['state'][key]]
     return p1a
 
 
@@ -186,7 +193,7 @@ def canonical_panel_refs(merged: dict, refs: dict) -> None:
 
 def _apply_placements(p1a: dict | None, p1b: dict | None, refs: dict) -> None:
     """Pass 1B placements onto Pass 1A actors, matched by name as canonical_refs wrote it."""
-    placements = {p.get('panel_index'): {person(pl.get('character') or '', refs) or pl.get('character'): pl
+    placements = {p.get('panel_index'): {actor_name(pl.get('character') or '', refs): pl
                                          for pl in p.get('placements') or []}
                   for p in (p1b or {}).get('panels', [])}
     for panel in (p1a or {}).get('panels', []):

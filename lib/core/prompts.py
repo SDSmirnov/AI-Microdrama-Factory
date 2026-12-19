@@ -456,7 +456,11 @@ INTENSITY_FIRST = (
     "actors in panels of their own, cut against the watching faces; a watching crowd is drawn, the people in the next "
     "seats extras named by a role word. A scene's panels go to its climax first, its "
     "every physical beat a panel of its own (the draw, the shot, the fall, the aim), however many panels the scene "
-    "has; when the scene is full, its talk before the climax is condensed instead.")
+    "has; when the scene is full, its talk before the climax is condensed instead. A show of several acts (bouts, "
+    "numbers, races) stages one act at a time: only its performers are on the floor, at most two fighters or a "
+    "fighter and his beast; the next wait off it, at the performers' gate or behind a barrier, the finished leave by "
+    "the gate or lie where they fell. A panel that cuts on to a later act sets state.time_cut: whoever the cut skips "
+    "past may be elsewhere, or gone, without a move.")
 
 REVEAL_REACTION = (
     "REVEAL AND REACTION (checked): a `revelation` panel whose primary_target is a thing, or a person someone "

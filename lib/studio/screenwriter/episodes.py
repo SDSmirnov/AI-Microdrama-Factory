@@ -260,9 +260,14 @@ def canonical_people(screenplay: dict | None, refs: dict) -> dict | None:
                     logger.warning(f"  ⚠️  Episode {ep.get('episode_id')} scene {scene.get('scene_local_id')}: "
                                    f"{item['character']} wore {item['visual_ref']} → {item['character']}")
                     item['visual_ref'] = item['character']
+            text = ' '.join(scene.get(k) or '' for k in ('initial_disposition', 'scene_instructions'))
             for key in ('entry_state', 'exit_state'):
-                if moved := vehicle_geometry.at_the_wheel(scene.get(key) or [], refs, ' '.join(
-                        scene.get(k) or '' for k in ('initial_disposition', 'scene_instructions'))):
+                where = scene.get('location') or ''
+                if seated := vehicle_geometry.seated_riders(scene.get(key) or [], refs, text, where) \
+                        + vehicle_geometry.kerb_riders(scene.get(key) or [], refs, text, where):
+                    logger.info(f"  🚗 Episode {ep.get('episode_id')} scene {scene.get('scene_local_id')} {key}: "
+                                f"{', '.join(seated)} reseated as the text says")
+                if moved := vehicle_geometry.at_the_wheel(scene.get(key) or [], refs, text):
                     logger.info(f"  🚗 Episode {ep.get('episode_id')} scene {scene.get('scene_local_id')} {key}: "
                                 f"{', '.join(moved)} at the wheel")
     return screenplay

@@ -434,6 +434,13 @@ def drives(info: dict | None) -> bool:
 _DRIVING = r"(?:[\s,]+[\w']+){0,2}?[\s,]+(?:drives|is driving|steers|takes the wheel|at the wheel|behind the wheel)\b"
 
 
+def said_of(name: str, text: str) -> int | None:
+    """Where the text names this person (any of their name's words over two letters), else None."""
+    parts = [p for p in name.split('-') if len(p) > 2]
+    m = parts and re.search(rf"\b(?:{'|'.join(map(re.escape, parts))})\b", text, re.I)
+    return m.start() if m else None
+
+
 def said_driving(name: str, text: str) -> bool:
     """The text puts this person at the wheel: 'Frelaine drives', 'Stanton, behind the wheel', 'Frelaine sits at the
     wheel'; not 'Frelaine watches the cab driving'."""
@@ -453,6 +460,71 @@ def at_the_wheel(state: list[dict], refs: dict, text: str = '') -> list[str]:
     for i in moved:
         i['vehicle_position'] = 'driver'
     return [i['character'] for i in moved]
+
+
+_STOWED = re.compile(r'\b(?:trunk|boot|cargo|load (?:space|bed)|hold|stowed|bound|tied)\b', re.I)
+
+
+_SIDE_SAID = re.compile(r'\b(?:(sidewalk|pavement|curb|kerb)|road|street|traffic)[- ]side\b', re.I)
+
+
+def _sides(info: dict) -> tuple[str, str]:
+    """(kerb, road) rear seats: a left-hand drive car keeps right, its kerb on its right."""
+    return ('rear-right', 'rear-left') if drive_side(info) == 'lhd' else ('rear-left', 'rear-right')
+
+
+def _car(refs: dict, location: str) -> dict | None:
+    return refs.get(f'{location}-Exterior') or refs.get(f'{location}{INTERIOR_SUFFIXES[0]}')
+
+
+def kerb_riders(state: list[dict], refs: dict, text: str, location: str) -> list[str]:
+    """A scene contract's rear rider the text sits on the kerb (sidewalk) or road side, on that side, whoever sat
+    there taking their seat (Sevens.07 S2: 'Frelaine sits in the rear seat, on the sidewalk side', rear-left: the cab
+    passed the cafe with him at the far window). The contract only: a panel's own text names its seat, and its seat
+    camera is set from it. The names reseated."""
+    if not (info := _car(refs, location)):
+        return []
+    kerb, road = _sides(info)
+    moved = []
+    for i in state:
+        who = i.get('character') or ''
+        said = [m for s in re.split(r'(?<=[.;])\s+', text) if (at := said_of(who, s)) is not None
+                for m in _SIDE_SAID.finditer(s, at)]  # the side said after the name: '…, Janet on the road side'
+        if said and i.get('vehicle_position') in (kerb, road) and i['vehicle_position'] != (
+                want := kerb if said[0][1] else road):
+            for other in state:
+                if other.get('vehicle_position') == want:
+                    other['vehicle_position'] = i['vehicle_position']
+            i['vehicle_position'] = want
+            moved.append(who)
+    return moved
+
+
+def seated_riders(state: list[dict], refs: dict, text: str = '', location: str = '') -> list[str]:
+    """A person a car scene's state puts in its 'cargo' or 'trunk' while the text stows no one there, in a free
+    passenger seat, the kerb side first (Sevens.07: the cab's two riders 'cargo' all the ride home, its sketches
+    blank). A scene contract's items or a panel's actors; the names reseated."""
+    if not (info := _car(refs, location)) or _STOWED.search(text):
+        return []
+    kerb, road = _sides(info)
+    taken, moved = {i.get('vehicle_position') for i in state}, []
+    for i in state:
+        who = i.get('character') or i.get('name') or ''
+        if i.get('vehicle_position') in ('cargo', 'trunk') and (refs.get(who) or {}).get('type', '').lower() == 'character':
+            if seat := next((s for s in (kerb, road, 'front-passenger', 'rear-center') if s not in taken), None):
+                i['vehicle_position'] = seat
+                taken.add(seat)
+                moved.append(who)
+    return moved
+    taken = {i.get('vehicle_position') for i in state}
+    for i in state:
+        who = i.get('character') or i.get('name') or ''
+        if i.get('vehicle_position') in ('cargo', 'trunk') and (refs.get(who) or {}).get('type', '').lower() == 'character':
+            if seat := next((s for s in (kerb, road, 'front-passenger', 'rear-center') if s not in taken), None):
+                i['vehicle_position'] = seat
+                taken.add(seat)
+                moved.append(who)
+    return moved
 
 
 def driver_ref(vehicle: str, cast: dict, riders: tuple = (), text: str = '') -> str:

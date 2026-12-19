@@ -38,11 +38,17 @@ A panel with no placed in-frame actor gets no blocking.
 
 ## Facing and eyeline
 
+- A thin thing flush with a side of the place (a facade, a wall panel) faces into it whatever its `facing_degrees_y` (`positions._flush_side`).
+- 'facing', 'toward', 'against', 'back to' read an anchor in words too, when every word (two at least) is in its id or label (`positions._said`).
+
 - Facing follows the gaze: a person, a prop's holder, else the anchor the `gaze_target` names (the thing one stands on means along it); a reflection or self-gaze faces the mirror. "back to X" / "away from X" (person or anchor) turns away and beats a gaze at X.
 - The eyeline names only the person the gaze resolved to; a gaze at a lens or landmark names nobody.
 - Prone / face down (`Pose.face_down`): "face down, the face not visible", no eyeline or PROFILE. Dead or unconscious with no `gaze_target`: looks at nobody.
 
 ## Panel camera
+
+- The focus person is in frame whatever Pass 1A flagged, unless in must_hide (`room_blocking._frame_focus`).
+- A camera named at an anchor stands on the floor under its own spot, not the station's raked rows; named at stands round an arena, on their first row straight back from the subject (`_named_camera`, `_front_row`).
 
 The screenplay writes no coordinates, lens or view.
 
@@ -129,6 +135,9 @@ Car blocking applies when the location ref ends in `-Interior-From-Entrance` / `
 - **Over a named shoulder** (`room_blocking._shoulder_of`): someone `camera_position` looks over the shoulder of is a deep over-the-shoulder partner at any distance (`_deep_partners`) and the spot `requested_view` picks the view from.
 - **Implied driver** (`vehicle_geometry.seat_driver`): a moving car with riders and a free wheel gets a driver: a rider the text says drives (`said_driving`) moves to the wheel; else a driving character of this car (`driver_ref`: their role names the car or a rider, or the scene names them; never another car's cabbie), else an extra `Driver`; unless parked, engine off or self-driving (`_PARKED`). A driver whose head is within `_DRIVER_EDGE` (a quarter frame) past the frame edge is drawn, cut by the frame, and every occupant the block draws is in `references` (`vehicle_geometry._placement`, `room_blocking._car_shot`).
 - A side shot of a sedan's rear seat steps forward past the C-pillar (`_side_camera_y`).
+- **Seated off a seat** (`room_blocking._chairs`): a drawn person seated with no chair, bench, sofa or bed under them (a table whose chairs the plan keeps in its words) gets a sketch chair; a rider never does.
+- **Riders by the text** (`room_blocking.scene_vehicle`, `riders`): a car a seated actor's text puts them in ('behind the wheel of the cab') is the scene's car even when not among its places, a single scene's street holds it, its seat from the text (`infer_seat`), its spot abreast of the people on foot when no rider is placed (`car_spot`).
+- **Cargo riders** (`vehicle_geometry.seated_riders`): a person a car scene or panel stows in 'cargo' or 'trunk' while the text stows no one sits in a free passenger seat, kerb side first (`episodes.canonical_people`, `room_blocking` car panels). A contract's rear rider its text sits on the sidewalk (kerb) or road side takes that seat (`vehicle_geometry.kerb_riders`, contracts only: a panel's text names its own seat).
 
 ## Lost and found
 

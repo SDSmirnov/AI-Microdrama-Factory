@@ -25,7 +25,7 @@
    - each state's `place`;
    - a holder of a focused prop is put in frame (`enforce.frame_focus_holders`);
    - whatever moves by itself is an actor (`prompts.AGENTS`): a prop whose own clause walks, crawls, advances, emerges or turns its optics is retried as an actor (`panel_lint.agent_prop_issues`); a vehicle, a place, a thing worn or moved by someone and a passive form stay props.
-   - The panels go to the source's most intense moments; a spectacle the text describes is shown with its performers as actors and the watchers beside the leads as extras (`prompts.INTENSITY_FIRST`, episode plan and Pass 1A).
+   - The panels go to the source's most intense moments; a spectacle the text describes is shown with its performers as actors and the watchers beside the leads as extras (`prompts.INTENSITY_FIRST`, episode plan and Pass 1A). A show of several acts stages one at a time: at most two fighters (or a fighter and his beast) on the floor, the next waiting off it at the gate or behind a barrier. A panel that cuts on to a later act sets `state.time_cut`; across it `ledger.panel_issues` owes no move.
 3. **Pass 1B, placement**: anchor + relation + posture per actor, never coordinates, and a `camera_position` that requests the view ([blocking.md](blocking.md)).
 4. **Pass 2, visual**: the frame description.
    - Room and outdoor panels with blocking are geometry-free: no header, frame side, depth, PROFILE, metres or mm. `panel_lint` flags geometry words.
@@ -104,6 +104,7 @@ A pass is retried once, keeping the better answer, on any of the checks below.
 
 - **Patch retry** (`enforce._retry`): when every issue names a panel, only the panels from the first of them on are asked again and merged by `panel_index`. Pass 1, the episode screenplay and a scene-wide issue rewrite the whole answer.
 - `visual_ref: "none"` is no ref (`enforce.canonical_refs`).
+- An actor keeps a group index (`Arena-Attendant-2`, `cast.actor_name`); two actors of one name in a panel are numbered (`enforce.canonical_refs`): people are keyed by name.
 
 - **Episode level**:
   - a `pov` episode without `pov_character`;

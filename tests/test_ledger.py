@@ -53,6 +53,12 @@ class PanelTests(unittest.TestCase):
         s['panels'][1]['state']['actors'][0]['motion_action'] = 'slides to the middle seat'
         self.assertEqual(ledger.check([s]), [])
 
+    def test_a_time_cut_owes_no_move(self):
+        """Sevens.07 S6: the Gladiatorials' acts follow each other; the next act's fighters stand on the sand."""
+        s = scene(1, panel(1, actor('Girl', seat='rear-right')), panel(2, actor('Girl', seat='rear-center')))
+        s['panels'][1]['state']['time_cut'] = True
+        self.assertEqual(ledger.check([s]), [])
+
     def test_frame_words_do_not_excuse_a_move(self):
         s = scene(1, panel(1, actor('Girl', seat='rear-right')),
                   panel(2, actor('Girl', seat='rear-center', motion='glances toward frame-left'), motion='range of emotions'))

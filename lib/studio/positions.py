@@ -220,7 +220,20 @@ def _footprint(obj: dict, room_m) -> tuple[float, float]:
     return max(0.0, float(obj.get('width_x') or 0)) * room_m[0], max(0.0, float(obj.get('depth_y') or 0)) * room_m[1]
 
 
+def _flush_side(obj: dict) -> tuple[float, float] | None:
+    """Into the place, for a thin thing flush with one of its sides (a facade, a wall panel): it can face nothing
+    else. Sevens.07's street planned its right facades at 180°, along the street; 'in front of' one slid along the
+    wall and three people stood in a line at the kerb of the buildings."""
+    x, y, wx, dy = (float(d if obj.get(k) is None else obj[k]) for k, d in
+                    (('x', .5), ('y', .5), ('width_x', 0), ('depth_y', 0)))
+    sides = (((1, 0), x - wx / 2 <= .01 and dy > wx), ((-1, 0), x + wx / 2 >= .99 and dy > wx),
+             ((0, 1), y - dy / 2 <= .01 and wx > dy), ((0, -1), y + dy / 2 >= .99 and wx > dy))
+    return next((v for v, flush in sides if flush), None)
+
+
 def _facing_vec(obj: dict, toward_centre: tuple[float, float], anchors: dict | None = None) -> tuple[float, float]:
+    if inward := _flush_side(obj):
+        return inward
     deg = flight_facing(obj, anchors) if anchors is not None else obj.get('facing_degrees_y')
     if isinstance(deg, (int, float)) and deg >= 0:
         rad = math.radians(deg)
@@ -264,9 +277,26 @@ def _stated_direction(actor: dict, placement: dict, anchors: dict, room_m) -> tu
 
 _WALKED = re.compile(r'\b(\d+(?:\.\d+)?)\s*m\s+(?:toward\s+\[(?P<to>[^\]]+)\]\s+from\s+\[(?P<at>[^\]]+)\]'
                      r'|from\s+\[(?P<at2>[^\]]+)\]\s+toward\s+\[(?P<to2>[^\]]+)\])', re.I)
-_FACING = re.compile(r'\bfacing\s+(?:the\s+)?\[([^\]]+)\]', re.I)
-_CHEST_TOWARD = re.compile(r'\btowards?\s+(?:the\s+)?\[([^\]]+)\]', re.I)
-_BACK_TO = re.compile(r'\b(?:against|away from|(?:his|her|their) back to)\s+(?:the\s+)?\[([^\]]+)\]', re.I)
+# '[right-facade-01-cafe]', or in words up to the clause's end: 'the cafe facade' (Sevens.07 S4 sat Janet with her
+# back to the street, the text's 'against the cafe facade, facing the passing sidewalk' unread)
+_NAMED = r'(?:the\s+)?(?:\[([^\]]+)\]|([a-z][a-z -]{2,40}?)(?=\s*(?:[,;.]|$)))'
+_FACING = re.compile(rf'\bfacing\s+{_NAMED}', re.I)
+_CHEST_TOWARD = re.compile(rf'\btowards?\s+{_NAMED}', re.I)
+_BACK_TO = re.compile(rf'\b(?:against|away from|(?:his|her|their) back to)\s+{_NAMED}', re.I)
+
+
+def _said(m: re.Match | None, anchors: dict) -> dict | None:
+    """The anchor a _NAMED match names: its [id], else the one whose id and label hold every word said, two at least
+    ('the table' is any table), fewest words first ('cafe facade': right-facade-01-cafe, not its gap)."""
+    if not m:
+        return None
+    if m[1]:
+        return match_anchor(m[1], anchors, strict=True)
+    words = _tokens(m[2])
+    held = [(len(_tokens(i.get('id', ''))), n, i)
+            for n, i in enumerate([*anchors.get('objects', []), *anchors.get('zones', [])])
+            if len(words) > 1 and words <= _tokens(i.get('id', '')) | _tokens(i.get('label', ''))]
+    return min(held, key=lambda h: h[:2])[2] if held else None
 
 
 def _walked(actor: dict, anchors: dict, room_m) -> tuple[float, float] | None:
@@ -286,11 +316,13 @@ def _faced(actor: dict, anchors: dict, room_m, at: dict | None = None) -> tuple[
     """The point of the anchor the position text has them facing ('facing [roadway]'), else the one their chest turns
     toward ('away from [facade], toward [far-side]'), else, at an anchor, the point beyond it away from the one their
     back is to ('seated at [f-janets-table] against [right-facade-01-cafe]', Sevens.07 S3P5), in metres."""
-    m = _FACING.search(actor.get('position') or '') or _CHEST_TOWARD.search(actor.get('chest_direction') or '')
-    if item := m and match_anchor(m[1], anchors, strict=True):
+    item = _said(_FACING.search(actor.get('position') or ''), anchors) \
+        or _said(_CHEST_TOWARD.search(actor.get('chest_direction') or ''), anchors)
+    if item:
         return float(item.get('x', 0.5)) * room_m[0], float(item.get('y', 0.5)) * room_m[1]
-    m = _BACK_TO.search(actor.get('position') or '') or _BACK_TO.search(actor.get('chest_direction') or '')
-    if not at or not (wall := m and match_anchor(m[1], anchors, strict=True)):
+    wall = _said(_BACK_TO.search(actor.get('position') or ''), anchors) \
+        or _said(_BACK_TO.search(actor.get('chest_direction') or ''), anchors)
+    if not at or not wall:
         return None
     bx, by = float(at.get('x', 0.5)) * room_m[0], float(at.get('y', 0.5)) * room_m[1]
     (wx, wy), (hx, hy) = ((float(wall.get('x', 0.5)) * room_m[0], float(wall.get('y', 0.5)) * room_m[1]),

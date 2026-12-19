@@ -14,6 +14,7 @@ from lib.core.utils import REQUESTED_DIR, atomic_write, ref_jsons, safe_name
 from lib.studio.archivist import load_bible
 from lib.studio.artist import export_image_prompt, load_character_refs
 from lib.studio.screenwriter import cast, previously
+from lib.studio.screenwriter.episodes import canonical_people
 from lib.studio.room_qa import places_without_anchors
 from lib.studio.screenwriter import analyze_scenes_master, merge_scenes, run_scenes_pipeline
 from lib.studio.screenwriter.episodes import _extract_episode_exit
@@ -155,7 +156,8 @@ def cmd_scenes(args):
         logger.error("❌ animation_episodes.json not found. Run 'screenplay' first.")
         sys.exit(1)
 
-    episodes_data = json.loads(episodes_path.read_text(encoding='utf-8'))
+    # a plan written before a contract rule (seats as the text says, Sevens.07) gets it here too
+    episodes_data = canonical_people(json.loads(episodes_path.read_text(encoding='utf-8')), project.character_info)
     episodes_list = episodes_data.get('episodes', [])
 
     scene_arg = args.scene if hasattr(args, 'scene') else 'all'

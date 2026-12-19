@@ -15,7 +15,11 @@ _SCENE_STATE = {
         "properties": {
             "character": {"type": "string", "description": "Base character name, as in the cast."},
             "place": {"type": "string", "description": "Named landmark id from LOCATION ANCHOR POINTS when one fits, else a short landmark phrase."},
-            "vehicle_position": {"type": "string", "enum": VEHICLE_POSITIONS},
+            "vehicle_position": {"type": "string", "enum": VEHICLE_POSITIONS,
+                                 "description": "The seat in a vehicle the character is in; 'none' anywhere else. "
+                                                "A rider sits in a seat; 'cargo' and 'trunk' only for someone the "
+                                                "text stows there. Left and right as one sits facing forward: "
+                                                "with traffic on the right, the sidewalk side is rear-right."},
             "visual_ref": {"type": "string", "description": "Wardrobe ref slug in effect."},
         },
         "required": ["character", "place", "vehicle_position", "visual_ref"],
@@ -183,6 +187,10 @@ PANEL_STATE_SCHEMA = {
     "place": {
       "type": "string",
       "description": "The place this panel is in: one of the scene's environment places, verbatim; the scene's location when it has one place."
+    },
+    "time_cut": {
+      "type": "boolean",
+      "description": "True when the cut into this panel skips time within the scene (the next act of a show, a later hour in the same place): people may stand elsewhere, or be gone, without a move. False for a continuous cut."
     },
     "storey": {
       "type": ["integer", "null"],

@@ -236,19 +236,21 @@ def panel_issues(panels: list[dict], scene: dict, lookup=None) -> list[Issue]:
     seen: dict[str, tuple[dict, Place]] = {}
     for cur in sorted(panels, key=lambda p: p.get('panel_index', 0)):
         after = places(cur, scene)
+        skipped = (cur.get('state') or {}).get('time_cut')  # the next act of a show: moved off screen, no move owed
         for name, now in after.items():
             if name not in seen:
                 continue
             prev, was = seen[name]
             why = _actor_text(prev, name) + _actor_text(cur, name)
-            if several and was.area != now.area:
-                if not _MOVE.search(why):
-                    issues.append(Issue(sid, cur.get('panel_index'), name,
-                                        f'goes from {was.area} to {now.area} with no move in motion_action'))
-            elif None not in (was.storey, now.storey) and was.storey != now.storey and not _MOVE.search(why):
+            if skipped or _MOVE.search(why):
+                pass
+            elif several and was.area != now.area:
+                issues.append(Issue(sid, cur.get('panel_index'), name,
+                                    f'goes from {was.area} to {now.area} with no move in motion_action'))
+            elif None not in (was.storey, now.storey) and was.storey != now.storey:
                 issues.append(Issue(sid, cur.get('panel_index'), name,
                                     f'goes from storey {was.storey} to {now.storey} with no move in motion_action'))
-            elif (move := _moved(was, now, anchors(now.area))) and not _MOVE.search(why):
+            elif move := _moved(was, now, anchors(now.area)):
                 issues.append(Issue(sid, cur.get('panel_index'), name, f'moves {move} with no move in motion_action'))
             if _changed_look(was, now) and not _WARDROBE.search(why):
                 issues.append(Issue(sid, cur.get('panel_index'), name,

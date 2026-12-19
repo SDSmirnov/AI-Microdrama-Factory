@@ -53,6 +53,14 @@ class CanonicalRefsTests(unittest.TestCase):
         self.assertEqual([a['name'] for a in p1a['panels'][0]['state']['actors']], ['Kennō', 'Bodyguard-1', 'Passer-by'])
         self.assertIsNone(canonical_refs(None, REFS))
 
+    def test_a_group_member_keeps_its_index_and_twins_are_numbered(self):
+        """Sevens.07 S6: 'Arena-Attendant-2' merged into 'Arena-Attendant'; one key, one spot, and a looping placer."""
+        refs = {'Bodyguard': {'type': 'Character'}}
+        p1a = canonical_refs(state(('Bodyguard', ''), ('Bodyguard-2', ''), ('Bodyguard', '')), refs)
+        self.assertEqual([a['name'] for a in p1a['panels'][0]['state']['actors']],
+                         ['Bodyguard', 'Bodyguard-2', 'Bodyguard-3'])
+        self.assertEqual(vrefs(p1a), ['Bodyguard'] * 3)
+
     def test_unknown_refs_are_issues_extras_are_not(self):
         p1a = canonical_refs(state(('Amitabha', 'Amitabha'), ('Passer-by', ''), ('Kennō', '')), REFS)
         issues = unknown_ref_issues(p1a, REFS)

@@ -285,6 +285,14 @@ def person(name: str, refs: dict) -> str | None:
     return unit(hit, refs[hit]) if hit and kind(refs[hit]) == 'person' else None
 
 
+def actor_name(name: str, refs: dict) -> str:
+    """An actor's name as the ledger and blocking key it: the person's base ref, but a group member keeps its index
+    ('Arena-Attendant-2' is the second attendant, drawn from the Arena-Attendant card: merged, the two were one
+    person in one spot, Sevens.07 S6), and an extra keeps its name."""
+    hit = person(name, refs)
+    return name if not hit or (re.search(r'-\d+$', name) and not re.search(r'-\d+$', hit)) else hit
+
+
 def thing(name: str, refs: dict) -> str | None:
     """The object ref `name` means, or None."""
     hit = resolve(name, refs)

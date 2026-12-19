@@ -511,3 +511,72 @@ class ArenaAndRugTests(unittest.TestCase):
         colours = palette(cast, shown)
         self.assertEqual(len({colours[n] for n in shown}), 3)
         self.assertEqual(colours['Stanton-Frelaine'], palette(cast)['Stanton-Frelaine'])  # the first keeps the scene's
+
+
+class SevensSeventhRunTests(unittest.TestCase):
+    """Sevens.07's last screenplay: facades facing along the street, plain-word anchors, cab riders as cargo."""
+
+    def test_a_facade_flush_with_a_side_faces_into_the_street(self):
+        from lib.studio.positions import _flush_side
+        self.assertEqual(_flush_side({'x': 1.0, 'y': 0.3, 'width_x': 0.01, 'depth_y': 0.2, 'facing_degrees_y': 180}),
+                         (-1, 0))
+        self.assertEqual(_flush_side({'x': 0.0, 'y': 0.3, 'width_x': 0.01, 'depth_y': 0.2}), (1, 0))
+        self.assertIsNone(_flush_side({'x': 0.5, 'y': 0.5, 'width_x': 0.1, 'depth_y': 0.1}))
+
+    def test_an_anchor_said_in_words_is_found(self):
+        from lib.studio.positions import _BACK_TO, _said
+        anchors = {'objects': [{'id': 'right-facade-01-cafe'}, {'id': 'right-facade-01b-cafe-gap'},
+                               {'id': 'janets-table'}, {'id': 'curb-table'}]}
+        said = lambda text: (_said(_BACK_TO.search(text), anchors) or {}).get('id')
+        self.assertEqual(said('seated at [janets-table] against the cafe facade, facing the sidewalk'),
+                         'right-facade-01-cafe')
+        self.assertIsNone(said('her back to the table'))  # one word: any table
+
+    def test_cab_riders_stowed_as_cargo_take_the_kerb_seats(self):
+        from lib.studio.vehicle_geometry import seated_riders
+        refs = {'Cab-Exterior': {'type': 'Vehicle'}, 'Stan': {'type': 'Character'}, 'Jan': {'type': 'Character'}}
+        state = [{'character': 'Stan', 'vehicle_position': 'cargo'}, {'character': 'Jan', 'vehicle_position': 'cargo'},
+                 {'character': 'Cab-Driver', 'vehicle_position': 'driver'}]
+        self.assertEqual(seated_riders(state, refs, 'They ride home.', 'Cab'), ['Stan', 'Jan'])
+        self.assertEqual([i['vehicle_position'] for i in state], ['rear-right', 'rear-left', 'driver'])
+        stowed = [{'character': 'Stan', 'vehicle_position': 'trunk'}]
+        self.assertEqual(seated_riders(stowed, refs, 'Stan is bound in the trunk.', 'Cab'), [])
+        self.assertEqual(seated_riders([{'character': 'Stan', 'vehicle_position': 'cargo'}], refs, '', 'Street'), [])
+
+
+class KerbSideTests(unittest.TestCase):
+    def test_a_rider_the_text_sits_on_the_sidewalk_side_sits_there(self):
+        """Sevens.07 S2: 'on the sidewalk side' with rear-left; the cab passed the cafe with him at the far window."""
+        from lib.studio.vehicle_geometry import kerb_riders as seated_riders
+        refs = {'Cab-Exterior': {'type': 'Vehicle'}}
+        state = [{'character': 'Stanton-Frelaine', 'vehicle_position': 'rear-left'},
+                 {'character': 'Cab-Driver', 'vehicle_position': 'driver'}]
+        text = 'Frelaine sits in the rear seat of the cab, on the sidewalk side. The Cab-Driver sits at the wheel.'
+        self.assertEqual(seated_riders(state, refs, text, 'Cab'), ['Stanton-Frelaine'])
+        self.assertEqual(state[0]['vehicle_position'], 'rear-right')
+        pair = [{'character': 'Stan', 'vehicle_position': 'rear-right'}, {'character': 'Janet', 'vehicle_position': 'rear-left'}]
+        seated_riders(pair, refs, 'Stan sits on the road side, Janet on the sidewalk side.', 'Cab')
+        self.assertEqual([i['vehicle_position'] for i in pair], ['rear-left', 'rear-right'])
+
+
+class ArenaCameraTests(unittest.TestCase):
+    def test_a_focus_flagged_out_of_frame_is_framed(self):
+        from lib.studio.room_blocking import _frame_focus
+        panel = {'drama_requirements': {'focus_priority': {'primary_target': 'Swordsman'}},
+                 'state': {'actors': [{'name': 'Swordsman', 'in_frame': False}, {'name': 'Netman', 'in_frame': True}]}}
+        _frame_focus(panel)
+        self.assertTrue(panel['state']['actors'][0]['in_frame'])
+        panel['state']['must_hide'] = ['Netman']
+        panel['drama_requirements']['focus_priority']['primary_target'] = 'Netman'
+        panel['state']['actors'][1]['in_frame'] = False
+        _frame_focus(panel)
+        self.assertFalse(panel['state']['actors'][1]['in_frame'])
+
+    def test_a_camera_at_ring_stands_stands_on_their_first_row(self):
+        from lib.studio.room_blocking import _front_row
+        from lib.studio.room_geometry import ring_share
+        ring = {'x': 0.5, 'y': 0.5, 'width_x': 0.9, 'depth_y': 0.9, 'inner_x': 0.6, 'inner_y': 0.6, 'tiers': 10}
+        x, y = _front_row(ring, (50.0, 50.0, 1.6), (-1.0, 0.0), (100, 100))
+        self.assertEqual(y, 50.0)
+        self.assertLess(ring_share(ring, x, y, (100, 100)), 0.2)  # the first rows, not the sand nor the top
+        self.assertGreater(x, 50 + 27)  # back from the subject, past the opening's edge (27 m)
