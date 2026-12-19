@@ -36,6 +36,9 @@ THIN = frozenset({'patch', 'batten', 'pipe', 'tray', 'panel', 'artwork', 'curb',
 WALKABLE = ('staircase', 'stairway', 'stair', 'step', 'landing', 'platform', 'stage', 'terrace',
             'ramp', 'dais', 'podium', 'porch', 'stoop', 'veranda',
             'sidewalk', 'pavement', 'footpath', 'walkway', 'promenade', 'kerb', 'curb')
+# a wire walked high over the floor (not its towers: 'high-wire tower'), from its stated z (`room_geometry.flight_base_m`)
+# walked on high up: 'High-wire overhead cable' (Sevens.07), never the 'high-wire tower' it hangs from
+_AERIAL = re.compile(r' (?:tightrope|slackline) | high ?wire (?:\w+ ){0,2}?(?:cable|line|rope|wire) | high ?wire $')
 _SLOPED = ('staircase', 'stairway', 'stair', 'step', 'ramp')
 # Walkable structures that classify to a real model instead of the generic box:
 # stairs stand mid-flight at half height, flat platforms and paving at their full height.
@@ -134,7 +137,9 @@ CATEGORY_RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
                'edge', 'curtain', 'drape', 'shower', 'enclosure')),
     # Animals and narrative crowd zones get silhouettes, not boxes.
     ('quadruped', ('dog', 'cat', 'horse', 'puppy', 'kitten', 'hound', 'pony', 'stallion', 'mare',
-                   'foal', 'cow', 'sheep', 'goat', 'pig', 'deer', 'lion', 'tiger', 'wolf', 'fox')),
+                   'foal', 'cow', 'sheep', 'goat', 'pig', 'deer', 'lion', 'tiger', 'wolf', 'fox', 'bull', 'ox',
+                   'rhino', 'rhinoceros', 'buffalo', 'bison', 'elephant', 'camel', 'donkey', 'mule', 'leopard',
+                   'panther', 'cheetah', 'hyena', 'boar')),
     ('crowd_cluster', ('crowd', 'audience', 'spectator', 'onlooker', 'congregation', 'throng',
                        'gathering')),
     # Flat structures people stand on (landing, stage, terrace): grounded slabs, never pushed off.
@@ -203,6 +208,12 @@ KEYWORD_DIMS_M: tuple[tuple[str, tuple[float | None, float | None, float | None]
     ('hound', (0.7, 0.35, 1.1)),
     ('cat', (0.3, 0.22, 0.55)),
     ('kitten', (0.2, 0.16, 0.35)),
+    ('lion', (1.1, 0.5, 2.0)),
+    ('tiger', (1.0, 0.5, 2.2)),
+    ('bull', (1.5, 0.8, 2.6)),
+    ('rhino', (1.7, 1.0, 3.6)),
+    ('rhinoceros', (1.7, 1.0, 3.6)),
+    ('elephant', (3.0, 1.6, 5.0)),
 )
 
 DEFAULT_HEIGHT_M: dict[str, float] = {
@@ -389,8 +400,10 @@ def is_facade(obj: dict) -> bool:
 
 
 def is_spot(obj: dict) -> bool:
+    """A standing place, never furniture: its last word a spot word, or a view's camera ('view-primary', which
+    Sevens.07's arena plan drew as a box in front of its own lens)."""
     words = re.findall(r'[a-z0-9]+', str(obj.get('id') or '').lower())
-    return bool(words) and words[-1] in SPOT_WORDS
+    return bool(words) and (words[-1] in SPOT_WORDS or words[0] == 'view' and len(words) > 1)
 
 
 # A cabin people stand in: a plain 'booth' stays restaurant seating, a 'phone booth' is no phone, a 'lift car' no car
@@ -555,10 +568,27 @@ def is_sloped(obj: dict) -> bool:
     return any(_match(text, k) for k in _SLOPED) if (text := _walkable_text(obj)) else False
 
 
+def animal_size_m(name: str) -> tuple[float, float, float] | None:
+    """(width, length, height) of an animal actor its name says ('Lion', 'Bull'): sketched four-legged, not as a
+    mannequin (Sevens.07 S5P6 drew the Lion standing up); None for anyone else. Its last word names it: a Dog-Walker
+    is a person."""
+    item = {'id': re.split(r'[-\s]+', name.strip())[-1]}
+    if classify_object(item) != 'quadruped':
+        return None
+    h, w, d = keyword_dims_m(item)
+    (fw, fd), fh = DEFAULT_FOOTPRINT_M['quadruped'], DEFAULT_HEIGHT_M['quadruped']
+    return w or fw, d or fd, h or fh
+
+
+def is_aerial(obj: dict) -> bool:
+    """A wire walked high up, whatever category the plan gave it (Sevens.07: its cable a 'pipe')."""
+    return any(map(_AERIAL.search, _texts(obj)))
+
+
 def walkable_floor_m(obj: dict, along: float = 0.5) -> float | None:
     """Height a person standing on this structure (stairs, landing, stage) stands at; None when it is not one.
     along: the share of a sloped flight climbed from its foot (mid-flight by default)."""
-    if classify_object(obj) not in WALKABLE_CATEGORIES and _walkable_text(obj) is None:
+    if classify_object(obj) not in WALKABLE_CATEGORIES and _walkable_text(obj) is None and not is_aerial(obj):
         return None
     h = obj.get('height_m')
     height = float(h) if isinstance(h, (int, float)) and h > 0 else 0.0

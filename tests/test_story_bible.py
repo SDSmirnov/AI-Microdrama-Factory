@@ -1552,6 +1552,15 @@ class CastReplyShapeTests(unittest.TestCase):
         self.assertEqual(parse_json('Here: [{"name": "a"}] done'), [{'name': 'a'}])
         self.assertEqual(parse_json('Here: {"a": [1]} done'), {'a': [1]})
 
+    def test_a_number_looped_past_the_digit_limit_is_bad_json_and_asked_again(self):
+        """Gemini looped one number to 53592 digits: json.loads raised ValueError, past the re-ask."""
+        from lib.llm.base import parse_json, reask_on_bad_json
+        looped = '{"objects": [{"x": ' + '5' * 5000 + '}]}'
+        with self.assertRaises(json.JSONDecodeError):
+            parse_json(looped)
+        replies = iter([looped, '{"objects": []}'])
+        self.assertEqual(reask_on_bad_json(lambda: parse_json(next(replies)), 'test'), {'objects': []})
+
 
 class LatinNameTests(unittest.TestCase):
     def test_romanizes_cyrillic_words_keeps_latin_ones(self):

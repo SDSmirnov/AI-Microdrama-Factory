@@ -2009,6 +2009,10 @@ def build_mannequin(occ, seat_z=0.45, proxy=False):
     mats = {'base': _make_material(f'm-{key}', rgb), 'dark': _make_material(f'm-{key}-dark', _shade(rgb, 0.45))}
     head = tuple(occ['head'])
     origin = (*occ['hip'], occ.get('floor_z', 0.0))
+    if size := occ.get('animal'):  # an animal actor: four-legged, its head (-y in the model) toward body_yaw
+        _quadruped({'id': key, 'size_m': size, 'center_m': (*origin[:2], origin[2] + size[2] / 2),
+                    'yaw_degrees': occ.get('body_yaw', 0.0) + 180}, mats)
+        return CREATED.pop(key, [])
     made = (_proxy_body if proxy else _articulated_body)(key, origin, occ.get('body_yaw', 0.0),
                                                          occ.get('posture', 'seated'), seat_z, head, mats)
     yaw, pitch = occ['yaw_pitch']

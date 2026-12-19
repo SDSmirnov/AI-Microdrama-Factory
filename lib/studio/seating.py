@@ -26,6 +26,16 @@ _LIMBS = r"hand|arm|foot|feet|leg|shoulder|knee|hip|elbow|wrist|cheek|ear|eye|fi
 # "on Martin's left", 'to his right', 'at her left side'; not 'his left hand'
 _SIDE = re.compile(rf"\b(?:on|to|at|by)\s+(?:the\s+)?(?:([\w-]+)['’]s|his|her|their)\s+(left|right)\b"
                    rf"(?![\s-]*(?:{_LIMBS})s?\b)", re.I)
+# 'on the right side of Stanton Frelaine' (Sevens.07 S5P4 put Janet on his left, P11's "on Stanton-Frelaine's right" not)
+_SIDE_OF = re.compile(r"\b(?:on|to|at)\s+the\s+(left|right)(?:[\s-]+(?:hand[\s-]+)?side)?\s+of\s+([\w-]+(?:\s+[\w-]+)?)", re.I)
+
+
+def _sides_said(text: str):
+    """(whom or None for 'his', 'left'/'right') for each side the text puts this person on."""
+    yield from ((m[1], m[2]) for m in _SIDE.finditer(text or ''))
+    yield from ((m[2], m[1]) for m in _SIDE_OF.finditer(text or ''))
+
+
 _BESIDE = re.compile(r"\b(?:beside|next to|alongside|against)\s+(?:the\s+)?([\w-]+)", re.I)
 # "his right arm extended across Daphne's back", 'her left hand on Martin's right shoulder'
 _AROUND = re.compile(r"\b(?:(?:his|her|their)\s+)?(left|right)\s+(?:arm|hand)\b[^.;:]{0,50}?\b(?:around|across|behind|over)"
@@ -103,16 +113,17 @@ def head_end(item: dict) -> Vec | None:
 
 
 def _names(word: str, names) -> str | None:
-    word = word.lower()
-    return next((n for n in names if word == n.lower() or word in re.split(r'[- ]+', n.lower())), None)
+    """The name a word, or two ('Stanton Frelaine', 'Martin and'), names."""
+    return next((n for w in dict.fromkeys((word.lower().replace(' ', '-'), word.lower().split()[0])) for n in names
+                 if w == n.lower() or w in re.split(r'[- ]+', n.lower())), None)
 
 
 def person_side(text: str, target: str | None, names) -> int:
     """-1/+1 when the text puts this person on the target's own left/right ('on Martin's left', 'to his right');
     0 when it says no side."""
-    for m in _SIDE.finditer(text or ''):
-        if m[1] is None or (who := _names(m[1], names)) and who == target:
-            return SIDES[m[2].lower()]
+    for whom, side in _sides_said(text):
+        if whom is None or (who := _names(whom, names)) and who == target:
+            return SIDES[side.lower()]
     return 0
 
 
@@ -123,11 +134,11 @@ def sides(actors: list[dict]) -> dict[tuple[str, str], int]:
     out = {}
     for a in actors:
         text = a.get('position') or ''
-        for m in _SIDE.finditer(text):
-            whom = _names(m[1], names) if m[1] else (a.get('placement') or {}).get('target') or None
+        for said, side in _sides_said(text):
+            whom = _names(said, names) if said else (a.get('placement') or {}).get('target') or None
             if whom and whom != a.get('name') and whom in names:
-                out[(a['name'], whom)] = SIDES[m[2].lower()]
-                out.setdefault((whom, a['name']), -SIDES[m[2].lower()])
+                out[(a['name'], whom)] = SIDES[side.lower()]
+                out.setdefault((whom, a['name']), -SIDES[side.lower()])
     return out
 
 

@@ -55,6 +55,7 @@ POSTURE_CLASSES = (
 RAKE_RISE_M = 0.5  # one row of a raked lecture theatre over the one in front
 THEATRE_RISE_M, CINEMA_RISE_M = 0.35, 0.2  # a theatre's and a cinema's rows, gentler for the sightline to a stage or screen
 RAKE_HEADROOM_M = 3.0  # ceiling over a raked hall's top row
+ROW_RISE_MAX_M = 0.7  # the steepest stand's row (room_plan._steep_rows)
 RAKED_SEATING = (f"RAKED SEATING: seats in rows that rise (a lecture theatre, an auditorium, a cinema, a stand) step "
                  f"up away from what they face, about {RAKE_RISE_M:g} m a row in a lecture theatre ({THEATRE_RISE_M:g} m in a "
                  f"theatre, {CINEMA_RISE_M:g} m in a cinema), aisles stepped with them. The entrance is usually at the top, "
@@ -63,7 +64,12 @@ RAKED_SEATING = (f"RAKED SEATING: seats in rows that rise (a lecture theatre, an
                  f"never a 3–4 m room. Stands all around an arena, circus ring, pit or pitch are one seating block "
                  f"over the whole floor they and the arena take, with tiers and tier_rise_m, facing_degrees_y -1 "
                  f"(they face inward), inner_x and inner_y the arena floor's share of the block, ring_shape oval when "
-                 f"round, aisles_deg the gangways' directions; never a platform under the arena.")
+                 f"round, aisles_deg the gangways' directions; never a platform under the arena. No row rises more "
+                 f"than {ROW_RISE_MAX_M:g} m. Nothing else stands in the rows: a booth, mast, floodlight or flagpole "
+                 f"stands in front of the first row, in a gap between blocks or behind the top row. A show floor (an "
+                 f"arena, a ring, a stage) has its performers' marks as zones: its centre, a mark toward each side's "
+                 f"stands and the performers' gate; an act overhead (a high wire, a trapeze) names its height and the "
+                 f"towers at its ends.")
 def article(noun: str) -> str:
     return 'an' if noun[:1].lower() in 'aeiou' else 'a'
 

@@ -18,6 +18,7 @@ from lib.studio.artist.view_catalog import ROOFTOP_EDGE_VIEWS, VIEW_ALIKE, WIDE_
 from lib.studio.ledger import area_of, environment_kind, location_anchors, scene_places, stairwell, terrain
 from lib.studio.room_geometry import hall_scale
 from lib.studio.room_models import is_facade, tiers
+from lib.studio.blocking import insert_prop, part_shot
 from lib.studio.blocking_sketch import block_text, panel_blocking
 from lib.studio.room_blocking import RoomBlocking, repoint_camera, subject, world_disposition
 from lib.studio.screenwriter import cast
@@ -682,6 +683,17 @@ def car_seated(p1a_result: dict | None) -> str:
     return CAR_SEATED if any(seated(p1a_result).values()) else ''
 
 
+def inserts_block(p1_scene: dict, p1a_result: dict | None) -> str:
+    """INSERTS for Pass 3: the close panels on hands, feet or a prop (blocking.part_shot, insert_prop), which ECU FRAME
+    LAW would otherwise write as a face (Sevens S2P6: Janet's hands on the lighter)."""
+    states = {p.get('panel_index'): p.get('state') or {} for p in (p1a_result or {}).get('panels', [])}
+    lines = [f"- P{p.get('panel_index')}: {what}" for p in p1_scene.get('panels', [])
+             if (what := (lambda q: part_shot(q) and f"a close shot of {part_shot(q).lower()}, no face"
+                          or (prop := insert_prop(q)) and f"an insert on {prop}, no face")(
+                 {**p, 'state': states.get(p.get('panel_index'), {})}))]
+    return "INSERTS — no face in these frames:\n" + '\n'.join(lines) if lines else ''
+
+
 def manner_block(p1a_result: dict | None, character_info: dict) -> str:
     """CHARACTER MANNER for Pass 3: the habits of the people the scene's states place, a variation's from its own ref
     (passes._resolve_effective_char_info fills them from the base). Pass 1A saw them for motion_action; Pass 3 writes
@@ -743,6 +755,8 @@ def _pass3_motion_audio(
 {terrain_block(scene_spec, character_info)}
 
 {car_seated(p1a_result)}
+
+{inserts_block(p1_scene, p1a_result)}
 
 {motion_dyn}
 

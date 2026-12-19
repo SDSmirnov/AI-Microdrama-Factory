@@ -267,7 +267,8 @@ def evaluate_view(
     threshold: int = critic.ROOM_QA_PASS_THRESHOLD,
 ) -> dict:
     """Run the vision judge on one image, with the view's truth refs attached."""
-    from lib.studio.artist import _load_entrance_anchor_points
+    from lib.studio.artist import _anchor_visibility_block, _load_entrance_anchor_points
+    from lib.studio.room_geometry import resolve_room_height_m
 
     desc = with_design(view_data, view_data.get('visual_desc', '')) + _long_space_rule(project, view_name, view_suffix)
     if view_suffix in (VFE_SUFFIX, OUTDOOR_TRUTH):
@@ -284,10 +285,13 @@ def evaluate_view(
             return critic.analyze_room_description(
                 llm, img.copy(), desc, view_data.get('room_vocabulary'), threshold, sketch_img=sketch_img, **style)
     if view_suffix == OUTDOOR_TRUTH:
-        desc = with_sun(project, view_name, desc, view_data.get('anchor_points'), view_suffix)
+        anchors = view_data.get('anchor_points')
+        desc = with_sun(project, view_name, desc, anchors, view_suffix)
+        frame = '' if rooftop(view_name) or not anchors else _anchor_visibility_block(  # the render's own block
+            anchors, view_suffix, camera_inset_m=0.0, room_height_m=resolve_room_height_m(anchors, desc)[0])
         with Image.open(image_path) as img:
             return critic.analyze_outdoor_description(llm, img.copy(), desc, threshold, rooftop=rooftop(view_name),
-                                                      **style)
+                                                      frame_block=frame, **style)
 
     truth_paths = truth_ref_paths(project.ref_dir, view_name, view_suffix)
     if not truth_paths:

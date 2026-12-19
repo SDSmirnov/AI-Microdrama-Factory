@@ -16,12 +16,12 @@ from PIL import Image, ImageDraw, ImageFont
 
 from lib.core.utils import atomic_write, safe_name
 from lib.studio.render3d.shapes import HEADROOM_M, custom_parts
-from lib.core.prompts import HALL_SCALE, RAKED_SEATING
+from lib.core.prompts import HALL_SCALE, RAKED_SEATING, ROW_RISE_MAX_M
 from lib.studio.room_geometry import (AISLE_STEP_M, CABIN, CABIN_FACE_M, CABIN_INSIDE_M, cabin_at, FRONT_CLEAR_M, FUNCTIONAL_LAYOUT, LEVEL_M, LEVEL_OPENING, LOW_M, SERVICE_COUNTER, STAFF_AISLE_M, STEP_REACH_M, door_sill_m, flight_facing, reaches, resolve_room_height_m, scale_issues,
                                      landmark_issues,
                                      raked_floor_m, ring_share, ringed, seats_in_rows, tier_of, underfoot_m, up_a_level)
 from lib.studio.room_models import (CATEGORY_HEX, DEFAULT_HEIGHT_M, FLOOR_STANDING, PARTITION, WALL_TOL_M, ZERO_FOOTPRINT, classify_object,
-                                   is_cabin, is_ring, is_sloped, is_spot, tiers, walkable_floor_m)
+                                   is_aerial, is_cabin, is_ring, is_sloped, is_spot, tiers, walkable_floor_m)
 
 logger = logging.getLogger(__name__)
 
@@ -501,16 +501,193 @@ def _slab_stands(anchors: dict) -> list[str]:
             and (share := _num(o.get('width_x')) * _num(o.get('depth_y'))) > HALL_DECK_SHARE]
 
 
+STAND_EDGE_M = 0.5  # a wall this far into a block's edge, and no further, fronts its rows (an arena's retaining wall)
+IN_ROWS = {'chair', 'bench', 'sofa', 'stairs', 'railing', 'fence', PARTITION}  # what rows are built of and with
+
+
+def _stand_issues(spec: dict, seated: dict, w: float, d: float) -> list[str]:
+    """Something standing on raked rows below the top row (a mast or a box up at their back is fine, an awning is
+    over them): the rows are sat in, never an obstacle (NOT_OBSTACLES
+    'rake'), so the clash check misses a booth or a mast planned into them, and the people seated there are pushed off
+    their row (Sevens.07's arena put an announcer booth and a floodlight tower inside its stands)."""
+    rings = {o.get('id'): o for o in seated.get('objects', []) if is_ring(o)}
+    blocks = [o for o in spec['objects'] if o.get('tiers') and o['category'] != 'rake']
+    issues = []
+    for o in spec['objects']:
+        if o['category'] in NOT_OBSTACLES | IN_ROWS or o.get('tiers') or o['size_m'][2] < LOW_M or _OVER.search(o['id']):
+            continue
+        x0, y0, x1, y1 = _footprint(o)
+        foot = o['center_m'][2] - o['size_m'][2] / 2
+        for b in blocks:
+            rows, rise = b['tiers']
+            if foot >= rows * rise:  # a roof or a booth over the top row
+                continue
+            if ring := rings.get(b['id']):  # its middle in the rows, reaching no further back than below the top row
+                shares = [ring_share(ring, x, y, (w, d)) for x, y in ((x0, y0), (x0, y1), (x1, y0), (x1, y1))]
+                if ring_share(ring, (x0 + x1) / 2, (y0 + y1) / 2, (w, d)) is None \
+                        or max(s or 0 for s in shares) >= (rows - 1) / rows:
+                    continue
+            else:
+                bx0, by0, bx1, by1 = _below_top(b, rows)
+                if min(x1, bx1) - max(x0, bx0) <= min(STAND_EDGE_M, 0.9 * (x1 - x0)) \
+                        or min(y1, by1) - max(y0, by0) <= min(STAND_EDGE_M, 0.9 * (y1 - y0)):  # its edge, or all of it
+                    continue
+            issues.append(f"{o['id']} stands inside the rows of {b['id']} (x {x0:.2f}–{x1:.2f} m, y {y0:.2f}–{y1:.2f} m):"
+                          f" rows are sat in; move it in front of the first row, into a gap between blocks, or behind "
+                          f"the top row")
+    return issues
+
+
+def _below_top(block: dict, rows: int) -> tuple[float, float, float, float]:
+    """A block's footprint less its top row, the strip at its back away from what it faces."""
+    x0, y0, x1, y1 = _footprint(block)
+    back = round((block.get('yaw_degrees') or 0) / 90) % 4  # 0: faces the entrance, its back at the far side
+    tread = ((y1 - y0) if back % 2 == 0 else (x1 - x0)) / rows
+    return (x0 + tread * (back == 1), y0 + tread * (back == 2), x1 - tread * (back == 3), y1 - tread * (back == 0))
+
+
+def _steep_rows(anchors: dict) -> list[str]:
+    """Rows rising more than a person can step: Sevens.07's arena built its stands as 1.8 m steps, 13 m high."""
+    return [f"{o.get('id')} rises {rise:g} m a row ({rows} rows, {rows * rise:g} m high): a row rises "
+            f"0.3–{ROW_RISE_MAX_M:g} m; set tier_rise_m, and dz of its custom_shape steps, to that"
+            for o in anchors.get('objects', []) if (rows := tiers(o)[0]) and (rise := tiers(o)[1]) > ROW_RISE_MAX_M]
+
+
+def _solid_stands(anchors: dict, vocabulary: list[dict] | None) -> list[str]:
+    """Stands described as rows of seats but planned with no tiers: Sevens.07's open-air arena drew each stand as a
+    12 m solid -facade, and its spectators had nothing to sit on. A block given tiers is seats (seats_in_rows)."""
+    said = {p['id']: p.get('description') or '' for p in vocabulary or [] if p.get('id')}
+    out = []
+    for o in seats_in_rows(anchors).get('objects', []):
+        text = f"{o.get('label') or ''}. {o.get('notes') or ''}. {said.get(o.get('id'), '')}"
+        if tiers(o)[0] or _OVER.search(o.get('id') or '') or not (m := _SEAT_ROWS.search(text)):
+            continue
+        rows = tiers({'category': 'bench', 'notes': m[0]})[0]
+        out.append(f"{o.get('id')} is described as {rows} rows of seats but planned as a solid block: give it tiers "
+                   f"{rows} and tier_rise_m (0.3–{ROW_RISE_MAX_M:g}), facing_degrees_y toward what it watches (stands "
+                   f"all around an arena: one block, facing_degrees_y -1, inner_x and inner_y the arena floor)")
+    return out
+
+
+_RISE_SAID = re.compile(r'\btier_rise_m\W{0,3}(\d+(?:\.\d+)?)|\brising (\d+(?:\.\d+)?) ?m (?:a|per|each) (?:row|tier)\b')
+_OVER = re.compile(r'awning|canopy|roof', re.I)  # over the rows, never them
+# 'twelve tiered rows of weathered brown wooden benches'; not 'two rows of flip panels' on a scoreboard by a grandstand
+_SEAT_ROWS = re.compile(r'\b(?:\d+|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty)'
+                        r'(?:\s+[\w-]+){0,2}?\s+(?:tiers|rows)\b[^.;]{0,60}?\b(?:seats?|benches|bleachers|seating)\b',
+                        re.I)
+
+
+WIRE_WIDE_M = 1.0  # a wire's footprint across its run: wider both ways, it was planned corner to corner
+
+
+ROW_TREAD_MIN_M = 0.7  # a bench and the knees of the row behind
+
+
+def _shallow_rows(anchors: dict) -> list[str]:
+    """Rows too shallow to sit in: Sevens.07 put ten rows round a 40 x 60 m sand in a 50 x 65 m block, 0.25 m each."""
+    out = []
+    for o in ringed(seats_in_rows(anchors)).get('objects', []):
+        rows = tiers(o)[0]
+        w, d = _num(o.get('width_x')) * anchors['room_m'][0], _num(o.get('depth_y')) * anchors['room_m'][1]
+        if not rows:
+            continue
+        if is_ring(o):
+            depth = min(w * (1 - o['inner_x']), d * (1 - o['inner_y'])) / 2
+        else:
+            deg = o.get('facing_degrees_y')
+            depth = (w if isinstance(deg, (int, float)) and round(deg / 90) % 2 else d)
+        if depth / rows < ROW_TREAD_MIN_M:
+            out.append(f"{o.get('id')} fits {rows} rows in {depth:.1f} m ({depth / rows:.2f} m a row): a row is at least "
+                       f"{ROW_TREAD_MIN_M:g} m deep; widen the block round its arena floor or give it fewer tiers")
+    return out
+
+
+def _wire_issues(anchors: dict) -> list[str]:
+    """A high wire planned diagonally: its box spans both ways, the sketch draws it down the middle, away from its
+    towers, and the people walked along it stand in mid-air (Sevens.07: towers at opposite corners of the sand)."""
+    w, d = anchors['room_m'][:2]
+    room_h = _num(anchors.get('room_height_m'))
+    low = [f"{o['id']} hangs {_num(o.get('z')) * room_h:.1f} m up: a high wire runs between its towers' tops; set its z "
+           f"to that height as a share of room_height_m" for o in anchors.get('objects', [])
+           if is_aerial(o) and room_h and _num(o.get('z')) * room_h < WIRE_LOW_M]
+    return low + [f"{o['id']} runs corner to corner ({fw:.0f} x {fd:.0f} m): a wire runs straight along x or y; put the "
+            f"towers at its two ends on one line (the same x, or the same y) and give it width_x or depth_y 0"
+            for o in anchors.get('objects', []) if is_aerial(o)
+            and min(fw := _num(o.get('width_x')) * w, fd := _num(o.get('depth_y')) * d) > WIRE_WIDE_M]
+
+
+def stand_checks(anchors: dict, vocabulary: list[dict] | None) -> list[str]:
+    """The checks of rows of seats an outdoor plan gets too: rows planned, none steeper than a step, nothing in them."""
+    from lib.studio.room_sketch import build_sketch_spec  # room_sketch imports this module's neighbours
+    w, d = anchors['room_m'][:2]
+    seated = ringed(seats_in_rows(anchors))
+    return (_solid_stands(anchors, vocabulary) + _steep_rows(anchors) + _shallow_rows(anchors) + _wire_issues(anchors)
+            + _stand_issues(build_sketch_spec(anchors, [], {}), seated, w, d))
+
+
 def rows_described(anchors: dict, vocabulary: list[dict] | None) -> dict:
     """Each seating block's rows and rise (`tiers`), read from its vocabulary description too: Shekley's Kino planned
     'four rows of cinema seats' with no tiers and came out flat."""
     said = {p['id']: p.get('description') or '' for p in vocabulary or [] if p.get('id')}
 
     def counted(o: dict) -> dict:
-        rows, rise = tiers({**o, 'description': f"{o.get('description') or ''} {said.get(o.get('id'), '')}"})
-        return {**o, 'tiers': rows, 'tier_rise_m': rise} if rows else o
+        text = f"{o.get('description') or ''} {said.get(o.get('id'), '')}"
+        # a stand its anchors called a generic block, 'ten concrete tiers with benches' (Sevens.07's arena)
+        seats = {} if tiers(o)[0] or _OVER.search(o.get('id') or '') or not _SEAT_ROWS.search(text) else {
+            'category': 'bench'}
+        if stated := _RISE_SAID.search(text):
+            seats['tier_rise_m'] = float(stated[1] or stated[2])
+        rows, rise = tiers({**o, **seats, 'description': text})
+        if not rows:
+            return o
+        w, d = (anchors.get('room_m') or (0, 0))[:2]
+        inner = {k: min(0.95, float(m[1]) / (span * _num(o.get(size)))) for k, span, size in (
+            ('inner_x', w, 'width_x'), ('inner_y', d, 'depth_y'))
+            if o.get(k) is None and span and _num(o.get(size)) and (m := re.search(rf'\b{k}\W{{0,3}}(\d+(?:\.\d+)?) ?m\b', text))}
+        return {**o, 'tiers': rows, 'tier_rise_m': seats.get('tier_rise_m', rise), **inner}
 
     return {**anchors, 'objects': [counted(o) for o in anchors.get('objects', [])]}
+
+
+# '18 m tall', '2.5 m wide x 3 m tall', '14 m steel lattice tower': the height a description states
+_HEIGHT_SAID = re.compile(r'\b(\d+(?:\.\d+)?) ?m (?:tall|high)\b|\b(\d+(?:\.\d+)?) ?m (?:[\w-]+ ){0,3}?'
+                          r'(?:tower|mast|pole|pylon|pillar|column|wall|fence)\b', re.I)
+
+
+def heights_described(anchors: dict, vocabulary: list[dict] | None) -> dict:
+    """Each object's height_m its vocabulary description states, where the anchors left it out: Sevens.07's arena
+    anchors gave no object a height, and an 18 m floodlight mast is drawn as a default box."""
+    said = {p['id']: p.get('description') or '' for p in vocabulary or [] if p.get('id')}
+
+    def sized(o: dict) -> dict:
+        if _num(o.get('height_m')) > 0 or not (m := _HEIGHT_SAID.search(said.get(o.get('id'), ''))):
+            return o
+        return {**o, 'height_m': float(m[1] or m[2])}
+
+    return {**anchors, 'objects': [sized(o) for o in anchors.get('objects', [])]}
+
+
+_ABOVE = re.compile(r'\b(\d+(?:\.\d+)?) ?m (?:above|over|up)\b', re.I)
+WIRE_LOW_M = 2.0  # a high wire this low has been planned on the ground
+
+
+def described(anchors: dict, vocabulary: list[dict] | None) -> dict:
+    """An outdoor plan as its vocabulary states it where a weak anchor reading drifted (Sevens.07's arena): rows,
+    rises and openings (rows_described), heights (heights_described), a wire's stated height over the ground, z in
+    metres back to a share of the height, and
+    no room-wide entry (the place, its ground) drawn as one object over all of it."""
+    anchors = heights_described(rows_described(anchors, vocabulary), vocabulary)
+    said = {p['id']: p.get('description') or '' for p in vocabulary or [] if p.get('id')}
+    room_h = _num(anchors.get('room_height_m'))
+    up = {o['id']: float(m[1]) / room_h for o in anchors.get('objects', []) if room_h and is_aerial(o)
+          and (m := _ABOVE.search(said.get(o['id'], '')))}  # 'a steel cable 14 m above the sand'
+    anchors = {**anchors, 'objects': [{**o, 'z': up[o['id']]} if o.get('id') in up else o
+                                      for o in anchors.get('objects', [])]}
+    wide = {p['id'] for p in vocabulary or [] if p.get('kind') == 'room-wide'}
+    metres = room_h > 1 and any(_num(o.get('z')) > 1 for o in anchors.get('objects', []))
+    return {**anchors, 'objects': [
+        {**o, 'z': _num(o.get('z')) / room_h} if metres else o
+        for o in anchors.get('objects', []) if o.get('id') not in wide or o.get('tiers')]}
 
 
 def _aisle_seats(anchors: dict) -> list[str]:
@@ -579,6 +756,8 @@ def validate_plan(anchors: dict, spec: dict, vocabulary: list[dict] | None = Non
     category = {o['id']: o['category'] for o in spec['objects']}
     issues += _aisle_seats(anchors)
     issues += _slab_stands(anchors)
+    issues += _stand_issues(spec, seated, w, d)
+    issues += _steep_rows(anchors) + _shallow_rows(anchors) + _wire_issues(anchors)
 
     def sizeless(o: dict) -> bool:
         w_, d_, h_ = _num(o.get('width_x')), _num(o.get('depth_y')), _num(o.get('height_m'))
@@ -874,8 +1053,9 @@ def _plan_outdoor(project, llm, name: str, info: dict, attempts: int):
     extra, best = '', None
     for attempt in range(1, attempts + 1):
         anchors = _generate_outdoor_anchors(info, llm, extra=extra)
-        issues = ([] if rooftop(name) else _unplaced(anchors, info.get('room_vocabulary'))
-                  + landmark_issues(anchors)) if anchors else ['no layout returned']
+        anchors = anchors and described(anchors, info.get('room_vocabulary'))
+        issues = ([] if rooftop(name) else _unplaced(anchors, info.get('room_vocabulary')) + landmark_issues(anchors)
+                  + stand_checks(anchors, info.get('room_vocabulary'))) if anchors else ['no layout returned']
         logger.info(f"  📐 {base} (outdoor): plan attempt {attempt} — {len(issues)} issue(s)")
         if anchors and (best is None or len(issues) < len(best[1])):
             best = (anchors, issues)

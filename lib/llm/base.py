@@ -79,7 +79,7 @@ def parse_json(text: str, schema: dict | None = None) -> dict:
     def _try_parse(s: str):
         try:
             return json.loads(s)
-        except json.JSONDecodeError:
+        except ValueError:  # bad JSON, or a looped number past int's digit limit (a 53592-digit 'x' from Gemini)
             return None
 
     def _extract_brackets(s: str):

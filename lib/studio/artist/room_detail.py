@@ -401,6 +401,7 @@ def _build_street_vocabulary_prompt(base: str, text: str, primary_desc: str, bib
         "## RULES\n"
         "- length_m: how far the place runs from its near end to its far end; keep the description's figure.\n"
         f"- {STREET_FRONTAGE}\n"
+        f"- {RAKED_SEATING}\n"
         f"- {LANDMARKS}\n"
         "- Every other landmark, fixture and thing the story uses is an object entry with its side and height_m: "
         "a lamppost, a newsstand, a traffic light, a terrace's railing and tables. A door is told in its facade's "

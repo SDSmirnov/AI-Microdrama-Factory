@@ -394,6 +394,12 @@ class SharedShotTests(unittest.TestCase):
         self.assertEqual(plan_lint.fragment_issues({'episodes': [{'episode_id': 5, 'scenes': [scene([seed])]}]},
                                                    source), [])
 
+    def test_a_sentence_split_in_two_by_the_seed_is_whole(self):  # Sevens.07 S4.3 P10
+        source = '“I got the idea I’d like to commit a murder, so I signed for ECB.”'
+        seed = 'Janet: “I got the idea I’d like to commit a murder. So I signed for ECB.”'
+        self.assertEqual(plan_lint.fragment_issues({'episodes': [{'episode_id': 4, 'scenes': [scene([seed])]}]},
+                                                   source), [])
+
     def test_time_passing_inside_a_scene_is_a_cut(self):  # S5.1 P7: afternoon talk, then supper at dusk
         block = 'P1 [dialogue | MS | Cafe]:\nACTION: talk.\nP2 [narrative | MS | Cafe]:\nACTION: Time has passed: the sun is low.'
         play = {'episodes': [{'episode_id': 5, 'scenes': [{'scene_local_id': 1, 'scene_instructions': block}]}]}

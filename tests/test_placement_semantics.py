@@ -750,6 +750,14 @@ class UngroundedPlacementTests(unittest.TestCase):
         t = (table['x'] * 20, table['y'] * 40)
         self.assertLess((s[0] - t[0]) * (z[0] - t[0]) + (s[1] - t[1]) * (z[1] - t[1]), 0)  # the table between them
 
+    def test_two_actors_of_one_name_never_loop_the_fallback(self):
+        """Sevens.07 S5: two 'Arena-Attendant's with stale anchors spun the screenplay at 100% CPU for an hour."""
+        import threading
+        twin = actor('Arena-Attendant', 'gone-anchor', position='standing at [janets-table]')
+        done = threading.Event()
+        threading.Thread(target=lambda: (resolve(panel(twin, dict(twin)), CAFE), done.set()), daemon=True).start()
+        self.assertTrue(done.wait(5))
+
     def test_an_anchor_the_place_lacks_falls_back_to_the_text(self):
         poses = resolve(panel(actor('Zhanet', 'bentwood-chairs', relation='on', posture='seated',
                                     position='seated at [janets-table] under the canopy')), CAFE)

@@ -99,6 +99,7 @@ from lib.studio.room_models import (
     FLOOR_STANDING,
     WALKABLE_CATEGORIES,
     WALL_TOL_M,
+    animal_size_m,
     classify_object,
     is_sloped,
     srgb_hex_to_linear,
@@ -210,7 +211,12 @@ class RoomBlocking:
                      self.doors, self.gate))
 
     def colors(self) -> dict[str, str]:
-        return {name: color for name, (color, _) in palette(self.cast or self.poses).items()}
+        return {name: color for name, (color, _) in palette(self.cast or self.poses, drawn(self)).items()}
+
+
+def drawn(b) -> list[str]:
+    """Who the sketch draws: the posed, less the hidden."""
+    return [n for n in b.poses if n not in b.hidden]
 
 
 DUTCH_DEG = 10.0
@@ -659,8 +665,10 @@ def _fit_wide(camera: Camera, framed: list[Pose], room_m, aspect: tuple[int, int
         return camera
     hfov = min(_WIDE_FIT_MAX, max(hfov, hi - lo + 2 * _WIDE_MARGIN_DEG))
     a = math.radians(axis + (lo + hi) / 2)
-    tz = sum(h[2] for h in heads) / len(heads)
     reach = math.dist(pos[:2], camera.target[:2])
+    # their heads' mean elevation at the target's reach: their height at 10 m looked 51° up past duelists on a wire
+    # 15–35 m off (Sevens.07 S5P10)
+    tz = pos[2] + sum((h[2] - pos[2]) / max(0.1, math.dist(pos[:2], h[:2])) for h in heads) / len(heads) * reach
     return Camera(pos, (pos[0] + math.sin(a) * reach, pos[1] + math.cos(a) * reach, tz if near > _LONG_WIDE_M
                         else camera.target[2]), *frame_fovs(hfov, aspect, 'h'))
 
@@ -3407,7 +3415,8 @@ def _mannequin(name: str, pose: Pose, poses: dict[str, Pose], room_m, color=(0.5
             'head': [sx, sy, pose.head_z],
             'yaw_pitch': [yaw, 90.0 if up else max(-_NECK_PITCH, min(_NECK_PITCH, head_pitch(name, poses, room_m)))
                           if name in poses else 0.0],
-            'body_yaw': _model_yaw(pose.axis_deg), 'posture': pose.posture, 'seat_z': 0.45, 'floor_z': pose.floor_m}
+            'body_yaw': _model_yaw(pose.axis_deg), 'posture': pose.posture, 'seat_z': 0.45, 'floor_z': pose.floor_m,
+            **({'animal': list(size)} if (size := animal_size_m(name)) else {})}
 
 
 _EXTRA_GREY = (0.55, 0.55, 0.55)
@@ -3470,7 +3479,7 @@ def sketch_spec(b: RoomBlocking, max_px: int = 1024) -> dict:
     k = sketch_width(b)
     hfov = cam.hfov if k == 1 else math.degrees(2 * math.atan(math.tan(math.radians(cam.hfov) / 2) * k))
     band = {'frame_width_px': max(1, round(w * scale))} if k > 1 and not b.gate else {}  # unwidened: same cache keys
-    colors = palette(b.cast or b.poses)
+    colors = palette(b.cast or b.poses, drawn(b))
     mannequins = [_mannequin(name, pose, b.poses, b.room_m, srgb_hex_to_linear(colors[name][1]))
                   for name, pose in b.poses.items() if name not in b.hidden] + _extras(b)
     view = {'name': f'{b.location}-panel', 'suffix': b.suffix, 'position_m': list(cam.position),
@@ -3683,6 +3692,9 @@ def _car_shot(panel: dict, scene: dict, lookup, aspect: str, cast: dict | None =
     if cast is not None:
         vehicle_geometry.seat_driver(panel, scene, cast)
     if not (b := vehicle_geometry.panel_blocking(panel, scene, lookup, aspect)):
+        for field in ('visual_start', 'visual_end'):  # no seat camera: Pass 2's header, its placeholder brackets out
+            if (lines := (panel.get(field) or '').splitlines()) and _HEADER_LINE.search(lines[0]):
+                panel[field] = '\n'.join([re.sub(r'[\[\]]', '', lines[0]), *lines[1:]])
         return
     b = with_street(b, panel, scene, lookup)
     refs = panel.get('location_references') or ([b.view] if b.street else [])

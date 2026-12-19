@@ -37,14 +37,20 @@ _DISTINCT = [c for c in MANNEQUIN_COLORS if c[0] in ('red', 'blue', 'yellow', 'm
 _REST = [c for c in MANNEQUIN_COLORS if c not in _DISTINCT]
 
 
-def palette(names) -> dict[str, tuple[str, str]]:
+def palette(names, shown=()) -> dict[str, tuple[str, str]]:
     """Name → (colour, hex) hashed from the name; one set of names (a scene's cast) gives every panel the same colours,
-    in a room and in a car alike."""
+    in a room and in a car alike. A cast past the 8 colours repeats them: of the people `shown` in one frame, a later
+    one sharing a colour takes one the frame has free (Sevens.07 S5P11: Frelaine, the Woman-Spectator, both blue)."""
     out = {}
     for name in sorted(names):
         start = zlib.crc32(name.encode()) % len(_DISTINCT)
         probe = _DISTINCT[start:] + _DISTINCT[:start] + _REST
         out[name] = next((c for c in probe if c not in out.values()), probe[0])
+    taken = []
+    for name in sorted(n for n in shown if n in out):
+        if out[name] in taken:
+            out[name] = next((c for c in MANNEQUIN_COLORS if c not in taken), out[name])
+        taken.append(out[name])
     return out
 
 
@@ -232,7 +238,9 @@ def vehicle_base(panel: dict, scene: dict | None = None, lookup=None) -> str | N
         for suffix in INTERIOR_SUFFIXES:
             if name and name.endswith(suffix):
                 return name[: -len(suffix)]
-    if not panel.get('location_references') and location and lookup and lookup(f'{location}{INTERIOR_SUFFIXES[0]}'):
+    # its own Exterior is Pass 2's camera outside the window: still a panel in the car (Sevens.07 S2P8 had no sketch)
+    if location and lookup and lookup(f'{location}{INTERIOR_SUFFIXES[0]}') \
+            and all(r == f'{location}-Exterior' for r in panel.get('location_references') or ()):
         return location
     return None
 
@@ -418,7 +426,8 @@ IMPLIED_DRIVER = 'Driver'  # an extra at the wheel when no character's role is d
 def drives(info: dict | None) -> bool:
     """A base character whose role is driving (a cabbie, a chauffeur)."""
     return bool(info) and info.get('type') == 'Character' and not info.get('character_ref') and bool(
-        _DRIVER_ROLE.search(f"{info.get('logline_subject_info') or ''} {info.get('role') or ''}"))
+        _DRIVER_ROLE.search(f"{info.get('name') or ''} {info.get('logline_subject_info') or ''} {info.get('role') or ''}"
+                            .replace('-', ' ')))
 
 
 # the person, up to two words ('sits', 'is'), then the driving: never someone watching a car that drives
@@ -594,6 +603,9 @@ def held_prop(panel: dict, occ: list[Occupant], subject: str | None) -> str | No
     from lib.studio.positions import prop_holder
     state = panel.get('state') or {}
     names = {a.get('name'): a.get('visual_ref') or a.get('name') for a in state.get('actors') or []}
+    if any(_norm(n) not in (_norm(holder), '') and _norm(n) == _norm(str(focus.get('primary_target') or ''))
+           for v in names.items() for n in v):  # the shot is on someone else, the Waiter outside (Sevens.07 S2P5)
+        return None
     target = str(focus.get('secondary_target') or '').lower()
     return next((p['name'] for p in state.get('props') or [] if p.get('name') and p['name'].lower() in target
                  and names.get(prop_holder(state, p['name'])) == holder), None)

@@ -1345,9 +1345,13 @@ def analyze_outdoor_description(
     style_img: Image.Image | None = None,
     complex_name: str = '',
     rooftop: bool = False,
+    frame_block: str = '',
 ) -> dict:
     """QA View-Primary against its description: the other station views are built from it. A complex
-    member is also judged against its style anchor's look (style_img). A rooftop's is an aerial of the whole roof."""
+    member is also judged against its style anchor's look (style_img). A rooftop's is an aerial of the whole roof.
+    frame_block: the anchors as this camera frames them (anchor_prompt._anchor_visibility_block), the render's own:
+    what it puts outside the frame or behind the lens is never asked for (Sevens.07's arena: press box and side masts
+    behind the stands, out of frame, failed the view as 'missing')."""
     style_check, style_block = _style_anchor(style_img, 'location', complex_name)
     camera = ("""a high oblique aerial of a ROOFTOP: the camera stands back from and above the roof's REAR
 edge and looks down about 45° across the roof toward AHEAD (the primary direction); the whole roof deck with all
@@ -1365,7 +1369,9 @@ The image is the BASE-TRUTH reference "View-Primary" of an empty outdoor locatio
 
 ## DESCRIPTION
 {visual_desc}
-
+{f'''
+## WHAT THIS CAMERA FRAMES (the 3D layout the image was drawn from)
+{frame_block}''' if frame_block else ''}
 ## METHOD
 1. Find the AHEAD section of the description (or the primary direction): what must fill the
    view straight ahead and in the distance.
@@ -1374,12 +1380,14 @@ The image is the BASE-TRUTH reference "View-Primary" of an empty outdoor locatio
    receding. A side swapped left/right is a high-severity geometry issue.
 3. {behind}
 4. List buildings, openings, landmarks and street furniture in the image; each must be described.
-   An unrequested landmark or a missing named one is an architecture issue.
+   An unrequested landmark or a missing named one is an architecture issue.{'''
+   A thing WHAT THIS CAMERA FRAMES lists outside the frustum or behind the camera is not in this
+   image: its absence is no issue, whatever the description says; drawn in frame, it is one.''' if frame_block else ''}
 5. Check materials, era, weather, time of day and light against the description.
    The location is empty: no people, no text, no captions, no panels.{'' if rooftop else f'''
 6. LANDMARKS: people and things are placed by them. Along each built or planted side, and at the
    far end, a distinct landmark at least {LANDMARK_HEIGHT_M:g} m tall must show about every {LANDMARK_GAP_M:g} m of depth.
-   A side that is one uniform facade or hedge for longer, a described landmark too small or too
+   A side that is one uniform facade or hedge for longer{', counting only the stretch in frame,' if frame_block else ''}, a described landmark too small or too
    alike its neighbours to tell apart, or left and right sides that look the same (a turned view
    could not be told from its mirror) is a high-severity architecture issue.'''}
 

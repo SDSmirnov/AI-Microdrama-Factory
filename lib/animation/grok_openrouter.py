@@ -184,7 +184,7 @@ class GrokOpenRouterAnimator(BaseAnimator):
         bites: list[RefBite] = []
         if self.project is not None:
             bites = assemble_refs(panel, scene, panels_dir, self.project,
-                                  max_refs=max_refs)
+                                  max_refs=max_refs, aspect=self.aspect_ratio)
         # Prefer the assembler's first-frame bite when it exists.
         has_assembler_frame = bool(bites and bites[0].role == 'first_frame')
         if not has_assembler_frame:
@@ -320,7 +320,7 @@ class GrokOpenRouterAnimator(BaseAnimator):
         bites: list[RefBite] = []
         if self.project is not None:
             bites = assemble_refs(master_panel, scene, panels_dir, self.project,
-                                  max_refs=max_refs)
+                                  max_refs=max_refs, aspect=self.aspect_ratio)
         if not bites or bites[0].role != 'first_frame':
             bites = [RefBite(tag="<IMAGE_0>", png=start_path,
                              role="first_frame", name=start_path.stem,
@@ -358,7 +358,7 @@ class GrokOpenRouterAnimator(BaseAnimator):
         path.write_text(
             "# GROK OPENROUTER DRY (master shot)\n\n"
             f"scene {scene_id}  |  duration={payload['duration']}s  |  "
-            f"references: {len(payload['input_references'])}\n\n"
+            f"references: {len(payload.get('input_references') or payload.get('frame_images') or ())}\n\n"
             f"## REFS\n" + "\n".join(
                 f"- {b.tag} ({b.role}) {b.name} -> {b.png}"
                 for b in prep['bites'])
@@ -537,7 +537,7 @@ class GrokOpenRouterAnimator(BaseAnimator):
         body = (
             f"# GROK OPENROUTER DRY\n\n"
             f"scene {scene_id} panel {panel_index}  |  duration={payload['duration']}s\n"
-            f"references: {len(payload['input_references'])}  |  "
+            f"references: {len(payload.get('input_references') or payload.get('frame_images') or ())}  |  "
             f"last_frame: {'YES' if prep['last_frame'] else 'no'}\n\n"
             f"## REFS\n" + "\n".join(
                 f"- {b.tag} ({b.role}) {b.name} -> {b.png}" for b in prep['bites'])
@@ -651,12 +651,11 @@ class GrokOpenRouterAnimator(BaseAnimator):
                     continue
                 if qa_failed(Path(panels_dir) / f"{scene_id:03d}_{panel_id:02d}_static.png", force):
                     continue
-                prep = self._prepare(scene, panel, Path(panels_dir))
-                if prep is None:
-                    continue
                 out_path = out_dir / f"clip_{scene_id:02d}_{panel_id:03d}.mp4"
                 if out_path.exists() and out_path.stat().st_size > 0:
                     logger.info(f"SKIPPED {out_path.name}")
+                    continue
+                if (prep := self._prepare(scene, panel, Path(panels_dir))) is None:
                     continue
                 tasks.append((scene_id, panel_id, prep, out_path))
 

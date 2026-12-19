@@ -12,7 +12,7 @@ from dataclasses import dataclass
 
 from lib.studio.ledger import _room_m, area_of, location_anchors, panel_place, terrain  # noqa: F401  (re-exported)
 from lib.studio.room_models import (DEFAULT_CATEGORY, DEFAULT_HEIGHT_M, FLOOR_STANDING, classify_object, is_backless, is_sloped,
-                                     is_spot, row_count, tiers, walkable_floor_m)
+                                     is_aerial, is_spot, row_count, tiers, walkable_floor_m)
 from lib.studio.blocking import SCREEN_DEVICE
 from lib.studio.room_geometry import flight_facing, on_level, underfoot_m, up_a_level
 from lib.studio import seating
@@ -39,6 +39,7 @@ _BODY_CLEAR_M = 0.3  # a body's half depth: its spot keeps this far from a solid
 _ALONG_M = 3.0       # looking at what one stands on: the point this far ahead along one's facing
 _SEAT_TURN_DEG = 60.0  # beyond it a seated person would sit sideways; the eyeline turns the rest
 _SEAT_M = 0.6  # one seat of a bench, sofa or row of chairs: 'the left seat' is the end seat's centre
+_SEAT_GAP_M = 0.25  # a chair pulled in: its sitter's centre this far off the table edge
 _SEAT_INSET_M = 0.2  # a body sharing a seat sits this far inside its edge
 _HEAD_INSET_M = 0.3  # a head lying on a bed or sofa: this far in from its head end (the body runs back from it)
 _SIDE_M = 0.6  # 'on Martin's left': one seat's width from him
@@ -196,13 +197,18 @@ def _named_seat(actor: dict, placement: dict, anchors: dict) -> dict:
     item = match_anchor(placement.get('anchor', ''), anchors)
     if item and classify_object(item) in _SITTABLE and not any(item is z for z in anchors.get('zones', [])):
         return placement
-    text = actor.get('position') or ''
+    text, prev = actor.get('position') or '', 0
     for m in re.finditer(r'\[([^\]]+)\]', text):
         seat = match_anchor(m[1], anchors, strict=True)
-        if seat and seat is not item and classify_object(seat) in _SITTABLE \
+        # 'on the [area-rug] … away from the [couch]' named the couch as a landmark, not his bed (Sevens.07 S7P20)
+        away, prev = _AWAY_FROM.search(text, prev, m.start()), m.end()
+        if seat and seat is not item and classify_object(seat) in _SITTABLE and not away \
                 and not any(seat is z for z in anchors.get('zones', [])) and _relation(text, m.start()) in ('on', 'at', 'in'):
             return {**placement, 'anchor': seat['id'], 'relation': 'on'}
     return placement
+
+
+_AWAY_FROM = re.compile(r'\b(?:from|toward|towards|beyond|past|across|between|near|beside|behind)\b', re.I)
 
 
 def _unit(vx: float, vy: float) -> tuple[float, float]:
@@ -248,23 +254,27 @@ def _stated_direction(actor: dict, placement: dict, anchors: dict, room_m) -> tu
     if placement.get('relation') not in ('in-front-of', 'behind') or not target:
         return None
     text = actor.get('position') or ''
-    pattern = rf'\btoward\s+\[([^\]]+)\]\s+from\s+(?:{re.escape(target)}|him|her|them)\b'
-    m = re.search(pattern, text, re.I)
+    who = rf'(?:{re.escape(target)}|him|her|them)\b'
+    m = re.search(rf'\btoward\s+\[([^\]]+)\]\s+from\s+{who}', text, re.I) \
+        or re.search(rf'\bfrom\s+{who}\s+toward\s+\[([^\]]+)\]', text, re.I)  # '20m from High-Wire-Duelist toward […]'
     if not m or not (item := match_anchor(m[1], anchors, strict=True)):
         return None
     return float(item.get('x', 0.5)) * room_m[0], float(item.get('y', 0.5)) * room_m[1]
 
 
-_WALKED = re.compile(r'\b(\d+(?:\.\d+)?)\s*m\s+toward\s+\[([^\]]+)\]\s+from\s+\[([^\]]+)\]', re.I)
+_WALKED = re.compile(r'\b(\d+(?:\.\d+)?)\s*m\s+(?:toward\s+\[(?P<to>[^\]]+)\]\s+from\s+\[(?P<at>[^\]]+)\]'
+                     r'|from\s+\[(?P<at2>[^\]]+)\]\s+toward\s+\[(?P<to2>[^\]]+)\])', re.I)
 _FACING = re.compile(r'\bfacing\s+(?:the\s+)?\[([^\]]+)\]', re.I)
 _CHEST_TOWARD = re.compile(r'\btowards?\s+(?:the\s+)?\[([^\]]+)\]', re.I)
+_BACK_TO = re.compile(r'\b(?:against|away from|(?:his|her|their) back to)\s+(?:the\s+)?\[([^\]]+)\]', re.I)
 
 
 def _walked(actor: dict, anchors: dict, room_m) -> tuple[float, float] | None:
-    """'1m toward [janets-table] from [right-lamppost-near-cafe]': that point, in metres; None unsaid."""
+    """'1m toward [janets-table] from [right-lamppost-near-cafe]' ('10m from [near-tower] toward [far-tower]'): that
+    point, in metres; None unsaid."""
     if not (m := _WALKED.search(actor.get('position') or '')):
         return None
-    ends = [match_anchor(m[i], anchors, strict=True) for i in (2, 3)]
+    ends = [match_anchor(m[k] or m[f'{k}2'], anchors, strict=True) for k in ('to', 'at')]
     if not all(ends):
         return None
     (ax, ay), (bx, by) = ((float(o.get('x', 0.5)) * room_m[0], float(o.get('y', 0.5)) * room_m[1]) for o in ends)
@@ -272,12 +282,21 @@ def _walked(actor: dict, anchors: dict, room_m) -> tuple[float, float] | None:
     return bx + u[0] * float(m[1]), by + u[1] * float(m[1])
 
 
-def _faced(actor: dict, anchors: dict, room_m) -> tuple[float, float] | None:
+def _faced(actor: dict, anchors: dict, room_m, at: dict | None = None) -> tuple[float, float] | None:
     """The point of the anchor the position text has them facing ('facing [roadway]'), else the one their chest turns
-    toward ('away from [facade], toward [far-side]'), in metres."""
+    toward ('away from [facade], toward [far-side]'), else, at an anchor, the point beyond it away from the one their
+    back is to ('seated at [f-janets-table] against [right-facade-01-cafe]', Sevens.07 S3P5), in metres."""
     m = _FACING.search(actor.get('position') or '') or _CHEST_TOWARD.search(actor.get('chest_direction') or '')
-    item = m and match_anchor(m[1], anchors, strict=True)
-    return (float(item.get('x', 0.5)) * room_m[0], float(item.get('y', 0.5)) * room_m[1]) if item else None
+    if item := m and match_anchor(m[1], anchors, strict=True):
+        return float(item.get('x', 0.5)) * room_m[0], float(item.get('y', 0.5)) * room_m[1]
+    m = _BACK_TO.search(actor.get('position') or '') or _BACK_TO.search(actor.get('chest_direction') or '')
+    if not at or not (wall := m and match_anchor(m[1], anchors, strict=True)):
+        return None
+    bx, by = float(at.get('x', 0.5)) * room_m[0], float(at.get('y', 0.5)) * room_m[1]
+    (wx, wy), (hx, hy) = ((float(wall.get('x', 0.5)) * room_m[0], float(wall.get('y', 0.5)) * room_m[1]),
+                          (h / 2 for h in _footprint(wall, room_m)))
+    nx, ny = min(wx + hx, max(wx - hx, bx)), min(wy + hy, max(wy - hy, by))  # the wall's nearest point: its normal
+    return 2 * bx - nx, 2 * by - ny
 
 
 def _own_words(actor: dict, names: list[str]) -> str:
@@ -356,7 +375,13 @@ def _place(p: dict, anchors: dict, room_m, placed: dict[str, _Spot]) -> _Spot | 
                 point = (2 * at - point[0], point[1]) if k == 0 else (point[0], 2 * at - point[1])  # (Sevens S7P6)
             point = tuple(min(c + max(0.0, half - _SEAT_INSET_M), max(c - max(0.0, half - _SEAT_INSET_M), v))
                           for v, c, half in zip(point, (bx, by), (fw / 2, fd / 2)))
-            return _Spot(*point, target.anchor, face, True, target.floor_m)  # turned to them, as on a bed
+            return _Spot(*point, target.anchor, face, True, target.floor_m, seat=target.seat)  # turned to them, as on a bed
+        on = match_anchor(target.anchor, anchors, strict=True) if target.anchor else None
+        fw, fd = _footprint(on, room_m) if on else (0.0, 0.0)
+        if on and is_aerial(on) and abs(point[0] - float(on.get('x', 0.5)) * w) <= fw / 2 + _BODY_CLEAR_M \
+                and abs(point[1] - float(on.get('y', 0.5)) * d) <= fd / 2:  # along the same wire, not under it
+            return _Spot(float(on.get('x', 0.5)) * w, point[1], on['id'], face, True, target.floor_m) if fd >= fw \
+                else _Spot(point[0], float(on.get('y', 0.5)) * d, on['id'], face, True, target.floor_m)
         return _Spot(*point, None, face, False, target.floor_m)
     item = match_anchor(p.get('anchor', ''), anchors)
     if not item:
@@ -373,26 +398,33 @@ def _place(p: dict, anchors: dict, room_m, placed: dict[str, _Spot]) -> _Spot | 
         return _Spot(min(base[0] + hx, max(base[0] - hx, x)), min(base[1] + hy, max(base[1] - hy, y)), item['id'],
                      to_centre, False)
     if (faces := p.get('faces')) and p.get('posture') == 'seated' and classify_object(item) in _WORKTOPS \
-            and relation in ('at', 'beside'):  # facing [roadway] at a table: on its far side, the table before them
+            and relation in ('at', 'on', 'beside'):  # facing [roadway] at a table: on its far side, the table before them
         k = 0 if abs(faces[0] - base[0]) * fd >= abs(faces[1] - base[1]) * fw else 1
         sign = -1 if (faces[k] - base[k]) > 0 else 1
-        reach = (fw, fd)[k] / 2 + (distance or 0.5)
+        half = (fw, fd)[k] / 2
         walls = [s for s in solids(anchors, room_m) if s[0] != item['id']]
 
-        def walled(sg: int) -> bool:
+        def walled(sg: int, reach: float) -> bool:
             c = base[k] + sg * reach
             return any(abs(c - (s[1], s[2])[k]) < (s[3], s[4])[k] and abs(base[1 - k] - (s[2], s[1])[k]) < (s[4], s[3])[k]
                        for s in walls)
 
-        # no room on the far side (the Shekley terrace's tables ran into the cafe facade): the near side, never a wall
-        sign = -sign if walled(sign) and not walled(-sign) else sign
+        # a chair pulled in against a wall (Sevens.07: Janet's back to the cafe facade, 0.46 m behind the table); no
+        # room even so (the Shekley terrace's tables ran into the cafe facade): the near side, never a wall
+        reach = next((half + g for g in dict.fromkeys((distance or 0.5, _SEAT_GAP_M)) if not walled(sign, half + g)),
+                     None)
+        if reach is None:
+            reach = half + (distance or 0.5)
+            sign = -sign if not walled(-sign, reach) else sign
         point = list(base)
         point[k] += sign * reach
-        return _Spot(*point, item['id'], _unit(base[0] - point[0], base[1] - point[1]), False)
+        return _Spot(*point, item['id'], _unit(base[0] - point[0], base[1] - point[1]), True)
     if relation == 'on' and walkable_floor_m(item) is not None:  # height: _underfoot
         front = _facing_vec(item, to_centre, anchors)  # a flight's foot is its front
-        if not is_sloped(item):
-            return _Spot(*base, item['id'], front, True)
+        if not is_sloped(item):  # where the text walks them on it ('10m from [near-tower] along a wire'), else mid
+            x, y = p.get('walked') or base
+            return _Spot(min(base[0] + fw / 2, max(base[0] - fw / 2, x)), min(base[1] + fd / 2, max(base[1] - fd / 2, y)),
+                         item['id'], front, True)
         run = abs(front[0]) * fw + abs(front[1]) * fd
         back = run / 2 - (min(distance, run) if distance else run / 2)
         face = (-front[0], -front[1]) if p.get('climbs') else front
@@ -508,7 +540,9 @@ def solid_parts(anchors: dict, room_m, level: str = 'station', glass: bool = Tru
         floor_solid = category != 'parasol' and (  # a parasol or awning: its canopy is overhead, sat under
             category in FLOOR_STANDING - {'door'} or obj.get('placement') == 'floor'
             and category not in ('door', 'window', 'patch', 'curb', 'sidewalk', 'pool', 'skip'))
-        if not ((built or floor_solid) and walkable_floor_m(obj) is None and not tiers(obj)[0] and fw > 0.1 and fd > 0.1):
+        # a wire is walked up on it; its posts stand in the way below
+        if not ((built or floor_solid) and (walkable_floor_m(obj) is None or is_aerial(obj)) and not tiers(obj)[0]
+                and fw > 0.1 and fd > 0.1):
             continue
         oid = obj.get('id')
         if oid in shaped:
@@ -560,9 +594,12 @@ def _settle(points: dict[str, list], anchors: dict, room_m, seated_on: dict[str,
     """Keep people inside the bounds, out of the solids of their level, and apart (a later name gives way)."""
     w, d = room_m
     blocks = {lv: solids(anchors, room_m, lv) for lv in ('station', 'ground')}
+    # a raked block's rows are its floor: a wall or mast the plan stands in it pushed Janet, sat beside Frelaine, two
+    # rows up (Sevens.07 S5P1)
+    raked = {n for n, s in seated_on.items() if (item := match_anchor(s or '', anchors, strict=True)) and tiers(item)[0]}
     for name, pt in points.items():
         clear = 0.0 if name in seated_on else _BODY_CLEAR_M  # a seat, not the spot, places a seated body
-        for oid, ox, oy, hx, hy, _ in blocks[(levels or {}).get(name, 'station')]:
+        for oid, ox, oy, hx, hy, _ in () if name in raked else blocks[(levels or {}).get(name, 'station')]:
             if oid == seated_on.get(name) or abs(pt[0] - ox) >= hx + clear or abs(pt[1] - oy) >= hy + clear:
                 continue
             gaps = [(hx - (pt[0] - ox), (1, 0)), (hx + (pt[0] - ox), (-1, 0)), (hy - (pt[1] - oy), (0, 1)), (hy + (pt[1] - oy), (0, -1))]
@@ -579,9 +616,13 @@ def _settle(points: dict[str, list], anchors: dict, room_m, seated_on: dict[str,
             pa, pb = points[a], points[b]
             dist = math.hypot(pb[0] - pa[0], pb[1] - pa[1])
             if dist < _PERSONAL_M:
-                ux, uy = _unit(pb[0] - pa[0], pb[1] - pa[1]) if dist > 1e-6 else (1.0, 0.0)
-                pb[0] = min(w - _MARGIN_M, max(_MARGIN_M, pb[0] + ux * (_PERSONAL_M - dist)))
-                pb[1] = min(d - _MARGIN_M, max(_MARGIN_M, pb[1] + uy * (_PERSONAL_M - dist)))
+                u = _unit(pb[0] - pa[0], pb[1] - pa[1]) if dist > 1e-6 else (1.0, 0.0)
+                # away from them, else sideways when a bound stops it (Sevens.07 S4P1: the Waiter 'behind' Janet at
+                # the cafe facade was pushed into the bound and stayed on her)
+                spots = [(min(w - _MARGIN_M, max(_MARGIN_M, pa[0] + vx * _PERSONAL_M)),
+                          min(d - _MARGIN_M, max(_MARGIN_M, pa[1] + vy * _PERSONAL_M)))
+                         for vx, vy in (u, (-u[1], u[0]), (u[1], -u[0]))]
+                pb[0], pb[1] = max(spots, key=lambda s: math.hypot(s[0] - pa[0], s[1] - pa[1]) >= _PERSONAL_M - 1e-6)
 
 
 def names_person(name: str, text: str) -> bool:
@@ -746,8 +787,10 @@ def _grounded(stated: list[tuple], anchors: dict, names: list[str]) -> list[tupl
     Sidewalk-Cafe S8P4: Stenton in front of Zhanet, Zhanet in front of Stenton; her text seats her at [janets-table]."""
     stated = list(stated)
     while loose := set(ungrounded({a['name']: p for a, p, _ in stated}, anchors)):
-        hits = [(i, *hit) for i, (a, _, _) in enumerate(stated)
-                if a['name'] in loose and (hit := _text_anchor(a, anchors, names))]
+        # each placement is set from its text once: two actors of one name ('Arena-Attendant' twice, Sevens.07 S5)
+        # share one plan, so setting the first left the name loose and looped forever
+        hits = [(i, *hit) for i, (a, _, source) in enumerate(stated)
+                if a['name'] in loose and source != 'text' and (hit := _text_anchor(a, anchors, names))]
         if not hits:
             break
         i, p, _ = min(hits, key=lambda h: not h[2])
@@ -793,7 +836,7 @@ def resolve(panel: dict, anchors: dict) -> dict[str, Pose]:
         lies = seating.lies_toward(f"{position}; {a.get('pose') or ''}")
         lain = match_anchor(lies[0], anchors, strict=True) if lies else None
         p = {**p, 'toward': _stated_direction(a, p, anchors, room_m), 'seat_side': side,
-             'walked': _walked(a, anchors, room_m), 'faces': _faced(a, anchors, room_m),
+             'walked': _walked(a, anchors, room_m), 'faces': _faced(a, anchors, room_m, item),
              'relation': _stated_relation(p, words, anchors), 'climbs': bool(_CLIMBING.search(words)),
              'end': end and seating.point(end, room_m), 'lies': lain and (seating.point(lain, room_m), lies[1]),
              'side': seating.person_side(position, p.get('target'), names),
@@ -860,6 +903,8 @@ def resolve(panel: dict, anchors: dict) -> dict[str, Pose]:
             elif shunned or behind:
                 bx, by = (placed[shunned].x, placed[shunned].y) if shunned else behind
                 here.face = _unit(here.x - bx, here.y - by)
+            elif faced := _faced(a, anchors, room_m):  # 'her own hands': the body as the text faces it, 'facing
+                here.face = _unit(faced[0] - here.x, faced[1] - here.y)  # [sand-floor]' (Sevens.07 S5P4)
             if here.seat:
                 _check_seat(here)
                 here.face = _turned_from(here.seat, here.face, _SEAT_TURN_DEG)

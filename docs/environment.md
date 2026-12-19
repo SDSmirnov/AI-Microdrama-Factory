@@ -53,6 +53,7 @@ Defaults in parentheses. `AI_*` make variables are exported to the CLI.
 ## Prompt A/B switches
 
 - `AI_PANEL_PROMPT=lean`: panel first, then `panels.lean_preamble` (the style minus `LEAN_DROP` sections, format lines and the setting's evidence quotes; with a blocking block also minus `LEAN_DROP_BLOCKED` and the `CAMERA`/`LENS` lines).
+- `VIDEO_EXTRA_TURN_REFS=1`: up to two neighbouring views of the place go with a clip that pans, turns or walks to a door (`room_blocking.panel_video_turn_refs`), judged in the clip's aspect.
 - `VIDEO_PROMPT_SIMPLE=1`: `grok-openrouter` sends the original x.ai prompt (`prompt_builder.simple_video_prompt`) with the first frame alone.
 - `VIDEO_PROMPT=lean`: `grok-openrouter` sends `lean_prompt.lean_video_prompt` (~1.8 KB: SHOT, CAMERA, WHO, ACTION, MEANWHILE, speech, SOUND, KEEP, AVOID; each fact once).
 - `NO_VOICEOVER=1`: every video prompt drops the off-screen voiceover and its voice line, for voicing with `tts` / `dub` (`prompt_builder._without_voiceover`).

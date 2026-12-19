@@ -101,6 +101,8 @@ def cmd_animation(args):
                     continue
                 key = "_".join(parts[:2])
                 panel_meta = lookup.get(key, {})
+                if qa_failed(start_path, args.force):
+                    continue
                 end_path = panels_dir / start_path.name.replace('_start', '_end')
                 if animator.animate(start_path, end_path if end_path.exists() else None,
                                     panel_meta, i, out_dir) is None:

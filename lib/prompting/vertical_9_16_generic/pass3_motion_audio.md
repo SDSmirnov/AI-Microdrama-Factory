@@ -58,7 +58,7 @@ This applies to ALL out-of-frame characters regardless of their dramatic importa
 
 ### ECU FRAME LAW
 
-An ECU frames the face from brow to chin. Its `motion_prompt` moves and names only what that frame holds: eyes, eyelids, brows, forehead, nostrils, lips, jaw, hair across the face, and the whole head turning, tilting, rising or dropping.
+An ECU frames the face from brow to chin, unless INSERTS below names the panel as a close shot of hands, feet or a thing: that one frames only them, its `motion_prompt` moves only them (fingers, the prop, its light) and names no face, and the face rules below skip it. Its `motion_prompt` moves and names only what that frame holds: eyes, eyelids, brows, forehead, nostrils, lips, jaw, hair across the face, and the whole head turning, tilting, rising or dropping.
 
 **HARD FAILURE:** at `scale=ECU`, any shoulder, arm, hand, finger, wrist, elbow, chest, ribcage, torso, waist, hip, leg, knee or foot, or a weight shift, even "below frame-bottom": the video model pulls back to show it. A grip on a held prop becomes a jaw clench or a chin drop.
 

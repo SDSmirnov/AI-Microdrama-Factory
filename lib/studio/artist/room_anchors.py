@@ -12,6 +12,7 @@ from lib.llm.base import BaseLLM
 from lib.studio import vehicle_templates
 from lib.studio.artist.catalog import load_character_refs
 from lib.studio.artist.room_detail import street_line
+from lib.core.prompts import RAKED_SEATING
 from lib.studio.room_geometry import LANDMARKS, landmark_issues, level_check
 
 logger = logging.getLogger(__name__)
@@ -235,6 +236,7 @@ def _generate_outdoor_anchors(ref: dict, llm: BaseLLM, png_path=None, png_path_r
         f"   as a named object anchor. Use kebab-case ids (e.g. 'right-lamppost', 'iron-gate'). "
         f"   Include 'notes' for landmarks with a clear left/right orientation. Give every object its height_m. "
         f"   A row of facades is one object per building, each labelled with its own trait. {LANDMARKS}\n"
+        f"   {RAKED_SEATING} A block in rows is category bench with tiers and tier_rise_m, never a facade.\n"
         f"   height_m is in metres; width_x and depth_y are the footprint as fractions of room_m, never metres "
         f"(a 12 m arch in a 45 m wide box: width_x 0.27).\n"
         f"4. Define named zones (functional areas: entrance zone, path center, far background, etc.), each by the "

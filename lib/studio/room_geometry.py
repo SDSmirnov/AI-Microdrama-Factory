@@ -10,8 +10,8 @@ import re
 
 from lib.core.prompts import HALL_SCALES, RAKE_HEADROOM_M, RAKE_RISE_M, article
 from lib.studio.render3d.shapes import HEADROOM_M
-from lib.studio.room_models import (DEFAULT_HEIGHT_M, classify_object, is_cabin, is_facade, is_oval, is_ring, is_sloped,
-                                   tiers, walkable_floor_m)
+from lib.studio.room_models import (DEFAULT_HEIGHT_M, classify_object, is_aerial, is_cabin, is_facade, is_oval, is_ring,
+                                   is_sloped, tiers, walkable_floor_m)
 
 logger = logging.getLogger(__name__)
 
@@ -116,7 +116,8 @@ STREET_FRONTAGE = ("FRONTAGE: a side lined with buildings is one facade entry pe
                    "alley or side street the description names. Each states its storeys and height, wall material and "
                    "colour, its ground floor (a shop and its awning, a bar, an entrance with its stoop) and one trait "
                    "of its own (colour, storeys, awning, cornice, fire escape); a building the story names keeps its "
-                   "place and look.")
+                   "place and look. Stands (rows of seats along an arena, pitch or track) are no facade: they are "
+                   "seating blocks in rows (RAKED SEATING).")
 
 
 def frontage_issues(vocabulary: list[dict], length_m: float) -> list[str]:
@@ -278,6 +279,15 @@ def landmarks(anchors: dict, room_m=None) -> list[dict]:
             and classify_object(o) not in _UNMARKING]
 
 
+_SHOW_FLOOR = re.compile(r'\b(?:arena|sand|ring|pitch|stage|circus|ice rink|field of play)\b', re.I)
+
+
+def _on(o: dict, x: float, y: float) -> bool:
+    """A point, in room fractions, on an object's footprint."""
+    return (abs(x - float(o.get('x', 0.5))) <= float(o.get('width_x') or 0) / 2
+            and abs(y - float(o.get('y', 0.5))) <= float(o.get('depth_y') or 0) / 2)
+
+
 def nearest_landmark(anchors: dict, x_m: float, y_m: float, room_m=None) -> tuple[str, float] | None:
     """(id, metres from its footprint) of the landmark nearest this point."""
     room_m = room_m or anchors['room_m']
@@ -329,9 +339,14 @@ def landmark_issues(anchors: dict) -> list[str]:
     if left and right and 2 * len(left & right) > min(len(left), len(right)):
         issues.append(f"the left and right sides have the same landmarks ({', '.join(sorted(left & right))}): make "
                       "them differ, or a turned view cannot be told from its mirror")
+    floors = [o for o in anchors.get('objects', []) if classify_object(o) == 'patch' and _SHOW_FLOOR.search(
+        f"{o.get('id') or ''} {o.get('label') or ''}")]
+    rings = [o for o in ringed(seats_in_rows(anchors)).get('objects', []) if is_ring(o)]
     for z in anchors.get('zones', []):
-        if not z.get('id'):
-            continue
+        zx, zy = float(z.get('x', 0.5)), float(z.get('y', 0.5))
+        if not z.get('id') or any(_on(o, zx, zy) for o in floors) or any(
+                ring_share(o, zx * w, zy * d, (w, d)) is None for o in rings):
+            continue  # a performer's mark on the sand, in the stands' opening, is told by the floor round it
         near = nearest_landmark(anchors, float(z.get('x', 0.5)) * w, float(z.get('y', 0.5)) * d)
         if not near or near[1] > LANDMARK_REACH_M:
             issues.append(f"zone {z['id']} is {f'{near[1]:.0f} m from [{near[0]}]' if near else 'far from any landmark'}"
@@ -460,7 +475,10 @@ def _flight(obj: dict, anchors: dict, room_m) -> tuple[float, float, float, floa
 
 def flight_base_m(obj: dict, anchors: dict, room_m) -> float:
     """Height in metres a flight starts from: the landing its foot steps off when its stated foot (z) is up a level
-    (Sniper's upper flight from the half-landing to the attic); 0 for a flight from the floor and anything else."""
+    (Sniper's upper flight from the half-landing to the attic); a wire, its stated z (Sevens.07 S5P10: a high-wire duel
+    drawn on the sand); 0 for a flight from the floor and anything else."""
+    if is_aerial(obj):
+        return max(0.0, float(obj.get('z') or 0) * resolve_room_height_m(anchors)[0] - (walkable_floor_m(obj) or 0.0) / 2)
     if not is_sloped(obj):
         return 0.0
     room_h, _ = resolve_room_height_m(anchors)
@@ -552,10 +570,14 @@ _RING_CENTRED = 0.1  # an arena floor this share of the stands' size off their c
 _WARNED_RINGS: set = set()
 
 
+RING_TREAD_M = 0.85  # a stand's row front to back: bench and the gangway behind it
+RING_OPENING_MIN_M = 5.0  # an arena floor at least this wide is left when its rows are measured off the block
+
+
 def ringed(anchors: dict) -> dict:
     """Stands facing -1 around an arena (`tiers`) given their opening (`inner_x`, `inner_y`) when the plan left it
-    out: the largest patch (the arena floor), else fence, centred inside them. One with neither stays a block, flat,
-    warned once (Shekley's gladiatorium stands drew one rake across the hall, the sand under it)."""
+    out: the largest patch (the arena floor), else fence, centred inside them, else the rows' depth (RING_TREAD_M a
+    row) off each side. One too small for that stays a block, flat, warned once (Shekley's gladiatorium stands drew one rake across the hall, the sand under it)."""
     if not (room_m := anchors.get('room_m')):
         return anchors
     w, d = room_m
@@ -569,6 +591,10 @@ def ringed(anchors: dict) -> dict:
         if not tiers(o)[0] or (isinstance(deg, (int, float)) and deg >= 0) or is_ring(o):
             return o
         bx, by, bw, bd = box(o)
+        metres = {k: v / span for k, span in (('inner_x', bw), ('inner_y', bd))
+                  if isinstance(v := o.get(k), (int, float)) and 1 < v < span}  # 'inner_x': 40, Sevens.07's sand
+        if len(metres) == 2:
+            return {**o, **metres}
         floors = [(classify_object(p) == 'patch', pw * pd, pw / bw, pd / bd)
                   for p in anchors.get('objects', []) if p is not o and classify_object(p) in ('patch', 'fence')
                   for px, py, pw, pd in [box(p)]
@@ -577,6 +603,9 @@ def ringed(anchors: dict) -> dict:
         if floors:
             _, _, ix, iy = max(floors)
             return {**o, 'inner_x': ix, 'inner_y': iy}
+        band = 2 * tiers(o)[0] * RING_TREAD_M  # no floor drawn (Sevens.07 made its sand a zone): open by the rows' depth
+        if min(bw, bd) - band >= RING_OPENING_MIN_M:
+            return {**o, 'inner_x': 1 - band / bw, 'inner_y': 1 - band / bd}
         if isinstance(deg, (int, float)) and o.get('id') not in _WARNED_RINGS:
             _WARNED_RINGS.add(o.get('id'))
             logger.warning(f"  ⚠️  {o.get('id')}: rows facing -1 with no inner_x/inner_y and no arena floor inside "
@@ -681,8 +710,10 @@ def _overlap(a, b, pad: float = 0.0) -> bool:
 
 
 def _deck(obj: dict) -> bool:
-    return walkable_floor_m(obj) is not None or classify_object(obj) == 'patch' or bool(
-        _DECK_WORDS.search(f"{obj.get('id')} {obj.get('label') or ''}".lower().replace('-', ' ')))
+    """A floor a station can stand on; a high wire over it is walked, never a deck (Sevens.07's cable over the
+    View-Primary station made the whole arena a rooftop 14 m up)."""
+    return not is_aerial(obj) and (walkable_floor_m(obj) is not None or classify_object(obj) == 'patch' or bool(
+        _DECK_WORDS.search(f"{obj.get('id')} {obj.get('label') or ''}".lower().replace('-', ' '))))
 
 
 def _station_point(anchors: dict) -> tuple[float, float, float, float]:

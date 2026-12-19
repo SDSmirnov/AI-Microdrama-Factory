@@ -380,7 +380,7 @@ def fragment_issues(screenplay: dict, source: str) -> list[Issue]:
                         continue
                     full = next((w for w in whole if w.startswith(s + ' ') and len(rest := w[len(s):].split()) >= _REST
                                  and not _WHOLE_BEFORE.fullmatch(rest[0])), None)
-                    if full:
+                    if full and full not in norm(line):  # a seed that goes on with the rest only repunctuates
                         issues.append(Issue(f"{ep.get('episode_id')}.{scene.get('scene_local_id')}", panel, '',
                                             f"DIALOGUE SEED «{line}» stops mid-sentence; the source goes on: «{full}» — "
                                             "keep the whole sentence, condense it into one complete sentence, or "

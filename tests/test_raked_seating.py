@@ -77,6 +77,18 @@ class TestRakedSeating(unittest.TestCase):
         self.assertIn('cinema-seat-block-rake', [o['id'] for o in spec['objects']])
         self.assertEqual(validate_plan(kino, spec), [])
 
+    def test_a_column_in_a_seating_block_is_named(self):
+        kino = {'room_m': [10, 7], 'room_height_m': 3.6, 'zones': [{'id': 'center-aisle-center', 'x': 0.5, 'y': 0.5}],
+                'objects': [{'id': 'entrance-doors', 'label': 'entrance-doors', 'category': 'door', 'x': 0.5, 'y': 0.0,
+                             'z': 0.28, 'height_m': 2.0, 'width_x': 0.18, 'depth_y': 0.04, 'facing_degrees_y': -1},
+                            {'id': 'cinema-seat-block', 'label': 'cinema-seat-block', 'category': 'sofa', 'x': 0.5,
+                             'y': 0.45, 'z': 0.12, 'width_x': 0.44, 'depth_y': 0.5, 'height_m': 0.9,
+                             'facing_degrees_y': 180, 'tiers': 4},
+                            {'id': 'pillar', 'label': 'pillar', 'category': 'column', 'x': 0.5, 'y': 0.45,
+                             'width_x': 0.04, 'depth_y': 0.05, 'height_m': 3.6, 'placement': 'floor'}]}
+        issues = validate_plan(kino, build_sketch_spec(kino, ['Kino-View-From-Entrance'], {}, ''))
+        self.assertTrue(any(i.startswith('pillar stands inside the rows of cinema-seat-block') for i in issues), issues)
+
     def test_each_row_stands_a_step_above_the_one_in_front(self):
         front, back = (2.5, 11.8), (2.5, 4.5)  # the front faces the stage (far wall)
         self.assertEqual((tier_of(LEFT, *front, ROOM), tier_of(LEFT, *back, ROOM)), (0, 7))

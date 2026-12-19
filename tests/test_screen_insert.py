@@ -131,6 +131,11 @@ class CarScreenTests(unittest.TestCase):
         self.assertIn("over Girl's shoulder onto Revolver in their hands", vg.blocking_block(b))
         p['drama_requirements']['composition_style'] = 'Centered'
         self.assertNotEqual(vg.panel_blocking(p, None, lookup).shot, 'held-rear-right')
+        # the shot is on someone outside, the Waiter crossing the line of fire (Sevens.07 S2P5)
+        p['drama_requirements'].update(composition_style='Over-the-shoulder',
+                                       focus_priority={'primary_target': 'Waiter', 'secondary_target': 'Revolver'})
+        p['state']['actors'].append({'name': 'Waiter', 'in_frame': True, 'vehicle_position': 'outside'})
+        self.assertNotEqual(vg.panel_blocking(p, None, lookup).shot, 'held-rear-right')
 
     def test_the_dashboard_display(self):
         p = self.car('the navigator on the dashboard display')

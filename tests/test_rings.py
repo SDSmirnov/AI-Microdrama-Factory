@@ -42,10 +42,18 @@ class OpeningTests(unittest.TestCase):
         stands(a).update(inner_x=0.5, inner_y=0.5)
         self.assertEqual(stands(rebased(a))['inner_x'], 0.5)
 
-    def test_rows_facing_inward_round_nothing_stay_one_flat_block_and_say_so(self):
+    def test_rows_facing_inward_round_no_floor_open_by_their_depth(self):
+        """Sevens.07 made its sand a zone: eight rows of 0.85 m leave the middle of a 35 x 47 m block open."""
         a = copy.deepcopy(GLADIATORIUM)
         a['objects'] = [o for o in a['objects'] if o.get('category') not in ('patch', 'fence')]
-        a['objects'][-1] = {**STANDS, 'id': 'stands-round-nothing'}
+        ring = stands(rebased(a))
+        self.assertTrue(is_ring(ring))
+        self.assertAlmostEqual(ring['inner_x'], 1 - 2 * 8 * 0.85 / (0.98 * 36))
+
+    def test_rows_facing_inward_round_nothing_too_small_to_open_stay_one_flat_block_and_say_so(self):
+        a = copy.deepcopy(GLADIATORIUM)
+        a['objects'] = [o for o in a['objects'] if o.get('category') not in ('patch', 'fence')]
+        a['objects'][-1] = {**STANDS, 'id': 'stands-round-nothing', 'width_x': 0.5, 'x': 0.25}
         with self.assertLogs('lib.studio.room_geometry', 'WARNING'):
             plain = ringed(rebased(a))
         self.assertFalse(is_ring(plain['objects'][-1]))
@@ -115,6 +123,22 @@ class PlanTests(unittest.TestCase):
         self.assertFalse([i for i in issues if 'same floor' in i or 'another level' in i or 'blocked' in i
                           or 'sill' in i], issues)
 
+    def test_a_booth_in_the_rows_is_named_and_a_mast_on_the_sand_is_not(self):
+        """Sevens.07's arena planned a booth and a floodlight tower inside its stands: the couple seated there was
+        pushed a row up and a camera stood inside the booth."""
+        def thing(oid, x):
+            return {'id': oid, 'label': oid, 'category': 'cabinet', 'x': x, 'y': 0.5, 'width_x': 2 / 36,
+                    'depth_y': 2 / 48, 'height_m': 3.0, 'placement': 'floor'}
+        a = copy.deepcopy(GLADIATORIUM)
+        a['objects'] += [thing('announcer-booth', 0.9), thing('sand-mast', 0.5)]
+        issues = [i for i in validate_plan(a, build_sketch_spec(a, [], {})) if 'inside the rows' in i]
+        self.assertEqual([i.split()[0] for i in issues], ['announcer-booth'], issues)
+
+    def test_rows_steeper_than_a_step_are_named(self):
+        from lib.studio.room_plan import _steep_rows
+        self.assertEqual(_steep_rows({'objects': [{**STANDS, 'category': 'bench'}]}), [])
+        self.assertIn('rises 1.8 m a row', _steep_rows({'objects': [{**STANDS, 'category': 'bench', 'tier_rise_m': 1.8}]})[0])
+
     def test_stands_planned_as_one_tall_platform_are_named(self):
         slab = {**STANDS, 'tiers': None}
         self.assertIn('5 m platform over 96% of the floor', _slab_stands({'objects': [slab]})[0])
@@ -138,3 +162,119 @@ class NamedCameraTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class OutdoorStandsTests(unittest.TestCase):
+    """Sevens.07's open-air arena: the street vocabulary made each stand a 12 m solid -facade, nobody could sit."""
+
+    def test_stands_planned_as_a_facade_are_named_and_their_awning_is_not(self):
+        from lib.studio.room_plan import _solid_stands
+        anchors = {'room_m': [40, 55], 'objects': [
+            {'id': 'left-stands-facade', 'label': 'left-stands-facade', 'x': 0.1, 'y': 0.4, 'width_x': 0.2,
+             'depth_y': 0.2, 'height_m': 12},
+            {'id': 'left-awning', 'label': 'left-awning', 'x': 0.1, 'y': 0.4, 'width_x': 0.2, 'depth_y': 0.7,
+             'height_m': 3}]}
+        vocabulary = [{'id': 'left-stands-facade', 'description': '12 tiered rows of wooden benches rising 10 m'},
+                      {'id': 'left-awning', 'description': 'Canvas awning over the upper four rows of the stands'}]
+        issues = _solid_stands(anchors, vocabulary)
+        self.assertEqual(len(issues), 1, issues)
+        self.assertTrue(issues[0].startswith('left-stands-facade is described as 12 rows of seats'))
+        board = {'id': 'scoreboard', 'label': 'scoreboard', 'x': 0.2, 'y': 0.4, 'width_x': 0.1, 'depth_y': 0.02}
+        self.assertEqual(_solid_stands({'objects': [board]}, [{'id': 'scoreboard', 'description':
+                         'A scoreboard by the left grandstand with two rows of blank flip panels.'}]), [])
+        seated = {**anchors['objects'][0], 'tiers': 12, 'tier_rise_m': 0.5}  # tiers make it seats, whatever its id
+        self.assertEqual(_solid_stands({'room_m': [40, 55], 'objects': [seated]}, vocabulary), [])
+
+    def test_a_wire_planned_corner_to_corner_is_named(self):
+        from lib.studio.room_plan import _wire_issues
+        cable = {'id': 'cable', 'label': 'High-wire overhead cable', 'x': 0.5, 'y': 0.5, 'width_x': 0.28,
+                 'depth_y': 0.64, 'height_m': 0.1}
+        tower = {'id': 'far-tower', 'label': 'Far high-wire tower', 'x': 0.6, 'y': 0.8, 'width_x': 0.28,
+                 'depth_y': 0.64, 'height_m': 18}
+        self.assertEqual([i.split()[0] for i in _wire_issues({'room_m': [58, 78], 'objects': [cable, tower]})],
+                         ['cable'])
+        self.assertEqual(_wire_issues({'room_m': [58, 78], 'objects': [{**cable, 'width_x': 0.0}]}), [])
+
+    def test_a_performers_mark_on_the_sand_needs_no_landmark_beside_it(self):
+        from lib.studio.room_geometry import landmark_issues
+        anchors = {'room_m': [58, 78], 'objects': [
+            {'id': 'arena-floor', 'label': 'Arena floor', 'category': 'patch', 'x': 0.5, 'y': 0.5, 'width_x': 0.66,
+             'depth_y': 0.7, 'height_m': 0.05}],
+            'zones': [{'id': 'arena-centre-circle', 'x': 0.5, 'y': 0.48}, {'id': 'car-park', 'x': 0.05, 'y': 0.05}]}
+        self.assertEqual([i for i in landmark_issues(anchors) if 'zone' in i],
+                         ['zone car-park is far from any landmark: put it by a landmark, within 6 m, or add one '
+                          'beside it'])
+
+    def test_an_outdoor_stand_its_anchors_called_generic_takes_its_rows_from_the_vocabulary(self):
+        """Sevens.07: the vocabulary said 'ten concrete tiers with benches, tier_rise_m 0.5, facing -1'; the anchors
+        dropped every field, and no retry put them back."""
+        from lib.studio.room_plan import rows_described
+        stands = {'id': 'arena-stands', 'label': 'arena-stands', 'x': 0.5, 'y': 0.5, 'width_x': 1.0, 'depth_y': 1.0,
+                  'facing_degrees_y': -1}
+        vocabulary = [{'id': 'arena-stands', 'description': 'One seating block around the arena floor: ten concrete '
+                                                            'tiers with dark-green wooden benches, tier_rise_m 0.5.'},
+                      {'id': 'awning', 'description': 'Canvas awning over the upper four rows of benches.'}]
+        awning = {'id': 'awning', 'label': 'awning', 'x': 0.1, 'y': 0.5, 'width_x': 0.1, 'depth_y': 0.3}
+        planned = rows_described({'objects': [stands, awning]}, vocabulary)['objects']
+        self.assertEqual((planned[0]['tiers'], planned[0]['tier_rise_m']), (10, 0.5))
+        self.assertEqual(planned[1], awning)
+
+    def test_the_heights_the_vocabulary_states_fill_the_anchors_left_without(self):
+        from lib.studio.room_plan import heights_described
+        vocabulary = [{'id': 'mast', 'description': 'Steel lattice floodlight mast 18 m tall behind the top tier'},
+                      {'id': 'gate', 'description': 'Concrete arched gate 2.5 m wide x 3 m tall'},
+                      {'id': 'tower', 'description': 'Far high-wire tower: 14 m steel lattice tower on the sand'},
+                      {'id': 'box', 'description': 'Wooden box on stilts, floor 3 m above the sand'}]
+        objects = [{'id': i} for i in ('mast', 'gate', 'tower', 'box')] + [{'id': 'kept', 'height_m': 2.0}]
+        got = heights_described({'objects': objects}, vocabulary)['objects']
+        self.assertEqual([o.get('height_m') for o in got], [18.0, 3.0, 14.0, None, 2.0])
+
+    def test_rows_too_shallow_to_sit_in_are_named(self):
+        from lib.studio.room_plan import _shallow_rows
+        tight = {**STANDS, 'category': 'bench', 'tiers': 10, 'inner_x': 40 / 35.28, 'inner_y': 0.95}
+        self.assertEqual(_shallow_rows({'room_m': [36, 48], 'objects': [{**STANDS, 'category': 'bench'}]}), [])
+        tight['inner_x'] = 0.9
+        self.assertIn('rows in', _shallow_rows({'room_m': [36, 48], 'objects': [tight]})[0])
+
+    def test_an_outdoor_plan_drops_room_wide_boxes_and_reads_z_in_metres_as_a_share(self):
+        from lib.studio.room_plan import described
+        anchors = {'room_m': [85, 65], 'room_height_m': 18, 'objects': [
+            {'id': 'arena', 'x': 0.5, 'y': 0.5, 'width_x': 1, 'depth_y': 1},
+            {'id': 'stands', 'x': 0.5, 'y': 0.5, 'width_x': 1, 'depth_y': 1, 'tiers': 10},
+            {'id': 'press-box', 'x': 0.8, 'y': 0.5, 'z': 9.0, 'width_x': 0.05, 'depth_y': 0.05}]}
+        vocabulary = [{'id': 'arena', 'kind': 'room-wide'}, {'id': 'stands', 'kind': 'room-wide'}]
+        got = described(anchors, vocabulary)['objects']
+        self.assertEqual([o['id'] for o in got], ['stands', 'press-box'])
+        self.assertAlmostEqual(got[1]['z'], 0.5)
+
+    def test_a_wire_planned_on_the_ground_is_named_and_lifted_to_the_height_its_vocabulary_states(self):
+        from lib.studio.room_plan import _wire_issues, described
+        cable = {'id': 'high-wire-cable', 'x': 0.5, 'y': 0.5, 'z': 0.0, 'width_x': 0.0, 'depth_y': 0.66}
+        anchors = {'room_m': [65, 85], 'room_height_m': 20, 'objects': [cable]}
+        self.assertIn('hangs 0.0 m up', _wire_issues(anchors)[0])
+        lifted = described(anchors, [{'id': 'high-wire-cable', 'description': 'A steel cable 14 m above the sand'}])
+        self.assertAlmostEqual(lifted['objects'][0]['z'], 0.7)
+        self.assertEqual(_wire_issues(lifted), [])
+
+    def test_a_high_wire_over_the_station_is_no_deck_to_stand_on(self):
+        """Sevens.07: the cable over View-Primary's station raised the whole arena 14 m as a rooftop."""
+        from lib.studio.room_geometry import rebased, station_level_m
+        anchors = {'room_m': [65, 85], 'room_height_m': 20, 'station': [0.5, 0.32], 'objects': [
+            {'id': 'high-wire-cable', 'label': 'High-Wire Overhead Cable', 'category': 'pipe', 'x': 0.5, 'y': 0.5,
+             'z': 0.7, 'height_m': 0.1, 'width_x': 0.005, 'depth_y': 0.66}]}
+        self.assertEqual(station_level_m(anchors), 0.0)
+        self.assertAlmostEqual(rebased(anchors)['objects'][0]['z'], 0.7)
+
+    def test_a_view_planned_as_an_object_is_a_spot_not_a_box_before_the_lens(self):
+        from lib.studio.room_models import is_spot
+        self.assertTrue(is_spot({'id': 'view-primary'}))
+        self.assertFalse(is_spot({'id': 'viewing-platform'}))
+
+    def test_an_opening_given_in_metres_is_read_as_its_share(self):
+        """Sevens.07's plan wrote inner_x 40, inner_y 60: metres, which opened the ring by its rows instead."""
+        a = copy.deepcopy(GLADIATORIUM)
+        a['objects'] = [o for o in a['objects'] if o.get('category') not in ('patch', 'fence')]
+        stands(a).update(inner_x=24, inner_y=36)
+        ring = stands(rebased(a))
+        self.assertAlmostEqual(ring['inner_x'], 24 / (0.98 * 36))
+        self.assertAlmostEqual(ring['inner_y'], 36 / (0.98 * 48))

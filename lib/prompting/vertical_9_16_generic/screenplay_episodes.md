@@ -186,9 +186,9 @@ P[N] [hook_type | SCALE | LOCATION]:
   STAKE: [...]
   STATE: [...]
   DIALOGUE SEED: [...]
-  THREAD→P[N+1]: [as above — omit when action resolves within this panel]
+  THREAD→P[N+1]: [as above — omit when action resolves within this panel, and on a scene's last panel: no P[N+1] follows]
 
-[Last scene's closing panel — PN of the episode's last scene:]
+[Last scene's closing panel — PN of the episode's last scene; every other scene ends with no EXIT STATE:]
 PN [scene_close | SCALE | LOCATION]:
   ACTION: [...]
   EMOTION: [...]

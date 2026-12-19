@@ -360,3 +360,154 @@ class AtTheWheelTests(unittest.TestCase):
         self.assertFalse(said_driving('Stanton-Frelaine', 'Frelaine watches the cab driving past.'))
         self.assertEqual(driver_ref('Buick', refs, ('Stanton-Frelaine',), 'They ride north.'), 'Driver')
         self.assertEqual(driver_ref('Cab', refs, ('Stanton-Frelaine',)), 'Cab-Driver')
+
+
+class InsertsBlockTests(unittest.TestCase):
+    def test_pass3_hears_which_close_panels_hold_no_face(self):
+        """Sevens S2P6: ECU FRAME LAW wrote Janet's hands on the lighter as a face."""
+        from lib.studio.screenwriter.passes import inserts_block
+        p1 = {'panels': [
+            {'panel_index': 1, 'scale': 'ECU', 'drama_requirements': {'focus_priority': {
+                'primary_target': "Janet's hands on the lighter", 'secondary_target': None}}},
+            {'panel_index': 2, 'scale': 'ECU', 'drama_requirements': {'focus_priority': {
+                'primary_target': "Frelaine's eyes", 'secondary_target': None}}},
+            {'panel_index': 3, 'scale': 'MS', 'drama_requirements': {'focus_priority': {
+                'primary_target': "Janet's hands", 'secondary_target': None}}}]}
+        block = inserts_block(p1, {'panels': []})
+        self.assertIn('- P1: a close shot of hands, no face', block)
+        self.assertNotIn('P2', block)
+        self.assertNotIn('P3', block)
+        self.assertEqual(inserts_block({'panels': p1['panels'][1:]}, None), '')
+
+    def test_a_face_held_behind_a_hand_or_prop_is_no_insert(self):
+        """Sevens.07 S3P17: 'Janet's set jaw' with Frelaine's finger in the foreground; S7P14: the lighter with Janet's
+        face behind it."""
+        from lib.studio.blocking import insert_prop, part_shot
+        jaw = {'scale': 'CU', 'drama_requirements': {'focus_priority': {
+            'primary_target': "Janet-Marie Patzig's set jaw",
+            'secondary_target': "Stanton Frelaine's raised finger in the foreground"}}}
+        self.assertIsNone(part_shot(jaw))
+        lighter = {'scale': 'CU', 'state': {'props': [{'name': 'Lighter', 'position': "in Janet's right hand"}]},
+                   'drama_requirements': {'focus_priority': {'primary_target': 'Lighter'}, 'movement_intent': {
+                       'target_trajectory': "Creep toward the raised lighter's base and Janet's face behind it"}}}
+        self.assertIsNone(insert_prop(lighter))
+        lighter['drama_requirements']['movement_intent']['target_trajectory'] = 'Creep toward the raised base'
+        self.assertEqual(insert_prop(lighter), 'Lighter')
+
+
+class CafeTableTests(unittest.TestCase):
+    """Sevens.07 S3/S4: Janet at her table with her back to the cafe facade, the Waiter 'behind' her."""
+    ANCHORS = {'room_m': [18, 45], 'zones': [], 'objects': [
+        {'id': 'right-facade-01-cafe', 'x': 1.0, 'y': 0.284, 'width_x': 0.01, 'depth_y': 0.08, 'facing_degrees_y': 180,
+         'category': 'panel', 'placement': 'floor', 'height_m': 4},
+        {'id': 'f-janets-table', 'x': 0.95, 'y': 0.316, 'width_x': 0.039, 'depth_y': 0.016, 'facing_degrees_y': 180,
+         'category': 'table', 'placement': 'floor', 'height_m': 0.75}]}
+
+    def _panel(self, *actors):
+        return {'state': {'actors': [{'in_frame': True, **a} for a in actors]}}
+
+    def test_back_to_the_facade_she_faces_the_street(self):
+        from lib.studio import positions
+        janet = {'name': 'Janet', 'position': 'seated in the chair at [f-janets-table] against [right-facade-01-cafe]',
+                 'placement': {'anchor': 'f-janets-table', 'relation': 'on', 'posture': 'seated'}}
+        pose = positions.resolve(self._panel(janet), self.ANCHORS)['Janet']
+        self.assertGreater(pose.x * 18, 17.1)  # between the table and the facade
+        self.assertEqual(round(pose.facing_deg), 270)  # toward the street
+
+    def test_someone_pushed_off_another_at_a_bound_steps_aside(self):
+        from lib.studio import positions
+        points = {'Janet': [17.75, 14.22], 'Waiter': [17.75, 14.22]}
+        positions._settle(points, {'room_m': [18, 45], 'objects': [], 'zones': []}, (18, 45), {})
+        self.assertGreaterEqual(abs(points['Waiter'][1] - 14.22), positions._PERSONAL_M - 1e-6)
+
+
+class CarHeaderTests(unittest.TestCase):
+    def test_a_car_panel_without_a_seat_camera_loses_the_placeholder_brackets(self):
+        """Sevens.07 S2P7: only Janet outside in frame, no seat camera; '[ECU] [100]mm [eye-level] cam@[…]' stayed."""
+        from lib.studio import room_blocking
+        panel = {'visual_start': '[ECU] [100]mm [eye-level] cam@[Cab-Rear-Side-Window]\nJanet: lighter', 'state': {}}
+        room_blocking._car_shot(panel, {}, lambda _: None, '16:9')
+        self.assertEqual(panel['visual_start'], 'ECU 100mm eye-level cam@Cab-Rear-Side-Window\nJanet: lighter')
+
+
+class ArenaAndRugTests(unittest.TestCase):
+    """Sevens.07 S5 (stands, high wire, animals) and S7P20 (lying on the rug)."""
+
+    def test_a_high_wire_is_walked_at_its_height_and_along_it(self):
+        from lib.studio import positions
+        anchors = {'room_m': [45, 65], 'room_height_m': 18, 'zones': [], 'objects': [
+            {'id': 'near-highwire-tower', 'x': 0.5, 'y': 0.05, 'z': 0, 'height_m': 15, 'width_x': 0.05, 'depth_y': 0.05},
+            {'id': 'far-highwire-tower', 'x': 0.5, 'y': 0.9, 'z': 0, 'height_m': 15, 'width_x': 0.05, 'depth_y': 0.05},
+            {'id': 'highwire-cable', 'label': 'Braided steel cable 12m above sand', 'x': 0.5, 'y': 0.475, 'z': 0.67,
+             'height_m': 0.05, 'width_x': 0.01, 'depth_y': 0.85, 'category': 'generic'}]}
+        duel = {'state': {'actors': [
+            {'name': 'Duelist', 'in_frame': True,
+             'position': 'on [highwire-cable], 10m from [near-highwire-tower] toward [far-highwire-tower]',
+             'placement': {'anchor': 'highwire-cable', 'relation': 'on', 'posture': 'standing'}},
+            {'name': 'Second', 'in_frame': True, 'position': 'on [highwire-cable], 20m from Duelist toward [far-highwire-tower]',
+             'placement': {'target': 'Duelist', 'relation': 'behind', 'distance_m': 20, 'posture': 'standing'}}]}}
+        poses = positions.resolve(duel, anchors)
+        self.assertAlmostEqual(poses['Duelist'].y * 65, 13.25, delta=0.5)
+        self.assertGreater(poses['Duelist'].floor_m, 11)
+        self.assertGreater(poses['Second'].floor_m, 11)
+        self.assertAlmostEqual(poses['Second'].x, 0.5, delta=0.01)  # on the wire, not beside it
+        self.assertGreater(poses['Second'].y * 65 - poses['Duelist'].y * 65, 15)
+
+    def test_a_seat_named_after_from_is_a_landmark(self):
+        from lib.studio import positions
+        actor = {'position': 'lying on his back on the [area-rug] on the side of the [coffee-table] away from the [couch]'}
+        anchors = {'objects': [{'id': 'couch', 'category': 'sofa'}, {'id': 'area-rug', 'category': 'patch'},
+                               {'id': 'coffee-table', 'category': 'table'}], 'zones': []}
+        placement = {'anchor': 'area-rug', 'relation': 'at', 'posture': 'lying'}
+        self.assertEqual(positions._named_seat(actor, placement, anchors), placement)
+
+    def test_an_animal_actor_is_sketched_four_legged(self):
+        from lib.studio.room_models import animal_size_m
+        self.assertEqual(animal_size_m('Lion'), (0.5, 2.0, 1.1))
+        self.assertIsNotNone(animal_size_m('Black-Bull'))
+        self.assertIsNone(animal_size_m('Dog-Walker'))
+        self.assertIsNone(animal_size_m('Swordsman'))
+
+    def test_a_wall_inside_raked_stands_does_not_lift_a_seated_body_a_row(self):
+        """S5P1: the announcer wall the plan stood in the stands pushed Janet two rows above Frelaine beside her."""
+        from lib.studio import positions
+        anchors = {'room_m': [45, 65], 'zones': [], 'objects': [
+            {'id': 'stands', 'label': 'folding seats', 'category': 'bench', 'tiers': 6, 'x': 0.03, 'y': 0.5,
+             'height_m': 12, 'width_x': 0.1, 'depth_y': 0.2, 'facing_degrees_y': 90},
+            {'id': 'announcer-wall', 'label': 'grandstand wall', 'category': 'panel', 'placement': 'floor', 'x': 0.043,
+             'y': 0.5, 'height_m': 14, 'width_x': 0.007, 'depth_y': 0.06}]}
+        points = {'Janet': [1.88, 33.3]}
+        positions._settle(points, anchors, (45, 65), {'Janet': 'stands'})
+        self.assertEqual(points['Janet'], [1.88, 33.3])
+
+    def test_on_the_right_side_of_someone_is_their_own_right(self):
+        """S5P4 'on the right side of Stanton Frelaine' sat Janet on his left; P11's "on Stanton-Frelaine's right" not."""
+        from lib.studio import seating
+        names = ['Stanton-Frelaine', 'Janet']
+        self.assertEqual(seating.person_side('on the right side of Stanton Frelaine, facing [sand]', 'Stanton-Frelaine',
+                                             names), 1)
+        self.assertEqual(seating.person_side("on Stanton-Frelaine's left", 'Stanton-Frelaine', names), -1)
+        self.assertEqual(seating.person_side('to the left of the door', 'Stanton-Frelaine', names), 0)
+
+    def test_a_gaze_at_nobody_placed_faces_the_stated_way(self):
+        """S5P4: 'her own hands' turned Janet from the arena she was 'facing [sand-floor]'."""
+        from lib.studio import positions
+        anchors = {'room_m': [10, 10], 'zones': [], 'objects': [
+            {'id': 'sand-floor', 'category': 'patch', 'x': 0.9, 'y': 0.5, 'width_x': 0.1, 'depth_y': 0.5},
+            {'id': 'pillar', 'category': 'column', 'placement': 'floor', 'x': 0.1, 'y': 0.5, 'width_x': 0.05,
+             'depth_y': 0.05}]}
+        janet = {'name': 'Janet', 'in_frame': True, 'gaze_target': 'her own hands',
+                 'position': 'standing at [pillar], facing [sand-floor]',
+                 'placement': {'anchor': 'pillar', 'relation': 'at', 'posture': 'standing'}}
+        pose = positions.resolve({'state': {'actors': [janet]}}, anchors)['Janet']
+        self.assertAlmostEqual(pose.facing_deg % 360, 90, delta=15)  # toward +x, the sand
+
+    def test_no_two_people_in_one_frame_share_a_colour(self):
+        """S5P11: twelve names over eight colours drew Frelaine and the Woman-Spectator both blue."""
+        from lib.studio.vehicle_geometry import palette
+        cast = ('Archer', 'Bull', 'Crowd', 'High-Wire-Duelist', 'Janet', 'Lion', 'Netman', 'Rhino', 'Second-Duelist',
+                'Stanton-Frelaine', 'Swordsman', 'Woman-Spectator')
+        shown = ['Stanton-Frelaine', 'Janet', 'Woman-Spectator']
+        colours = palette(cast, shown)
+        self.assertEqual(len({colours[n] for n in shown}), 3)
+        self.assertEqual(colours['Stanton-Frelaine'], palette(cast)['Stanton-Frelaine'])  # the first keeps the scene's

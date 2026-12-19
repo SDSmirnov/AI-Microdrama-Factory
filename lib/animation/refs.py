@@ -115,8 +115,10 @@ def _location_bites(
     scene: dict | None = None,
     project=None,
     max_turn_refs: int = 2,
+    aspect: str = '',
 ) -> list[RefBite]:
-    """Primary `location_references` plus (under VIDEO_EXTRA_TURN_REFS=1) adjacent turn views."""
+    """Primary `location_references` plus (under VIDEO_EXTRA_TURN_REFS=1) adjacent turn views, judged in the
+    clip's `aspect` (a 16:9 film's turn views judged in 9:16 missed its frame edges)."""
     bites: list[RefBite] = []
     seen_norms: set[str] = set()
     seen_pngs: set[Path] = set()
@@ -137,7 +139,7 @@ def _location_bites(
         from lib.studio.room_blocking import panel_video_turn_refs, video_extra_turn_refs_enabled
         if video_extra_turn_refs_enabled():
             lookup = (getattr(project, 'character_info', None) or {}).get
-            aspect = os.getenv('AI_VIDEO_ASPECT', '').strip() or '9:16'
+            aspect = aspect or os.getenv('AI_VIDEO_ASPECT', '').strip() or '9:16'
             turn_slugs, turn_dirs = panel_video_turn_refs(panel, scene, lookup, aspect=aspect)
             added = 0
             for slug in turn_slugs:
@@ -228,7 +230,7 @@ def _region_bites(catalog: _RefCatalog, candidates: list, next_tag,
 
 
 def assemble_refs(panel: dict, scene: dict, panels_dir: Path, project,
-                  max_refs: int = None) -> list[RefBite]:
+                  max_refs: int = None, aspect: str = '') -> list[RefBite]:
     """Ordered <IMAGE_N> ref bites for one panel (plan Item 2).
 
     Resolution order: first frame (uncapped) -> location refs -> in-frame
@@ -262,7 +264,7 @@ def assemble_refs(panel: dict, scene: dict, panels_dir: Path, project,
     turn_cap = min(2, max(0, max_refs - primary_count - min(len(prelim_chars), 4)))
     budget_left = [max_refs]
     loc_bites = _location_bites(
-        catalog, panel, next_tag, scene=scene, project=project, max_turn_refs=turn_cap
+        catalog, panel, next_tag, scene=scene, project=project, max_turn_refs=turn_cap, aspect=aspect
     )
     for b in loc_bites:
         if budget_left[0] <= 0:

@@ -198,7 +198,8 @@ SCREEN_DEVICE = re.compile(
     r"\b(?:(?:smart|cell|mobile )?phones?|smartphones?|iphones?|laptops?|tablets?|ipads?|monitors?|screens?|displays?"
     r"|computers?|tvs?|televisions?|dashboards?|navigators?|gps|sat-?navs?|infotainment|consoles?|terminals?|pagers?"
     r"|e-readers?|kindles?|smartwatch(?:es)?)\b(?!-|\s+(?:light|glow|glare|reflection)\b)", re.I)
-_FACE_FIRST = re.compile(r"\b(?:face|eyes?|profile|gaze|expression|reaction|lips|mouth|brow|tears?)\b", re.I)
+_FACE_FIRST = re.compile(r"\b(?:face|eyes?|profile|gaze|expression|reaction|lips|mouth|brow|tears?|jaw|chin|cheeks?"
+                         r"|smile)\b", re.I)
 
 
 # a prop that shows something: what its state says it does (a monitor named 'Ekran-Chenya' displaying a map)
@@ -268,7 +269,11 @@ def insert_prop(panel: dict) -> str | None:
     if scale_of(panel) not in ('CU', 'ECU') or not isinstance(focus, dict) or screen_device(panel):
         return None
     text = str(focus.get('primary_target') or '')
-    if not text or _FACE_FIRST.search(text) or _FEET.search(text) or _HANDS.search(text):
+    move = (panel.get('drama_requirements') or {}).get('movement_intent')
+    held = str(move.get('target_trajectory') or '') if isinstance(move, dict) else ''
+    # the shot held on a face behind the prop is a face shot (Sevens.07 S7P14: 'the raised lighter's base and Janet's
+    # face behind it' as she speaks)
+    if not text or _FACE_FIRST.search(f"{text} {held}") or _FEET.search(text) or _HANDS.search(text):
         return None
     actors = [str(a.get('name') or '').lower() for a in (panel.get('state') or {}).get('actors') or []]
     if text.lower() in actors:

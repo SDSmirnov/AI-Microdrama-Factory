@@ -159,6 +159,17 @@ class PromptTests(unittest.TestCase):
             critic.analyze_outdoor_description(llm, image, 'A street.', rooftop=roof)
             self.assertEqual(not roof, 'LANDMARKS: people and things are placed by them' in llm.prompts[0])
 
+    def test_the_truth_qa_never_asks_for_what_its_camera_does_not_frame(self):
+        """Sevens.07's arena failed as 'missing' its press box and side masts, behind the stands out of frame."""
+        image, frame = Image.new('RGB', (8, 8)), 'OBJECTS OUTSIDE THIS CAMERA FRUSTUM:\n  - press-box'
+        llm = self.LLM()
+        critic.analyze_outdoor_description(llm, image, 'A street.', frame_block=frame)
+        self.assertIn(frame, llm.prompts[0])
+        self.assertIn('its absence is no issue', llm.prompts[0])
+        llm = self.LLM()
+        critic.analyze_outdoor_description(llm, image, 'A street.')
+        self.assertNotIn('WHAT THIS CAMERA FRAMES', llm.prompts[0])
+
     def test_anchors_short_of_landmarks_are_read_again_then_saved_with_their_issues(self):
         name = 'Elm-Street-View-Primary'
         (self.project.ref_dir / 'elm-street-view-primary.json').write_text(

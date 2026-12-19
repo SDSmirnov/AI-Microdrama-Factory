@@ -320,8 +320,11 @@ def with_used(scene_refs: dict, refs: dict, p1a: dict | None) -> dict:
 
 def name_people(text: str, refs: dict) -> str:
     """Free text with every person's other spellings replaced by their ref_name, so code that finds people by name in
-    a gaze_target ('смотрит на Рэйдена') finds the actor canonical_refs renamed."""
+    a gaze_target ('смотрит на Рэйдена') finds the actor canonical_refs renamed. An [anchor-id] is kept: 'Janet' in
+    [f-janets-table] made [f-Janet-Marie-Patzig-table] (Sevens.07 S1P1)."""
+    parts = re.split(r'(\[[^\]]*\])', text)
     for n, i in refs.items():
         if is_person(i) and (others := [a for a in _names(n, i) if a != n]):
-            text = re.sub('|'.join(_mention(a) for a in others), n, text, flags=re.I)
-    return text
+            said = re.compile('|'.join(_mention(a) for a in others), re.I)
+            parts[::2] = [said.sub(n, p) for p in parts[::2]]
+    return ''.join(parts)
